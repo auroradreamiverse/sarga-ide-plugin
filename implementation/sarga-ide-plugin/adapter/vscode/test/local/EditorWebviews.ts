@@ -29,7 +29,11 @@ export class EditorPanel {
         get html() { return this.getMarkup(); },
         set html(value: string) { this.setMarkup(value); },
         getMarkup: () => this.markup,
-        setMarkup: (value: string) => { this.markup = value; },
+        setMarkup: (value: string) => {
+            this.markup = value;
+            this.dom?.close();
+            this.dom = undefined;
+        },
     };
 
     constructor(readonly label: string) {
@@ -49,6 +53,9 @@ export class EditorPanel {
             }) });
             defineMediaProperties(window);
             const script = window.document.querySelector<HTMLScriptElement>("script[src$='/storyboard-player.js']");
+            for (const inline of window.document.querySelectorAll<HTMLScriptElement>("script[nonce]:not([src])")) {
+                window.eval(inline.textContent ?? "");
+            }
             if (script) window.eval(`${readFileSync(fileURLToPath(script.src), "utf8")}\n//# sourceURL=${script.src}`);
         }
         return this.dom.eval(condition);

@@ -41,6 +41,7 @@ type StoryboardChoice = { label: string; detail?: string } & (
 
 /** Shows the Presentation workspace catalogue and submits reviewed actions to the shared server. */
 export class VsCodePresentationGallery {
+    private readonly galleries = new Map<string, vscode.WebviewPanel>();
     private readonly leases: VsCodePresentationView;
 
     constructor(private readonly requests: Pick<SargaRequests, "read" | "run">, private readonly views: ReadOnlyViews,
@@ -60,14 +61,106 @@ export class VsCodePresentationGallery {
 
     async browse(workspace: WorkspaceRef, run: boolean, source: string | undefined,
         openNative: (ref: ArtefactRef) => Promise<void>, selectTarget: () => Promise<TargetRef | undefined>): Promise<void> {
-        await this.ensure?.(workspace.root);
+        if (run || source) {
+            await this.ensure?.(workspace.root);
+            return this.browseBoards(workspace, run, source, openNative, selectTarget);
+        }
+        return this.openGallery(workspace.root, async () => {
+            await this.ensure?.(workspace.root);
+            return workspace;
+        });
+    }
+
+    async openWorkspace(root: vscode.Uri): Promise<void> {
+        return this.openGallery(root.toString(), async () => {
+            const selected = await this.workspace(root.toString());
+            if (!selected) throw new Error("The selected workspace has no Presentation catalogue.");
+            return selected.workspace;
+        });
+    }
+
+    private async openGallery(root: string, workspace: () => Promise<WorkspaceRef>): Promise<void> {
+        const existing = this.galleries.get(root);
+        if (existing) {
+            existing.reveal?.();
+            return;
+        }
+        let boards: readonly StoryboardView[] = [];
+        const title = "Sarga storyboards";
+        const loading = "<h1>Storyboards</h1><p role='status'>Loading storyboards…</p>";
+        const panel = this.views.presentationPanel(title, loading, [], true, action => {
+            if (action === "retry-gallery") {
+                void load();
+                return;
+            }
+            if (!action.startsWith("board:")) return;
+            const id = action.slice("board:".length);
+            const board = boards.find(candidate => candidate.presentationBoard?.boardId === id);
+            if (board?.presentationBoard) {
+                void this.openPlayer(board.presentationBoard).catch(failure => {
+                    void vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure));
+                });
+            }
+        });
+        this.galleries.set(root, panel);
+        panel.onDidDispose(() => {
+            if (this.galleries.get(root) === panel) this.galleries.delete(root);
+        });
+
+        const load = async () => {
+            const active = () => this.galleries.get(root) === panel;
+            boards = [];
+            this.views.updatePresentationPanel(panel, title, loading, [], true);
+            try {
+                const selected = await workspace();
+                if (!active()) return;
+                await this.catalogue(selected, undefined, (rows, more) => {
+                    if (!active()) return false;
+                    boards = rows;
+                    const count = more ? `${rows.length} boards loaded · Loading…` : `${rows.length} boards`;
+                    const catalogue = rows.map(board =>
+                        `<article><button data-action="board:${escapeHtml(board.presentationBoard!.boardId)}">` +
+                        `<span>${escapeHtml(board.title)}</span><small>${board.presentationTiming ? "Timed" : "Storyboard"}</small></button></article>`
+                    ).join("");
+                    this.views.updatePresentationPanel(panel, title,
+                        `<h1>Storyboards</h1><p role="status">${count}</p>${catalogue}`, [], true);
+                    return true;
+                });
+            } catch (failure) {
+                if (!active()) return;
+                const message = escapeHtml(failure instanceof Error ? failure.message : String(failure));
+                this.views.updatePresentationPanel(panel, title,
+                    `<h1>Couldn’t open the storyboard library</h1><p role="alert">${message}</p><button data-action="retry-gallery">Retry</button>`, [], true);
+            }
+        };
+        await load();
+    }
+
+    private async browseBoards(workspace: WorkspaceRef, run: boolean, source: string | undefined,
+        openNative: (ref: ArtefactRef) => Promise<void>, selectTarget: () => Promise<TargetRef | undefined>): Promise<void> {
+        const catalogue = await this.catalogue(workspace);
+        const boards = source ? catalogue.filter(board => sameDocument(source, board.board.uri)) : catalogue;
+
+        if (source && boards.length === 1) {
+            await this.open(boards[0].presentationBoard!, run, openNative, selectTarget);
+            return;
+        }
+        const entries = this.cards(boards);
+        this.views.presentationPanel("Sarga storyboards", entries.html, entries.origins, false);
+        if (!entries.choices.length) return;
+        const chosen = await vscode.window.showQuickPick(entries.choices, { title: "Open storyboard", ignoreFocusOut: true });
+        if (chosen) await this.open(chosen.ref, run, openNative, selectTarget);
+    }
+
+    async catalogue(workspace: WorkspaceRef, token?: vscode.CancellationToken,
+        showPage?: (boards: StoryboardView[], more: boolean) => boolean): Promise<StoryboardView[]> {
         const boards: StoryboardView[] = [];
         const seen = new Set<string>();
         const ids = new Set<string>();
         let cursor: string | undefined;
         let revision: string | undefined;
         do {
-            const page = await this.requests.read<Page<StoryboardView>>("sarga/storyboards/project", { workspace, cursor });
+            const page = await this.requests.read<Page<StoryboardView>>("sarga/storyboards/project", { workspace, cursor }, token);
             revision ??= page.revision;
             if (page.revision !== revision || (page.next && seen.has(page.next))) {
                 throw new Error("The Presentation catalogue changed. Open the selection again.");
@@ -81,28 +174,41 @@ export class VsCodePresentationGallery {
                     throw new Error("Presentation returned an inconsistent board identity.");
                 }
                 ids.add(ref.boardId);
-                if (!source || sameDocument(source, board.board.uri)) boards.push(board);
+                boards.push(board);
             }
+            if (showPage && !showPage(boards, !!cursor)) return boards;
         } while (cursor);
 
-        if (source && boards.length === 1) {
-            await this.open(boards[0].presentationBoard!, run, openNative, selectTarget);
-            return;
+        return boards;
+    }
+
+    async openPlayer(ref: PresentationBoardRef): Promise<void> {
+        const board = await this.requests.read<StoryboardView>("sarga/storyboards/board", ref);
+        const exact = board.presentationBoard;
+        if (!exact || exact.boardId !== ref.boardId || exact.session.hostGeneration !== ref.session.hostGeneration) {
+            throw new Error("Presentation returned a different storyboard selection.");
         }
-        const entries = boards.map(item => ({
+        if (!board.presentationTiming) return this.leases.openPanels(board, ref.entryId ?? undefined);
+        const lease = await this.requests.read<PresentationViewRef>("sarga/storyboards/presentation", {
+            board: exact, entryId: ref.entryId, playback: true,
+        });
+        await this.leases.open(board.title, exact.session.workspace, lease);
+    }
+
+    private cards(boards: StoryboardView[]) {
+        const choices = boards.map(item => ({
             label: item.title,
             detail: item.presentationBoard!.boardId,
             uri: item.thumbnail && presentationResource(item.thumbnail.uri),
             ref: item.presentationBoard!,
         }));
-        const cards = entries.map(item => `<article><h2>${escapeHtml(item.label)}</h2>` +
+        const cards = choices.map(item => `<article><h2>${escapeHtml(item.label)}</h2>` +
             (item.uri ? `<img alt="${escapeHtml(item.label)}" src="${escapeHtml(item.uri.href)}">` : "") +
             `<p>${escapeHtml(item.detail)}</p></article>`).join("");
-        this.views.presentationPanel("Sarga storyboards", cards || "<p>No storyboards match this workspace selection.</p>",
-            entries.flatMap(row => row.uri ? [row.uri.origin] : []), false);
-        if (!entries.length) return;
-        const chosen = await vscode.window.showQuickPick(entries, { title: "Open storyboard", ignoreFocusOut: true });
-        if (chosen) await this.open(chosen.ref, run, openNative, selectTarget);
+        return {
+            choices, html: cards || "<p>No storyboards match this workspace selection.</p>",
+            origins: choices.flatMap(row => row.uri ? [row.uri.origin] : []),
+        };
     }
 
     async open(ref: PresentationBoardRef, run: boolean, openNative: (ref: ArtefactRef) => Promise<void>,

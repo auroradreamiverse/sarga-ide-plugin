@@ -8,8 +8,8 @@ import { createMessageConnection, StreamMessageReader, StreamMessageWriter } fro
 import { URI } from "vscode-uri";
 import type { PresentationViewRef, PresentationWorkspaceSnapshot, StoryboardView } from "../src/CreativeProtocol";
 import type { Page, WorkflowReply } from "../src/SargaProtocol";
-import { chooseQuickPickItem, dismissQuickInput } from "./local/EditorPrompts";
-import { assertWebview } from "./local/EditorWebviews";
+import { chooseQuickPickItem } from "./local/EditorPrompts";
+import { assertWebview, webviewTabs } from "./local/EditorWebviews";
 import { registerEditorHost } from "./local/registerEditorHost";
 
 registerEditorHost();
@@ -21,8 +21,11 @@ interface InstalledProfile {
 }
 
 export async function verifyPresentationInstallation(profile: InstalledProfile, scenario: string): Promise<Record<string, unknown>> {
-    assert.equal(process.env.SARGA_HOME, undefined);
-    assert.equal(process.env.SARGA_SDK_EXECUTABLE, undefined);
+    const tenali = scenario === "tenali";
+    if (!tenali) {
+        assert.equal(process.env.SARGA_HOME, undefined);
+        assert.equal(process.env.SARGA_SDK_EXECUTABLE, undefined);
+    }
     assert.equal(process.env.JAVA_HOME, undefined);
     process.env.SARGA_PRESENTATION_HOME = profile.store;
     const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
@@ -44,7 +47,7 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
     ], { stdio: ["pipe", "pipe", "inherit"] });
     const rpc = createMessageConnection(new StreamMessageReader(java.stdout), new StreamMessageWriter(java.stdin));
     rpc.listen();
-    const timeout = setTimeout(() => java.kill(), 60_000);
+    const timeout = setTimeout(() => java.kill(), tenali ? 120_000 : 60_000);
     const read = async <T>(operation: string, input: unknown): Promise<T> => {
         const reply = await rpc.sendRequest<WorkflowReply<T>>(operation, input);
         if (!reply.value) throw new Error(JSON.stringify(reply.diagnostics));
@@ -56,9 +59,14 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
     const target = async () => assert.fail("The authored gallery requested an SDK target.");
     let bindings: vscode.Disposable[] = [];
     try {
-        await rpc.sendRequest("initialize", { capabilities: {} });
+        const initializeAt = performance.now();
+        await rpc.sendRequest("initialize", { capabilities: {}, ...(tenali ? {
+            workspaceFolders: [{ uri: workspace.toString(), name: "Tenali" }],
+        } : {}) });
+        const initializeMilliseconds = Math.round(performance.now() - initializeAt);
+        if (tenali) assert.ok(initializeMilliseconds < 10_000, `LSP initialization took ${initializeMilliseconds} ms`);
         await rpc.sendNotification("initialized", {});
-        const activated = new Promise<void>((resolve, reject) => {
+        const activated = tenali ? gallery.openWorkspace(workspace as unknown as vscode.Uri) : new Promise<void>((resolve, reject) => {
             bindings = activation.bind(async root => {
                 const snapshot = await gallery.workspace(root.toString());
                 assert.ok(snapshot);
@@ -77,12 +85,9 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
             return { scenario, failure };
         }
 
-        await Promise.race([
-            assertWebview("headless", "Sarga storyboards", 'document.querySelectorAll("article").length === 2'),
-            activated.then(() => assert.fail("The gallery closed before presenting both boards.")),
-        ]);
-        await dismissQuickInput("headless", "Open storyboard");
         await activated;
+        const expected = tenali ? 510 : 2;
+        await assertWebview("headless", "Sarga storyboards", `document.querySelectorAll("article").length === ${expected}`);
         const active = JSON.parse(await readFile(join(profile.store, "active.json"), "utf8")) as {
             version: string; manifestSha256: string;
         };
@@ -99,7 +104,28 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
             boards.push(...page.items);
             cursor = page.next;
         } while (cursor);
-        assert.equal(boards.length, 2);
+        assert.equal(boards.length, expected);
+        if (tenali) {
+            assert.equal(webviewTabs().filter(panel => panel.label === "Sarga storyboards").length, 1);
+            const still = boards.find(item => item.title.includes("Box Recovery and Stone-Reveal Contacts"));
+            const timed = boards.find(item => item.title.endsWith("— City Movement"));
+            assert.ok(still?.presentationBoard && timed?.presentationBoard);
+            await gallery.openPlayer(still.presentationBoard);
+            await assertWebview("headless", still.title, `document.querySelectorAll("figure img").length === 1 &&
+                document.querySelector("output").textContent === "1 / 2"`);
+            await assertWebview("headless", still.title, `(() => { document.querySelector('[data-action="next"]').click(); return true; })()`);
+            await assertWebview("headless", still.title, `document.querySelectorAll("figure img").length === 1 &&
+                document.querySelector("output").textContent === "2 / 2"`);
+            await assertWebview("headless", still.title, `(() => { document.querySelector('[data-action="previous"]').click(); return true; })()`);
+            await assertWebview("headless", still.title, `document.querySelector("output").textContent === "1 / 2"`);
+            await gallery.openPlayer(timed.presentationBoard);
+            const lease = webviewTabs().find(panel => panel.label === timed.title)?.evaluate('document.querySelector("iframe").src');
+            assert.equal(typeof lease, "string");
+            const response = await fetch(lease as string);
+            assert.equal(response.status, 200);
+            assert.match(await response.text(), /id="play"/u);
+            return { scenario, active, initializeMilliseconds, boards: boards.length, timedBoard: timed.title, staticBoard: still.title };
+        }
         const proof = [];
         for (const summary of boards) {
             const board = await read<StoryboardView>("sarga/storyboards/board", summary.presentationBoard);

@@ -1,5 +1,5 @@
 import { presentationResource } from "./CreativeProtocol";
-import type { PresentationPlaybackSnapshot, PresentationViewRef } from "./CreativeProtocol";
+import type { PresentationPlaybackSnapshot, PresentationViewRef, StoryboardView } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
 import type { SargaRequests } from "./SargaRequests";
 import type { WorkspaceRef } from "./SargaProtocol";
@@ -27,6 +27,34 @@ export class VsCodePresentationView {
         const panel = this.views.presentationPanel(title, body, [uri.origin]);
         const playback = lease.playback;
         panel.onDidDispose(() => { void this.close(playback).catch(() => undefined); });
+    }
+
+    openPanels(board: StoryboardView, entry?: string): void {
+        const panels = board.shots.map(shot => ({
+            ...shot,
+            source: shot.media[0]?.uri ? presentationResource(shot.media[0].uri) : undefined,
+        }));
+        if (!panels.length) throw new Error("The storyboard has no authored panels.");
+        let index = Math.max(0, panels.findIndex(shot => shot.id === entry));
+        const markup = () => {
+            const shot = panels[index];
+            const caption = escapeHtml(shot.title);
+            const view = shot.source ? `<img alt="${caption}" src="${escapeHtml(shot.source.href)}">` : "<p>No image for this panel.</p>";
+            return `<h1>${escapeHtml(board.title)}</h1><figure>${view}<figcaption>${caption}</figcaption></figure>` +
+                `<nav aria-label="Storyboard panels"><button aria-label="Previous panel" data-action="previous"${index === 0 ? " disabled" : ""}>‹</button>` +
+                ` <output aria-live="polite">${index + 1} / ${panels.length}</output> ` +
+                `<button aria-label="Next panel" data-action="next"${index === panels.length - 1 ? " disabled" : ""}>›</button></nav>`;
+        };
+        const panel = this.views.presentationPanel(board.title, markup(), origin(), true, action => {
+            const next = index + (action === "previous" ? -1 : action === "next" ? 1 : 0);
+            if (next === index || next < 0 || next >= panels.length) return;
+            index = next;
+            this.views.updatePresentationPanel(panel, board.title, markup(), origin(), true);
+        });
+        function origin(): string[] {
+            const source = panels[index].source;
+            return source ? [source.origin] : [];
+        }
     }
 
     openVideo(title: string, raw: string): void {

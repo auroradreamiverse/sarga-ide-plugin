@@ -40,6 +40,7 @@ import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.VfsUtil
@@ -124,18 +125,25 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
             page(listOf(board), next = "more")
             page(listOf(other), cursor = "more")
             interact { gallery.gallery(workspace) }
-            val outline = outline(window)
+            val catalogue = editorContent("Sarga Storyboards")
+            val boardTree = checkNotNull(UIUtil.findComponentOfType(catalogue, Tree::class.java))
+            val outline = boardTree.model.root as DefaultMutableTreeNode
             assertEquals(listOf("Arrival", "Departure"), childLabels(outline))
-            assertEquals("Arrival", (tree(window).lastSelectedPathComponent as DefaultMutableTreeNode).toString())
-            boardReply()
-            button(window, "Open Storyboard").doClick()
-            awaitTitle(window, "Arrival")
-            chooseOutline(window, "Market Street")
-            viewReply(entry = "street", view = PresentationViewRef(cover, exact))
-            button(window, "Open Panel Image").doClick()
-            awaitTitle(window, "Arrival")
-            awaitCondition { find<JButton>(content(window)).any { it.text == "Open Presentation in Browser" } }
-            assertTrue(find<JBLabel>(content(window)).any { it.text == "Open this Presentation view in your browser." })
+            boardTree.selectionPath = TreePath((outline.getChildAt(0) as DefaultMutableTreeNode).path)
+            val first = board.shots.single()
+            boardReply(
+                board.copy(
+                    presentationTiming = null,
+                    shots = listOf(first, first.copy(id = "gate", title = "City Gate")),
+                ),
+            )
+            find<JButton>(catalogue).single { it.text == "Open Storyboard" }.doClick()
+            awaitCondition { editorContentOrNull("Arrival") != null }
+            val player = editorContent("Arrival")
+            assertTrue(find<JBLabel>(player).any { it.text == "1 / 2" })
+            find<JButton>(player).single { it.accessibleContext.accessibleName == "Next panel" }.doClick()
+            assertTrue(find<JBLabel>(player).any { it.text == "2 / 2" })
+            assertTrue(find<JBLabel>(player).any { it.text == "City Gate" })
 
             page(listOf(board, other))
             boardReply()
@@ -149,18 +157,18 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
     fun testScopedGalleryRejectsChangedPagesForeignBoardsAndStaleHosts() {
         page(listOf(board), next = "more")
         page(emptyList(), cursor = "more", revision = "gallery-r10")
-        assertFailure("catalogue changed") { gallery.gallery(workspace) }
+        assertFailure("catalogue changed") { gallery.catalogue(workspace) }
 
         page(emptyList(), next = "more")
         page(emptyList(), cursor = "more", next = "more")
-        assertFailure("repeated a catalogue page") { gallery.gallery(workspace) }
+        assertFailure("repeated a catalogue page") { gallery.catalogue(workspace) }
 
         page(listOf(board, board))
-        assertFailure("inconsistent storyboard identity") { gallery.gallery(workspace) }
+        assertFailure("inconsistent storyboard identity") { gallery.catalogue(workspace) }
 
         val other = exact.copy(session = session.copy(workspace = workspace.copy(revision = 8)))
         page(listOf(board.copy(presentationTiming = null, presentationBoard = other)))
-        assertFailure("inconsistent storyboard identity") { gallery.gallery(workspace) }
+        assertFailure("inconsistent storyboard identity") { gallery.catalogue(workspace) }
 
         boardReply(
             board.copy(
@@ -546,14 +554,14 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
 
     fun testGalleryRejectsAnSdkBoardWithoutAPresentationIdentity() {
         page(listOf(board.copy(presentationBoard = null, presentationTiming = null)))
-        assertFailure("Required value was null") { gallery.gallery(workspace) }
+        assertFailure("Required value was null") { gallery.catalogue(workspace) }
     }
 
     fun testBoardOpenRejectsAnUnboundOrSubstitutedStoryboardWithoutChangingTheOutline() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             page(listOf(board))
             interact { gallery.gallery(workspace) }
-            val previous = window.contentManager.selectedContent
+            val previous = editorContent("Sarga Storyboards")
             val departure = exact.copy(boardId = "lotus/film/sequence/departure")
             for ((identity, diagnostic) in listOf(
                 null to "Required value was null",
@@ -561,8 +569,12 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
             )) {
                 boardReply(board.copy(presentationBoard = identity, presentationTiming = null))
                 assertFailure(diagnostic) { gallery.open(exact) }
-                assertSame(previous, window.contentManager.selectedContent)
-                assertEquals(listOf("Arrival"), childLabels(outline(window)))
+                assertSame(previous, editorContent("Sarga Storyboards"))
+                val outline =
+                    checkNotNull(
+                        UIUtil.findComponentOfType(previous, Tree::class.java),
+                    ).model.root as DefaultMutableTreeNode
+                assertEquals(listOf("Arrival"), childLabels(outline))
             }
         }
 
@@ -585,7 +597,7 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
         }
 
     fun testProjectStoryboardActionUsesPresentationWithoutRequestingAnSdkTarget() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             val editor = project.service<IntellijCreativeViews>()
             val scoped =
                 PresentationWorkspaceSnapshot(workspace, board.board.uri, exact.sourceDigest, null, emptyList())
@@ -598,13 +610,12 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
                 if (run) select("Choose a storyboard to export", DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
                 interact { editor.storyboard(null, run) }
 
-                assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
-                assertEquals(listOf("Arrival"), childLabels(outline(window)))
+                assertGalleryBoard("Arrival")
             }
         }
 
     fun testContextualPresentationGalleryUsesItsOwnWorkspaceInsteadOfTheFallbackProject() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             val editorial = mapOf("presentationWorkspace" to workspace)
             val candidate =
                 decode<IntellijActionCandidate>(
@@ -615,8 +626,7 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
 
             interact { project.service<IntellijStoryboards>().contextual("storyboard.gallery", scope, candidate) }
 
-            assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
-            assertEquals(listOf("Arrival"), childLabels(outline(window)))
+            assertGalleryBoard("Arrival")
         }
 
     fun testExportRejectsAnUntimedBoardBeforeRequestingAnExportPlan() {
@@ -768,6 +778,21 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
 
     private fun actionLabels(window: ToolWindow) =
         find<JButton>(content(window)).map { it.text }.filterNot { it in setOf("Previous", "Next") }
+
+    private fun editorContentOrNull(title: String) =
+        FileEditorManager
+            .getInstance(project)
+            .openFiles
+            .filterIsInstance<SargaEditorFile>()
+            .singleOrNull { it.name == title }
+            ?.view
+
+    private fun editorContent(title: String) = checkNotNull(editorContentOrNull(title))
+
+    private fun assertGalleryBoard(title: String) {
+        val tree = checkNotNull(UIUtil.findComponentOfType(editorContent("Sarga Storyboards"), Tree::class.java))
+        assertEquals(listOf(title), childLabels(tree.model.root as DefaultMutableTreeNode))
+    }
 
     private fun content(window: ToolWindow) = checkNotNull(window.contentManager.selectedContent).component
 

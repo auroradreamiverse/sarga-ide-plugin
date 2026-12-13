@@ -259,8 +259,9 @@ image::data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAABNgAAAKaCAIAAABjlHN2AAAABmJ
 
 == Storyboards and creative previews
 
-* Provide *View Storyboards* for the current workspace, including a standalone Presentation project. Show board titles, types, sources, available covers and qualified identities from its pinned Presentation catalogue. Opening the gallery requires neither a Sarga build target nor a Gradle sync.
-* Provide *Open This Storyboard* for a registered source and *Open Selected Shot* for an exact entry. Open the Presentation view from the IDE. Preserve the authored hierarchy and notes through the host projection. Use the host's own view for timing, play, pause, seek and audio. Show static boards with their authored navigation and available media.
+* Open *Sarga* from the left editor rail and select a project under the opened root. The selected project provides collapsible *Storyboards* and *Artefacts* sections. Open a selected board or exact retained output in the editor area.
+* *View Storyboards* opens the selected project's authored Presentation library in a single gallery. The IDE shows loading and Presentation errors in that gallery. Opening the gallery requires neither a Sarga build target nor a Gradle sync.
+* The storyboard player shows one authored panel at a time. Untimed boards use previous and next controls. Timed boards also support play, pause, seek and audio through the Presentation host. *Open This Storyboard* and *Open Selected Shot* retain the exact source or entry and its authored hierarchy and notes.
 * Offer *Export Animatic* through Presentation for the reviewed board, timeline, output and encoding. Offer SDK-native build, render and production actions only for declared native links with an eligible target. Reopen saved exports with Presentation and reopen native receipts with the SDK using the issuer, receipt ID and digest.
 * Browse Blender build outputs and preview the available images, render passes, frame sequences, animation, or 3D assets. Provide suitable image zoom, playback, or 3D orbit and fit controls where the available preview supports them.
 * Identify the producing target, run, and source when available. Let users open the native `.blend` output in the selected Blender installation. When a preview is unavailable, show the file, the reason, and the supported action.

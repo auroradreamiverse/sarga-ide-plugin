@@ -17,28 +17,53 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptO
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 
 /** Opens one workspace catalogue and delegates the hosted views to Presentation. */
-internal class IntellijPresentationGallery(private val project: Project) {
+@Service(Service.Level.PROJECT)
+internal class IntellijPresentationGallery(
+    private val project: Project,
+) {
     private val requests get() = project.service<IntellijRequests>()
     private val views get() = project.service<IntellijEvidenceViews>()
     private val hosted = IntellijPresentationView(project)
     private val activation = IntellijPresentationActivation(project)
+    private val loading = ConcurrentHashMap.newKeySet<URI>()
 
     suspend fun workspace(file: VirtualFile?): PresentationWorkspaceSnapshot? {
-        val known = file?.let(project.service<IntellijAdapter>()::projectFor)
-        val root = known?.presentation?.workspace?.root ?: known?.project?.workspace?.root
-            ?: file?.localPathOrNull()?.let { path ->
-                generateSequence(if (Files.isDirectory(path)) path else path.parent, Path::getParent)
-                    .firstOrNull { Files.exists(it.resolve("gradle/presentation.lock.json")) ||
-                        Files.exists(it.resolve("src/main/storyboards/library.yaml")) }?.toUri()
+        val root =
+            withContext(Dispatchers.IO) {
+                file?.localPathOrNull()?.let { path ->
+                    generateSequence(if (Files.isDirectory(path)) path else path.parent, Path::getParent)
+                        .firstOrNull {
+                            Files.isRegularFile(it.resolve("src/main/storyboards/library.yaml")) ||
+                                Files.isRegularFile(it.resolve("gradle/presentation.lock.json"))
+                        }
+                        ?.toUri()
+                }
+            } ?: file?.let(project.service<IntellijAdapter>()::projectFor)?.let {
+                it.presentation?.workspace?.root ?: it.project?.workspace?.root
             } ?: project.basePath?.let { Path.of(it).toUri() } ?: return null
+        return workspaceAt(root)
+    }
+
+    suspend fun openWorkspace(root: URI) {
+        loadGallery(root) {
+            checkNotNull(workspaceAt(root)) { "The selected workspace has no Presentation catalogue." }.workspace
+        }
+    }
+
+    private suspend fun workspaceAt(root: URI): PresentationWorkspaceSnapshot? {
         if (root.scheme == "file" && root.authority.isNullOrEmpty()) activation.provision(Path.of(root))
         return try {
             requests.query(OpenProject(root), SargaWorkflowServer::openPresentationProject)
@@ -47,10 +72,82 @@ internal class IntellijPresentationGallery(private val project: Project) {
         }
     }
 
-    suspend fun gallery(workspace: WorkspaceRef, source: URI? = null, run: Boolean = false, file: VirtualFile? = null) {
-        if (workspace.root.scheme == "file" && workspace.root.authority.isNullOrEmpty()) {
-            activation.provision(Path.of(workspace.root))
+    suspend fun gallery(
+        workspace: WorkspaceRef,
+        source: URI? = null,
+        run: Boolean = false,
+        file: VirtualFile? = null,
+    ) {
+        if (source != null || run) {
+            browse(workspace, source, run, file)
+            return
         }
+        loadGallery(workspace.root, file) {
+            val root = workspace.root
+            if (root.scheme == "file" && root.authority.isNullOrEmpty()) activation.provision(Path.of(root))
+            workspace
+        }
+    }
+
+    private suspend fun loadGallery(
+        root: URI,
+        file: VirtualFile? = null,
+        resolve: suspend () -> WorkspaceRef,
+    ) {
+        if (!loading.add(root)) return
+        try {
+            views.storyboard(
+                "Sarga Storyboards",
+                IntellijStoryboardItem("Project Storyboards", "Loading storyboards…"),
+                galleryRoot = root,
+                reveal = true,
+            )
+            val workspace = resolve()
+            catalogue(workspace) { boards, more ->
+                showGallery(workspace, file, boards, more, root)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            views.storyboard(
+                "Sarga Storyboards",
+                IntellijStoryboardItem(
+                    "Project Storyboards",
+                    failure.message ?: "Presentation could not open this catalogue.",
+                    actions = mapOf("Retry" to suspend { openWorkspace(root) }),
+                ),
+                galleryRoot = root,
+            )
+        } finally {
+            loading.remove(root)
+        }
+    }
+
+    private suspend fun browse(
+        workspace: WorkspaceRef,
+        source: URI?,
+        run: Boolean,
+        file: VirtualFile?,
+        showPage: (suspend (List<StoryboardView>, Boolean) -> Unit)? = null,
+    ) {
+        val boards = catalogue(workspace, showPage).filter { source == null || it.board.uri == source }
+
+        if (run) {
+            val selected = requests.choose("Choose a storyboard to export", boards, StoryboardView::title) ?: return
+            export(board(checkNotNull(selected.presentationBoard)))
+            return
+        }
+        if (source != null && boards.size == 1) {
+            open(checkNotNull(boards.single().presentationBoard), file)
+            return
+        }
+        if (showPage == null) showGallery(workspace, file, boards, more = false, galleryRoot = null)
+    }
+
+    suspend fun catalogue(
+        workspace: WorkspaceRef,
+        showPage: (suspend (List<StoryboardView>, Boolean) -> Unit)? = null,
+    ): List<StoryboardView> {
         val boards = mutableListOf<StoryboardView>()
         val seen = mutableSetOf<String>()
         val ids = mutableSetOf<String>()
@@ -65,60 +162,122 @@ internal class IntellijPresentationGallery(private val project: Project) {
                 check(ref.session.workspace == workspace && ids.add(ref.boardId)) {
                     "Presentation returned an inconsistent storyboard identity."
                 }
-                if (source == null || board.board.uri == source) boards += board
+                boards += board
             }
             cursor = page.next
             check(cursor == null || seen.add(cursor)) { "Presentation repeated a catalogue page." }
+            showPage?.invoke(boards, cursor != null)
         } while (cursor != null)
 
-        if (run) {
-            val selected = requests.choose("Choose a storyboard to export", boards, StoryboardView::title) ?: return
-            export(board(checkNotNull(selected.presentationBoard)))
+        return boards
+    }
+
+    suspend fun openPlayer(ref: PresentationBoardRef) {
+        val board = board(ref)
+        val exact = checkNotNull(board.presentationBoard)
+        if (board.presentationTiming == null) {
+            val panels = board.shots.map { it.title to it.media.firstOrNull()?.uri }
+            views.presentationPanels(board.title, panels, board.shots.indexOfFirst { it.id == ref.entryId })
             return
         }
-        if (source != null && boards.size == 1) {
-            open(checkNotNull(boards.single().presentationBoard), file)
-            return
-        }
-        val items = boards.map { snapshot ->
-            val selected = checkNotNull(snapshot.presentationBoard)
+        hosted(board.title, exact, ref.entryId, playback = true, editor = true)
+    }
+
+    private suspend fun showGallery(
+        workspace: WorkspaceRef,
+        file: VirtualFile?,
+        boards: List<StoryboardView>,
+        more: Boolean,
+        galleryRoot: URI?,
+    ) {
+        val items =
+            boards.map { snapshot ->
+                val selected = checkNotNull(snapshot.presentationBoard)
+                IntellijStoryboardItem(
+                    snapshot.title,
+                    selected.boardId,
+                    actions =
+                        mapOf(
+                            "Open Storyboard" to
+                                suspend { if (galleryRoot != null) openPlayer(selected) else open(selected, file) },
+                        ),
+                )
+            }
+        val outline =
             IntellijStoryboardItem(
-                snapshot.title, selected.boardId,
-                actions = mapOf("Open Storyboard" to suspend { open(selected, file) }),
+                "Project Storyboards",
+                when {
+                    more -> "${items.size} boards loaded · Loading…"
+                    items.isEmpty() -> "No storyboards match this workspace selection."
+                    else -> "${items.size} boards · ${workspace.root}"
+                },
+                children = items,
             )
-        }
-        val outline = IntellijStoryboardItem(
-            "Project Storyboards", if (items.isEmpty()) "No storyboards match this workspace selection." else workspace.root.toString(),
-            children = items,
+        views.storyboard(
+            "Sarga Storyboards",
+            outline,
+            if (galleryRoot ==
+                null
+            ) {
+                items.firstOrNull()
+            } else {
+                null
+            },
+            galleryRoot,
         )
-        views.storyboard("Sarga Storyboards", outline, items.firstOrNull())
     }
 
     suspend fun open(ref: PresentationBoardRef, file: VirtualFile? = null) {
         val board = board(ref)
         val exact = checkNotNull(board.presentationBoard)
-        val rows = board.shots.map { shot ->
-            val actions = buildMap<String, suspend () -> Unit> {
-                if (shot.media.isNotEmpty()) put("Open Panel Image") { hosted(board.title, exact, shot.id, false) }
-                if (board.presentationTiming != null) put("Play from Entry") { hosted(board.title, exact, shot.id, true) }
+        val rows =
+            board.shots.map { shot ->
+                val actions =
+                    buildMap<String, suspend () -> Unit> {
+                        if (shot.media.isNotEmpty()) {
+                            put(
+                                "Open Panel Image",
+                            ) { hosted(board.title, exact, shot.id, false) }
+                        }
+                        if (board.presentationTiming !=
+                            null
+                        ) {
+                            put("Play from Entry") { hosted(board.title, exact, shot.id, true) }
+                        }
+                    }
+                IntellijStoryboardItem(
+                    shot.title,
+                    (listOf(shot.id) + shot.notes.values).joinToString("\n"),
+                    actions = actions,
+                )
             }
-            IntellijStoryboardItem(shot.title, (listOf(shot.id) + shot.notes.values).joinToString("\n"), actions = actions)
-        }
-        val linked = board.presentationPreviews.map { item ->
-            IntellijStoryboardItem(
-                item.entryId?.let { "Saved output · $it" } ?: "Saved output", item.receipt.receiptId,
-                actions = mapOf("Open Saved Output" to suspend { reopen(exact.session.workspace, item.receipt, file) }),
-            )
-        }
-        val actions = buildMap<String, suspend () -> Unit> {
-            if (board.thumbnail != null) put("Open Cover") { hosted(board.title, exact, null, false) }
-            if (board.presentationTiming != null) {
-                put("Play Storyboard") { hosted(board.title, exact, null, true) }
-                put("Export Animatic") { export(board) }
+        val linked =
+            board.presentationPreviews.map { item ->
+                IntellijStoryboardItem(
+                    item.entryId?.let { "Saved output · $it" } ?: "Saved output",
+                    item.receipt.receiptId,
+                    actions =
+                        mapOf("Open Saved Output" to suspend { reopen(exact.session.workspace, item.receipt, file) }),
+                )
             }
-        }
-        val outline = IntellijStoryboardItem(board.title, storyboardSummary(board), children = rows + linked, actions = actions)
-        views.storyboard(board.title, outline, rows.singleOrNull { it.label == board.shots.singleOrNull { shot -> shot.id == exact.entryId }?.title })
+        val actions =
+            buildMap<String, suspend () -> Unit> {
+                if (board.thumbnail != null) put("Open Cover") { hosted(board.title, exact, null, false) }
+                if (board.presentationTiming != null) {
+                    put("Play Storyboard") { hosted(board.title, exact, null, true) }
+                    put("Export Animatic") { export(board) }
+                }
+            }
+        val outline =
+            IntellijStoryboardItem(board.title, storyboardSummary(board), children = rows + linked, actions = actions)
+        views.storyboard(
+            board.title,
+            outline,
+            rows.singleOrNull {
+                it.label ==
+                    board.shots.singleOrNull { shot -> shot.id == exact.entryId }?.title
+            },
+        )
     }
 
     private suspend fun board(ref: PresentationBoardRef): StoryboardView =
@@ -129,24 +288,39 @@ internal class IntellijPresentationGallery(private val project: Project) {
             }
         }
 
-    private suspend fun hosted(title: String, board: PresentationBoardRef, entry: String?, playback: Boolean) {
-        val lease = requests.query<PresentationViewRef>(
-            IntellijPresentationViewQuery(board, entry, playback), SargaWorkflowServer::presentationView,
-        )
-        hosted.open(title, board.session.workspace, lease)
+    private suspend fun hosted(
+        title: String,
+        board: PresentationBoardRef,
+        entry: String?,
+        playback: Boolean,
+        editor: Boolean = false,
+    ) {
+        val lease =
+            requests.query<PresentationViewRef>(
+                IntellijPresentationViewQuery(board, entry, playback),
+                SargaWorkflowServer::presentationView,
+            )
+        hosted.open(title, board.session.workspace, lease, editor)
     }
 
     private suspend fun export(board: StoryboardView) {
         val timing = checkNotNull(board.presentationTiming) { "The selected board has no timed animatic export." }
-        val timeline = requests.query<PresentationTimeline>(
-            PresentationTimelineQuery(timing), SargaWorkflowServer::presentationTimeline,
-        )
-        val options = listOf(
-            PresentationExportEncoding("mp4", "av1", 1920, 1080, 24, 1, "aac", 48_000),
-            PresentationExportEncoding("webm", "vp9", 1920, 1080, 24, 1, "opus", 48_000),
-        )
-        val format = requests.choose("Animatic format", options) { "${it.container.uppercase()} · ${it.videoCodec} / ${it.audioCodec}" }
-            ?: return
+        val timeline =
+            requests.query<PresentationTimeline>(
+                PresentationTimelineQuery(timing),
+                SargaWorkflowServer::presentationTimeline,
+            )
+        val options =
+            listOf(
+                PresentationExportEncoding("mp4", "av1", 1920, 1080, 24, 1, "aac", 48_000),
+                PresentationExportEncoding("webm", "vp9", 1920, 1080, 24, 1, "opus", 48_000),
+            )
+        val format =
+            requests.choose(
+                "Animatic format",
+                options,
+            ) { "${it.container.uppercase()} · ${it.videoCodec} / ${it.audioCodec}" }
+                ?: return
         val destination = "build/presentation/animatics/${timing.board.boardId}.${format.container}"
         val selected = PresentationExportSelection(timing, timeline.timelineDigest, timeline.range, format, destination)
         val plan = requests.query<PresentationExportPlan>(selected, SargaWorkflowServer::presentationExportPlan)
@@ -159,10 +333,15 @@ internal class IntellijPresentationGallery(private val project: Project) {
         }
         val workspace = timing.board.session.workspace
         val grant = requests.review(workspace, "export-animatic", plan.planRevision, detail) ?: return
-        val receipt = requests.run<PresentationReceiptRef>(
-            "Exporting animatic", PresentationExportReview(plan, grant), send = SargaWorkflowServer::presentationExport,
-        )
-        check(receipt.ownerKind == StoryboardReceiptOwner.PRESENTATION) { "The animatic receipt has a different issuer." }
+        val receipt =
+            requests.run<PresentationReceiptRef>(
+                "Exporting animatic",
+                PresentationExportReview(plan, grant),
+                send = SargaWorkflowServer::presentationExport,
+            )
+        check(
+            receipt.ownerKind == StoryboardReceiptOwner.PRESENTATION,
+        ) { "The animatic receipt has a different issuer." }
         reopen(workspace, receipt, null)
     }
 

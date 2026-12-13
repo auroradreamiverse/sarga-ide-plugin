@@ -16,6 +16,7 @@ import { VsCodeRunConfigurations } from "./VsCodeRunConfigurations";
 import { VsCodeTesting } from "./VsCodeTesting";
 import { VsCodePresentationActivation } from "./VsCodePresentationActivation";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
+import { readProjectArtefacts } from "./SavedArtefacts";
 import type { ArtefactRef } from "./SargaProtocol";
 
 export class VsCodeAdapter {
@@ -44,7 +45,12 @@ export class VsCodeAdapter {
         this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views,
             target => this.tree.runsChanged(target));
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests,
-            target => this.execution.activeRuns(target), value => vscode.Uri.parse(value).path));
+            target => this.execution.activeRuns(target), value => vscode.Uri.parse(value).path), {
+            artefacts: async (workspace, token) => (await readProjectArtefacts(requests, workspace, token)).receipts.map(row => row.ref),
+            storyboards: (workspace, token) => this.creative.workspaceStoryboards(workspace, token),
+            openBoard: ref => this.creative.openProjectBoard(ref),
+            openArtefact: ref => this.creative.inspectProjectArtefact(ref),
+        });
         this.presentation = new VsCodePresentationActivation(context);
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri,
             root => this.presentation.ensure(root));

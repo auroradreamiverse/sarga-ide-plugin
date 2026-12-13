@@ -58,8 +58,42 @@ import javax.swing.JComponent
 import javax.swing.JPanel
 
 @Service(Service.Level.PROJECT)
-internal class IntellijEvidenceViews(private val project: Project) {
-    suspend fun show(title: String, text: String) = withContext(Dispatchers.EDT) {
+internal class IntellijEvidenceViews(
+    private val project: Project,
+) {
+    suspend fun editorText(
+        title: String,
+        text: String,
+    ) = withContext(Dispatchers.EDT) {
+        openEditor(title, JBScrollPane(textArea(text)))
+    }
+
+    private val galleries = mutableMapOf<URI, SargaEditorFile>()
+
+    private fun openEditor(
+        title: String,
+        component: JComponent,
+        owner: Disposable? = null,
+    ): SargaEditorFile? {
+        if (project.isDisposed) {
+            owner?.let(Disposer::dispose)
+            return null
+        }
+        try {
+            val editors = FileEditorManager.getInstance(project)
+            val file = SargaEditorFile(title, component, owner)
+            check(editors.openFile(file, true).isNotEmpty()) { "The Sarga editor view could not be opened." }
+            return file
+        } catch (failure: Exception) {
+            owner?.let(Disposer::dispose)
+            throw failure
+        }
+    }
+
+    suspend fun show(
+        title: String,
+        text: String,
+    ) = withContext(Dispatchers.EDT) {
         tab(title, JBScrollPane(textArea(text)))
     }
 
@@ -85,10 +119,12 @@ internal class IntellijEvidenceViews(private val project: Project) {
     ) = withContext(Dispatchers.EDT) {
         if (project.isDisposed) return@withContext
         val requests = project.service<IntellijRequests>()
-        val logs = openLogs?.let { showLogs ->
-            { requests.action { showLogs() } }
-        }
-        val panel = IntellijResultsPanel(receipts, notes, logs) { command, row -> requests.action { action(command, row) } }
+        val logs =
+            openLogs?.let { showLogs ->
+                { requests.action { showLogs() } }
+            }
+        val panel =
+            IntellijResultsPanel(receipts, notes, logs) { command, row -> requests.action { action(command, row) } }
         tab(title, panel)
     }
 
@@ -96,17 +132,99 @@ internal class IntellijEvidenceViews(private val project: Project) {
         project.service<IntellijScopedResults>().present("Render Evidence", evidence.receipts, listOf(evidence.summary))
     }
 
-    suspend fun storyboard(title: String, outline: IntellijStoryboardItem, initial: IntellijStoryboardItem? = null) =
-        withContext(Dispatchers.EDT) {
-            val requests = project.service<IntellijRequests>()
-            val panel = IntellijStoryboardPanel(outline = outline, initial = initial, open = requests::action) { ref, accept ->
+    suspend fun storyboard(
+        title: String,
+        outline: IntellijStoryboardItem,
+        initial: IntellijStoryboardItem? = null,
+        galleryRoot: URI? = null,
+        reveal: Boolean = galleryRoot == null,
+    ) = withContext(Dispatchers.EDT) {
+        val requests = project.service<IntellijRequests>()
+        val panel =
+            IntellijStoryboardPanel(outline = outline, initial = initial, open = requests::action) { ref, accept ->
                 requests.action {
                     val thumbnail = storyboardImage(ref)
                     withContext(Dispatchers.EDT) { accept(thumbnail) }
                 }
             }
+        if (galleryRoot == null) {
             tab(title, panel)
+        } else {
+            galleryEditor(title, galleryRoot, panel, reveal)
         }
+    }
+
+    private fun galleryEditor(
+        title: String,
+        root: URI,
+        component: JComponent,
+        reveal: Boolean,
+    ) {
+        if (project.isDisposed) return
+        val editors = FileEditorManager.getInstance(project)
+        val current = galleries[root]
+        if (current != null && editors.isFileOpen(current)) {
+            current.view.removeAll()
+            current.view.add(component, BorderLayout.CENTER)
+            current.view.revalidate()
+            current.view.repaint()
+            if (reveal) editors.openFile(current, true)
+            return
+        }
+        if (!reveal) return
+        val container = JPanel(BorderLayout()).apply { add(component, BorderLayout.CENTER) }
+        openEditor(title, container)?.let { galleries[root] = it }
+    }
+
+    suspend fun presentationPanels(
+        title: String,
+        panels: List<Pair<String, URI?>>,
+        first: Int,
+    ) = withContext(Dispatchers.EDT) {
+        check(panels.isNotEmpty()) { "The storyboard has no authored panels." }
+        panels.mapNotNull { it.second }.forEach(::requirePresentationViewUri)
+        val browser = if (JBCefApp.isSupported()) JBCefBrowser() else null
+        val preview = JBLabel("Embedded panel image unavailable", javax.swing.SwingConstants.CENTER)
+        val caption = JBLabel("", javax.swing.SwingConstants.CENTER)
+        val counter = JBLabel()
+        val previous = JButton("‹").apply { accessibleContext.accessibleName = "Previous panel" }
+        val next = JButton("›").apply { accessibleContext.accessibleName = "Next panel" }
+        var index = first.coerceIn(panels.indices)
+
+        fun select(position: Int) {
+            index = position.coerceIn(panels.indices)
+            val (label, uri) = panels[index]
+            caption.text = label
+            counter.text = "${index + 1} / ${panels.size}"
+            previous.isEnabled = index > 0
+            next.isEnabled = index < panels.lastIndex
+            if (uri !=
+                null
+            ) {
+                browser?.loadURL(uri.toASCIIString())
+            } else {
+                browser?.loadHTML("<p>No image for this panel.</p>")
+            }
+            preview.text = if (uri == null) "No image for this panel." else "Embedded panel image unavailable"
+        }
+        previous.addActionListener { select(index - 1) }
+        next.addActionListener { select(index + 1) }
+        val controls =
+            JPanel().apply {
+                add(previous)
+                add(counter)
+                add(next)
+            }
+        val content =
+            JPanel(BorderLayout()).apply {
+                add(caption, BorderLayout.NORTH)
+                add(browser?.component ?: preview, BorderLayout.CENTER)
+                add(controls, BorderLayout.SOUTH)
+            }
+        select(index)
+        openEditor(title, content, browser)
+        Unit
+    }
 
     suspend fun storyboardImage(ref: ArtefactRef, thumbnail: Boolean = true): ImageIcon? =
         withContext(Dispatchers.IO) {
@@ -162,7 +280,12 @@ internal class IntellijEvidenceViews(private val project: Project) {
         val evidence = textArea(notes).apply { rows = 8 }
         content.add(JBScrollPane(evidence), BorderLayout.SOUTH)
         handoff?.let { open ->
-            content.add(JButton("Open in Native Tool").apply { addActionListener { requests.action { open() } } }, BorderLayout.NORTH)
+            content.add(
+                JButton("Open in Native Tool").apply {
+                    addActionListener { requests.action { open() } }
+                },
+                BorderLayout.NORTH,
+            )
         }
         val browser = if (JBCefApp.isSupported()) JBCefBrowser(file.toUri().toASCIIString()) else null
         if (browser == null) {
@@ -174,7 +297,12 @@ internal class IntellijEvidenceViews(private val project: Project) {
         tab(title, content, browser)
     }
 
-    suspend fun presentation(title: String, uri: URI, closed: () -> Unit = {}) = withContext(Dispatchers.EDT) {
+    suspend fun presentation(
+        title: String,
+        uri: URI,
+        editor: Boolean = false,
+        closed: () -> Unit = {},
+    ) = withContext(Dispatchers.EDT) {
         requirePresentationViewUri(uri)
         if (project.isDisposed) {
             closed()
@@ -194,7 +322,8 @@ internal class IntellijEvidenceViews(private val project: Project) {
                 browser.component.accessibleContext.accessibleName = title
                 panel.add(browser.component, BorderLayout.CENTER)
             }
-            tab(title, panel, owner)
+            if (editor) openEditor(title, panel, owner) else tab(title, panel, owner)
+            Unit
         } catch (failure: Exception) {
             Disposer.dispose(owner)
             throw failure
@@ -241,13 +370,17 @@ internal class IntellijEvidenceViews(private val project: Project) {
         }
     }
 
-    suspend fun console(title: String): ConsoleView = withContext(Dispatchers.EDT) {
-        val console = TextConsoleBuilderFactory.getInstance().createBuilder(project).console
-        val descriptor = RunContentDescriptor(console, null, console.component, title)
-        Disposer.register(descriptor, console)
-        RunContentManager.getInstance(project).showRunContent(DefaultRunExecutor.getRunExecutorInstance(), descriptor)
-        console
-    }
+    suspend fun console(title: String): ConsoleView =
+        withContext(Dispatchers.EDT) {
+            val console = TextConsoleBuilderFactory.getInstance().createBuilder(project).console
+            val descriptor = RunContentDescriptor(console, null, console.component, title)
+            Disposer.register(descriptor, console)
+            RunContentManager
+                .getInstance(
+                    project,
+                ).showRunContent(DefaultRunExecutor.getRunExecutorInstance(), descriptor)
+            console
+        }
 
     fun receipt(
         console: ConsoleView,
@@ -323,10 +456,13 @@ internal class IntellijEvidenceViews(private val project: Project) {
                 layout.add(player.component, BorderLayout.CENTER)
                 tab(title, layout, player)
                 return@withContext
-            } else if (resource != null && resource.extension() in embeddedMediaFormats && Files.isRegularFile(resource)) {
-                val open = javax.swing.JButton("Play saved media").apply {
-                    addActionListener { BrowserUtil.browse(resource.toUri()) }
-                }
+            } else if (resource != null && resource.extension() in embeddedMediaFormats &&
+                Files.isRegularFile(resource)
+            ) {
+                val open =
+                    javax.swing.JButton("Play saved media").apply {
+                        addActionListener { BrowserUtil.browse(resource.toUri()) }
+                    }
                 layout.add(open, BorderLayout.NORTH)
             }
             tab(title, layout)
@@ -343,14 +479,20 @@ internal class IntellijEvidenceViews(private val project: Project) {
         FileEditorManager.getInstance(project).openFile(file, true)
     }
 
-    private fun tab(title: String, component: JComponent, owner: Disposable? = null) {
-        val window = checkNotNull(ToolWindowManager.getInstance(project).getToolWindow("Sarga")) {
-            "The Sarga tool window is unavailable."
-        }
+    private fun tab(
+        title: String,
+        component: JComponent,
+        owner: Disposable? = null,
+    ) {
+        val window =
+            checkNotNull(ToolWindowManager.getInstance(project).getToolWindow("Sarga")) {
+                "The Sarga tool window is unavailable."
+            }
+        val manager = window.contentManager
         val content = ContentFactory.getInstance().createContent(component, title, false)
         owner?.let(content::setDisposer)
-        window.contentManager.addContent(content)
-        window.contentManager.setSelectedContent(content)
+        manager.addContent(content)
+        manager.setSelectedContent(content)
         window.show()
     }
 

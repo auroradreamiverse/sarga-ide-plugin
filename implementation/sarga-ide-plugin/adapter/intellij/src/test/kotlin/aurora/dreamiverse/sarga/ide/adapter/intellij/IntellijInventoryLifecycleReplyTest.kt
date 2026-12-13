@@ -620,7 +620,11 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             )
         val snapshot = ProjectSnapshot(target.workspace, target.dialect, listOf(model), target, emptyList())
         val contents = IntellijInventoryTree(project)
-        val tree = contents.component.viewport.view as Tree
+        val tree =
+            checkNotNull(
+                com.intellij.util.ui.UIUtil
+                    .findComponentOfType(contents.component, Tree::class.java),
+            )
 
         fun branch(): DefaultMutableTreeNode? =
             (tree.model.root as DefaultMutableTreeNode)
