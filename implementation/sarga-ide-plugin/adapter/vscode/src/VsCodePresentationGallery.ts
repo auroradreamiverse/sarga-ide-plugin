@@ -85,8 +85,27 @@ export class VsCodePresentationGallery {
     private player(root: string): VsCodeStoryboardWorkspace {
         const open = this.galleries.get(root);
         if (open) return open;
+        let disabledCenteredLayout = false;
         const player = new VsCodeStoryboardWorkspace(this.views, lease => this.leases.release(lease), async on => {
-            await vscode.commands.executeCommand(on ? "workbench.action.toggleZenMode" : "workbench.action.exitZenMode");
+            if (on) {
+                await vscode.commands.executeCommand("workbench.action.toggleZenMode");
+                try {
+                    if (vscode.workspace.getConfiguration("zenMode").get("centerLayout", true)) {
+                        await vscode.commands.executeCommand("workbench.action.toggleCenteredLayout");
+                        disabledCenteredLayout = true;
+                    }
+                } catch (failure) {
+                    await vscode.commands.executeCommand("workbench.action.exitZenMode");
+                    throw failure;
+                }
+                return;
+            }
+            try {
+                if (disabledCenteredLayout) await vscode.commands.executeCommand("workbench.action.toggleCenteredLayout");
+            } finally {
+                disabledCenteredLayout = false;
+                await vscode.commands.executeCommand("workbench.action.exitZenMode");
+            }
         }, failure => {
             void vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure));
         });

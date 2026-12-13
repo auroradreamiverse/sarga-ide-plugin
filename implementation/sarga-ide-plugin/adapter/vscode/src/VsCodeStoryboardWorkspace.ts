@@ -42,7 +42,7 @@ export class VsCodeStoryboardWorkspace {
         const pane = this.panes[this.focused];
         this.clear(pane);
         pane.content = { html: "<p role='status'>Loading storyboard…</p>" };
-        this.panel.reveal(undefined, true);
+        this.panel.reveal(undefined, false);
         this.paint();
         return { pane: this.focused, generation: pane.generation };
     }

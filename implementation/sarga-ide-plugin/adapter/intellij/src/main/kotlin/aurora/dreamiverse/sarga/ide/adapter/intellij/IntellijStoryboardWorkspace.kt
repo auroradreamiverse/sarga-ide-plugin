@@ -9,6 +9,7 @@ import java.awt.FlowLayout
 import javax.swing.BorderFactory
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.JLayeredPane
 import javax.swing.JPanel
 import javax.swing.JSplitPane
 
@@ -33,21 +34,45 @@ internal class IntellijStoryboardWorkspace : Disposable {
     private var split = false
     private var closed = false
     private val panesContainer = JPanel(BorderLayout())
-    private val splitButton = JButton("Split view").apply { addActionListener { toggleSplit() } }
-    private val fullScreenButton = JButton("Full Screen")
-    private val player = JPanel(BorderLayout()).apply {
-        add(JPanel(FlowLayout(FlowLayout.TRAILING)).apply {
-            add(splitButton)
-            add(fullScreenButton)
-        }, BorderLayout.NORTH)
-        add(panesContainer, BorderLayout.CENTER)
+    private val splitButton = JButton().apply { addActionListener { toggleSplit() } }
+    private val fullScreenButton = JButton()
+    private val toolbar = JPanel(FlowLayout(FlowLayout.TRAILING, 4, 0)).apply {
+        isOpaque = false
+        add(splitButton)
+        add(fullScreenButton)
+    }
+    private val player = object : JLayeredPane() {
+        init {
+            add(panesContainer, DEFAULT_LAYER)
+            add(toolbar, PALETTE_LAYER)
+        }
+
+        override fun doLayout() {
+            if (isStoryboardFullScreen()) {
+                val bar = storyboardNavigationHeight(height)
+                val widthOfIcons = minOf(width, toolbar.preferredSize.width)
+                panesContainer.setBounds(0, 0, width, height)
+                toolbar.setBounds(width - widthOfIcons - 6, height - bar, widthOfIcons, bar)
+            } else {
+                val bar = toolbar.preferredSize.height
+                toolbar.setBounds(0, 0, width, bar)
+                panesContainer.setBounds(0, bar, width, (height - bar).coerceAtLeast(0))
+            }
+        }
     }
     val component = JPanel(BorderLayout()).apply { add(player, BorderLayout.CENTER) }
     private val fullScreen = IntellijStoryboardFullScreen(component, player) { on ->
-        fullScreenButton.text = if (on) "Exit Full Screen" else "Full Screen"
+        fullScreenButton.setStoryboardIcon(
+            if (on) StoryboardIcon.EXIT_FULL_SCREEN else StoryboardIcon.FULL_SCREEN,
+            if (on) "Exit Full Screen" else "Full Screen",
+        )
+        markFocus()
+        player.revalidate()
+        player.repaint()
     }
 
     init {
+        fullScreenButton.setStoryboardIcon(StoryboardIcon.FULL_SCREEN, "Full Screen")
         fullScreenButton.addActionListener { fullScreen.toggle() }
         panes.forEachIndexed { index, pane ->
             pane.focus.addActionListener {
@@ -102,7 +127,10 @@ internal class IntellijStoryboardWorkspace : Disposable {
 
     private fun arrange() {
         panesContainer.removeAll()
-        splitButton.text = if (split) "Single view" else "Split view"
+        splitButton.setStoryboardIcon(
+            if (split) StoryboardIcon.SINGLE else StoryboardIcon.SPLIT,
+            if (split) "Single view" else "Split view",
+        )
         val primary = panes[first].view
         val secondary = panes[1 - first].view
         if (split) {
@@ -120,7 +148,7 @@ internal class IntellijStoryboardWorkspace : Disposable {
 
     private fun markFocus() {
         panes.forEachIndexed { index, pane ->
-            pane.focus.isVisible = split
+            pane.focus.isVisible = split && !player.isStoryboardFullScreen()
             pane.focus.text = if (index == first) "Left storyboard" else "Right storyboard"
             pane.focus.isSelected = index == focused
             pane.view.border = when {

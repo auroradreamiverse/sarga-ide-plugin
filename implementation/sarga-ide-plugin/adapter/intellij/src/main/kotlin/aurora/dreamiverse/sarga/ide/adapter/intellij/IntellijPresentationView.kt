@@ -43,7 +43,9 @@ internal class IntellijPresentationView(private val project: Project) {
             validatePresentationLease(workspace, lease)
             attached = withContext(Dispatchers.EDT + NonCancellable) {
                 player.replace(selection) {
-                    views.presentationComponent(title, lease.viewUri) { release(lease) }
+                    val separator = if (lease.viewUri.rawQuery == null) "?" else "&"
+                    val uri = java.net.URI.create(lease.viewUri.toASCIIString() + separator + "layout=standalone&surface=immersive")
+                    views.presentationComponent(title, uri) { release(lease) }
                 }
             }
         } finally {

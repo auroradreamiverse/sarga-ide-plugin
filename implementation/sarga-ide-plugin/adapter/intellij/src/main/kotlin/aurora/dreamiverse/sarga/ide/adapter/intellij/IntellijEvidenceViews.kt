@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import com.intellij.icons.AllIcons
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
@@ -52,10 +53,14 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.DigestInputStream
 import java.util.HexFormat
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
+import javax.swing.AbstractAction
 import javax.swing.ImageIcon
 import javax.swing.JButton
 import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.KeyStroke
 
 @Service(Service.Level.PROJECT)
 internal class IntellijEvidenceViews(
@@ -205,47 +210,81 @@ internal class IntellijEvidenceViews(
         check(panels.isNotEmpty()) { "The storyboard has no authored panels." }
         panels.mapNotNull { it.second }.forEach(::requirePresentationViewUri)
         val browser = if (JBCefApp.isSupported()) JBCefBrowser() else null
+        val image = IntellijStoryboardImage(browser)
         val preview = JBLabel("Embedded panel image unavailable", javax.swing.SwingConstants.CENTER)
         val caption = JBLabel("", javax.swing.SwingConstants.CENTER)
         val counter = JBLabel()
         val previous = JButton("‹").apply { accessibleContext.accessibleName = "Previous panel" }
         val next = JButton("›").apply { accessibleContext.accessibleName = "Next panel" }
         var index = first.coerceIn(panels.indices)
+        val fit = JButton().apply {
+            setStoryboardIcon(AllIcons.Graph.ActualZoom, "Fit to viewer")
+            addActionListener { image.fit() }
+        }
 
         fun select(position: Int) {
-            index = position.coerceIn(panels.indices)
+            if (position !in panels.indices) return
+            index = position
             val (label, uri) = panels[index]
             caption.text = label
             counter.text = "${index + 1} / ${panels.size}"
             previous.isEnabled = index > 0
             next.isEnabled = index < panels.lastIndex
-            if (uri !=
-                null
-            ) {
-                browser?.loadURL(uri.toASCIIString())
-            } else {
-                browser?.loadHTML("<p>No image for this panel.</p>")
-            }
+            image.show(uri)
+            fit.isEnabled = uri != null
             preview.text = if (uri == null) "No image for this panel." else "Embedded panel image unavailable"
         }
         previous.addActionListener { select(index - 1) }
         next.addActionListener { select(index + 1) }
         val controls =
-            JPanel().apply {
-                add(previous)
-                add(counter)
-                add(next)
-            }
-        val content =
             JPanel(BorderLayout()).apply {
-                add(caption, BorderLayout.NORTH)
-                add(browser?.component ?: preview, BorderLayout.CENTER)
-                add(controls, BorderLayout.SOUTH)
+                val magnification = JPanel().apply {
+                    add(fit)
+                }
+                val navigation = JPanel().apply {
+                    add(previous)
+                    add(counter)
+                    add(next)
+                }
+                add(magnification, BorderLayout.WEST)
+                add(navigation, BorderLayout.CENTER)
             }
+        val surface = browser?.component ?: preview
+        val content = object : JPanel(null) {
+            init {
+                add(caption)
+                add(surface)
+                add(controls)
+            }
+
+            override fun doLayout() {
+                val fullScreen = isStoryboardFullScreen()
+                val heading = if (fullScreen) 0 else caption.preferredSize.height
+                val navigation = if (fullScreen) storyboardNavigationHeight(height) else controls.preferredSize.height
+                caption.isVisible = !fullScreen
+                caption.setBounds(0, 0, width, heading)
+                surface.setBounds(0, heading, width, (height - heading - navigation).coerceAtLeast(0))
+                controls.setBounds(0, height - navigation, width, navigation)
+            }
+        }
+        fun key(action: String) {
+            when (action) {
+                "ArrowLeft" -> select(index - 1)
+                "ArrowRight" -> select(index + 1)
+                "Escape" -> content.exitStoryboardFullScreen()
+            }
+        }
+        val gestures = mapOf(KeyEvent.VK_LEFT to "ArrowLeft", KeyEvent.VK_RIGHT to "ArrowRight", KeyEvent.VK_ESCAPE to "Escape")
+        for ((code, action) in gestures) {
+            content.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(code, 0), action)
+            content.actionMap.put(action, object : AbstractAction() {
+                override fun actionPerformed(event: ActionEvent?) = key(action)
+            })
+        }
+        image.bindKeys(::key)
         select(index)
         content.accessibleContext.accessibleName = title
         return content to browser
-        Unit
     }
 
     suspend fun storyboardImage(ref: ArtefactRef, thumbnail: Boolean = true): ImageIcon? =

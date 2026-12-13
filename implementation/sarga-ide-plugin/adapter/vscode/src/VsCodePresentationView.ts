@@ -36,12 +36,17 @@ export class VsCodePresentationView {
         }));
         if (!panels.length) throw new Error("The storyboard has no authored panels.");
         let index = Math.max(0, panels.findIndex(shot => shot.id === entry));
+        const zoomBar = '<div class="storyboard-zoom" role="group" aria-label="Image zoom">' +
+            '<button type="button" class="storyboard-icon" data-image-zoom="fit" title="Fit to viewer" aria-label="Fit to viewer">' +
+            '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+            '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M3 3h4m-4 0v4m18-4h-4m4 0v4M3 21h4m-4 0v-4m18 4h-4m4 0v-4"/>' +
+            '</svg></button><span class="storyboard-scale" aria-live="polite">Fit</span></div>';
         const markup = () => {
             const shot = panels[index];
             const caption = escapeHtml(shot.title);
             const view = shot.source ? `<img alt="${caption}" src="${escapeHtml(shot.source.href)}">` : "<p>No image for this panel.</p>";
             return `<h1>${escapeHtml(board.title)}</h1><figure>${view}</figure>` +
-                `<nav aria-label="Storyboard panels"><button aria-label="Previous panel" data-action="previous"${index === 0 ? " disabled" : ""}>‹</button>` +
+                `<nav aria-label="Storyboard panels">${shot.source ? zoomBar : ""}<button aria-label="Previous panel" data-action="previous"${index === 0 ? " disabled" : ""}>‹</button>` +
                 ` <output aria-live="polite">${index + 1} / ${panels.length}</output> ` +
                 `<button aria-label="Next panel" data-action="next"${index === panels.length - 1 ? " disabled" : ""}>›</button></nav>`;
         };
@@ -54,7 +59,10 @@ export class VsCodePresentationView {
     }
 
     playback(title: string, lease: PresentationViewRef) {
-        const source = escapeHtml(presentationResource(lease.viewUri).href);
+        const uri = presentationResource(lease.viewUri);
+        uri.searchParams.set("layout", "standalone");
+        uri.searchParams.set("surface", "immersive");
+        const source = escapeHtml(uri.href);
         return {
             html: `<h1>${escapeHtml(title)}</h1><iframe title="${escapeHtml(title)}" src="${source}" sandbox="allow-scripts allow-same-origin" allow="autoplay"></iframe>`,
             playback: lease.playback,

@@ -3,12 +3,18 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import com.intellij.ide.trustedProjects.TrustedProjects
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.ui.components.JBLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.junit.Assume.assumeTrue
+import java.awt.Container
+import javax.swing.JComponent
 import java.awt.GraphicsEnvironment
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -163,6 +169,19 @@ internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
                 val player = editors.openFiles.single { it.name == "Storyboard Player" }
                 gallery.openPlayer(checkNotNull(still.presentationBoard))
                 assertSame(player, editors.openFiles.single { it.name == "Storyboard Player" })
+                withContext(Dispatchers.EDT) {
+                    val view = (player as SargaEditorFile).view
+                    fun descendants(root: Container): Sequence<JComponent> =
+                        root.components.asSequence().filterIsInstance<JComponent>().flatMap { sequenceOf(it) + descendants(it) }
+
+                    val controls = descendants(view).first { it.actionMap.get("ArrowRight") != null }
+                    fun position() = descendants(controls).filterIsInstance<JBLabel>().first { it.text.matches(Regex("[1-2] / 2")) }.text
+                    assertEquals("1 / 2", position())
+                    controls.actionMap.get("ArrowRight").actionPerformed(null)
+                    assertEquals("2 / 2", position())
+                    controls.actionMap.get("ArrowLeft").actionPerformed(null)
+                    assertEquals("1 / 2", position())
+                }
                 gallery.openPlayer(checkNotNull(timed.presentationBoard))
                 assertSame(player, editors.openFiles.single { it.name == "Storyboard Player" })
                 assertFalse(editors.openFiles.any { it.name == still.title || it.name == timed.title })

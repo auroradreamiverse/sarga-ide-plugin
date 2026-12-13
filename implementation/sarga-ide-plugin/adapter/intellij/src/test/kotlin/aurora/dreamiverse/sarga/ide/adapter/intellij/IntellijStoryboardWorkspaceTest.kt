@@ -41,7 +41,11 @@ class IntellijStoryboardWorkspaceTest {
         val player = IntellijStoryboardWorkspace()
         val active = mutableListOf("left", "right")
         player.replace(player.begin()) { JLabel("left") to Disposable { active.remove("left") } }
-        button(player.component, "Split view").doClick()
+        val split = button(player.component, "Split view")
+        assertTrue(split.text.isNullOrEmpty())
+        assertEquals("Split view", split.accessibleContext.accessibleName)
+        assertTrue(split.icon != null)
+        split.doClick()
         player.replace(player.begin()) { JLabel("right") to Disposable { active.remove("right") } }
         assertEquals(setOf("left", "right"), labels(player.component).map { it.text }.toSet())
         button(player.component, "Single view").doClick()
@@ -56,7 +60,7 @@ class IntellijStoryboardWorkspaceTest {
 
     private fun button(root: Container, text: String): JButton =
         root.components.asSequence().flatMap { item ->
-            if (item is JButton && item.text == text) sequenceOf(item)
+            if (item is JButton && item.toolTipText == text) sequenceOf(item)
             else if (item is Container) listOfNotNull(runCatching { button(item, text) }.getOrNull()).asSequence()
             else emptySequence()
         }.first()

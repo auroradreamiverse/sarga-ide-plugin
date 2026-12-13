@@ -10,6 +10,18 @@ import javax.swing.JPanel
 import javax.swing.JWindow
 import javax.swing.SwingUtilities
 
+internal const val STORYBOARD_FULL_SCREEN = "sarga.storyboard.fullScreen"
+private const val STORYBOARD_EXIT_FULL_SCREEN = "sarga.storyboard.exitFullScreen"
+
+internal fun JComponent.exitStoryboardFullScreen() {
+    (SwingUtilities.getRootPane(this)?.getClientProperty(STORYBOARD_EXIT_FULL_SCREEN) as? Runnable)?.run()
+}
+
+internal fun JComponent.isStoryboardFullScreen(): Boolean =
+    SwingUtilities.getRootPane(this)?.getClientProperty(STORYBOARD_FULL_SCREEN) == true
+
+internal fun storyboardNavigationHeight(height: Int): Int = (height * 0.05).toInt()
+
 /** Moves the live player to the screen that contains the editor and returns it on exit. */
 internal class IntellijStoryboardFullScreen(
     private val editor: JPanel,
@@ -38,6 +50,8 @@ internal class IntellijStoryboardFullScreen(
         val owner = SwingUtilities.getWindowAncestor(editor) ?: return
         val screen = editor.graphicsConfiguration ?: return
         val surface = JWindow(owner, screen)
+        surface.rootPane.putClientProperty(STORYBOARD_FULL_SCREEN, true)
+        surface.rootPane.putClientProperty(STORYBOARD_EXIT_FULL_SCREEN, Runnable { exit() })
         surface.bounds = screen.bounds
         surface.contentPane.add(player, BorderLayout.CENTER)
         window = surface
