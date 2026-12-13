@@ -87,7 +87,13 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
 
         await activated;
         const expected = tenali ? 510 : 2;
-        await assertWebview("headless", "Sarga storyboards", `document.querySelectorAll("article").length === ${expected}`);
+        await assertWebview("headless", "Storyboard Player", `document.querySelector('[role="status"]').textContent === "${expected} boards"`);
+        const manifest = JSON.parse(await readFile(join(profile.extension, "package.json"), "utf8"));
+        const icon = manifest.contributes.viewsContainers.activitybar.find((item: { id: string }) => item.id === "sarga").icon;
+        assert.equal(icon, "sarga-activity.svg");
+        const graphic = await readFile(join(profile.extension, icon), "utf8");
+        assert.match(graphic, /viewBox="0 0 24 24"/u);
+        assert.doesNotMatch(graphic, /<rect\b/u);
         const active = JSON.parse(await readFile(join(profile.store, "active.json"), "utf8")) as {
             version: string; manifestSha256: string;
         };
@@ -106,20 +112,26 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
         } while (cursor);
         assert.equal(boards.length, expected);
         if (tenali) {
-            assert.equal(webviewTabs().filter(panel => panel.label === "Sarga storyboards").length, 1);
+            assert.equal(webviewTabs().filter(panel => panel.label === "Storyboard Player").length, 1);
             const still = boards.find(item => item.title.includes("Box Recovery and Stone-Reveal Contacts"));
             const timed = boards.find(item => item.title.endsWith("— City Movement"));
             assert.ok(still?.presentationBoard && timed?.presentationBoard);
             await gallery.openPlayer(still.presentationBoard);
-            await assertWebview("headless", still.title, `document.querySelectorAll("figure img").length === 1 &&
+            await assertWebview("headless", "Storyboard Player", `document.querySelectorAll("figure img").length === 1 &&
                 document.querySelector("output").textContent === "1 / 2"`);
-            await assertWebview("headless", still.title, `(() => { document.querySelector('[data-action="next"]').click(); return true; })()`);
-            await assertWebview("headless", still.title, `document.querySelectorAll("figure img").length === 1 &&
+            await assertWebview("headless", "Storyboard Player", `(() => { document.querySelector('[data-action="next"]').click(); return true; })()`);
+            await assertWebview("headless", "Storyboard Player", `document.querySelectorAll("figure img").length === 1 &&
                 document.querySelector("output").textContent === "2 / 2"`);
-            await assertWebview("headless", still.title, `(() => { document.querySelector('[data-action="previous"]').click(); return true; })()`);
-            await assertWebview("headless", still.title, `document.querySelector("output").textContent === "1 / 2"`);
+            await assertWebview("headless", "Storyboard Player", `(() => { document.querySelector('[data-action="previous"]').click(); return true; })()`);
+            await assertWebview("headless", "Storyboard Player", `document.querySelector("output").textContent === "1 / 2"`);
+            await assertWebview("headless", "Storyboard Player", '(() => { document.querySelector("#storyboard-split").click(); return true; })()');
             await gallery.openPlayer(timed.presentationBoard);
-            const lease = webviewTabs().find(panel => panel.label === timed.title)?.evaluate('document.querySelector("iframe").src');
+            await assertWebview("headless", "Storyboard Player", `document.querySelector('[data-pane="0"] output').textContent === "1 / 2" &&
+                !!document.querySelector('[data-pane="1"] iframe')`);
+            const players = webviewTabs().filter(panel => panel.label === "Storyboard Player");
+            assert.equal(players.length, 1);
+            const player = players[0];
+            const lease = player?.evaluate('document.querySelector("iframe").src');
             assert.equal(typeof lease, "string");
             const response = await fetch(lease as string);
             assert.equal(response.status, 200);

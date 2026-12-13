@@ -10,6 +10,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlayba
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCatalogueLocation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardCatalogueModule
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -36,8 +38,14 @@ class PresentationProjectPagesTest {
             SargaWorkspaceService(composition.project, changed = {}).use { workspaces ->
                 val workspace = value(workspaces.openPresentation(project.toUri())).workspace
                 val session = PresentationSessionRef(workspace, "0.1.0", "a".repeat(64), "editor-one")
-                val first = summary(session, "ring")
-                val second = summary(session, "turntable")
+                val location =
+                    StoryboardCatalogueLocation(
+                        listOf(StoryboardCatalogueModule("art", "Art"), StoryboardCatalogueModule("art/lights", "Lighting")),
+                        "technical-design",
+                        "1.0",
+                    )
+                val first = summary(session, "ring").copy(title = "Lighting Review", catalogueLocation = location)
+                val second = summary(session, "turntable").copy(title = first.title, catalogueLocation = location)
                 val secondPage = Page(listOf(second), null, "atelier-v2")
                 var response: Result<Page<StoryboardView>> = Result.success(secondPage)
                 // Pause the provider boundary at a deterministic point before the page is published.
@@ -76,6 +84,7 @@ class PresentationProjectPagesTest {
                     Page(listOf(second.copy(presentationBoard = replacement)), null, "atelier-v3"),
                     Page(listOf(second.copy(presentationBoard = null)), null, "atelier-v2"),
                     Page(listOf(second, second), null, "atelier-v2"),
+                    Page(listOf(first), null, "atelier-v2"),
                     Page(emptyList(), "one-more", "atelier-v2"),
                     Page(listOf(second), "next-board", "atelier-v2"),
                 )) {

@@ -83,7 +83,7 @@ internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
                 assertEquals(pin.manifestSha256, snapshot.installation?.manifestDigest)
                 assertEquals(true, snapshot.installation?.available)
                 gallery.gallery(snapshot.workspace)
-                assertTrue(FileEditorManager.getInstance(project).openFiles.any { it.name == "Sarga Storyboards" })
+                assertTrue(FileEditorManager.getInstance(project).openFiles.any { it.name == "Storyboard Player" })
                 val page =
                     requests.projectStoryboards(
                         IntellijProjectViewQuery(snapshot.workspace, target = null, cursor = null),
@@ -154,16 +154,18 @@ internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
             interact {
                 gallery.openWorkspace(workspace.toUri())
                 gallery.openWorkspace(workspace.toUri())
-                assertEquals(1, editors.openFiles.count { it.name == "Sarga Storyboards" })
+                assertEquals(1, editors.openFiles.count { it.name == "Storyboard Player" })
                 val snapshot = checkNotNull(gallery.workspace(virtualRoot))
                 val boards = gallery.catalogue(snapshot.workspace)
                 assertEquals(510, boards.size)
                 val still = boards.single { it.title.contains("Box Recovery and Stone-Reveal Contacts") }
                 val timed = boards.single { it.title.endsWith("— City Movement") }
+                val player = editors.openFiles.single { it.name == "Storyboard Player" }
                 gallery.openPlayer(checkNotNull(still.presentationBoard))
+                assertSame(player, editors.openFiles.single { it.name == "Storyboard Player" })
                 gallery.openPlayer(checkNotNull(timed.presentationBoard))
-                assertTrue(editors.openFiles.any { it.name == still.title })
-                assertTrue(editors.openFiles.any { it.name == timed.title })
+                assertSame(player, editors.openFiles.single { it.name == "Storyboard Player" })
+                assertFalse(editors.openFiles.any { it.name == still.title || it.name == timed.title })
             }
         } finally {
             ModuleRootModificationUtil.updateModel(module) { model ->

@@ -18,6 +18,7 @@ internal class PresentationProjectPages(
         val revision: String,
         val cursor: String,
         val visited: Set<String>,
+        val boardIds: Set<String>,
     )
 
     private val issued = linkedMapOf<String, Continuation>()
@@ -41,14 +42,18 @@ internal class PresentationProjectPages(
                 val contents = page.value
                 val refs = contents.items.map { it.presentationBoard ?: return stale() }
                 val session = refs.firstOrNull()?.session
+                val boardIds = refs.map { it.boardId }.toSet()
                 if (refs.any { it.session != session || it.session.workspace != workspace ||
                         it.catalogueRevision != contents.revision } ||
-                    refs.distinctBy { it.boardId }.size != refs.size ||
+                    boardIds.size != refs.size ||
+                    current != null && boardIds.any { it in current.boardIds } ||
                     current != null && (session != current.session || current.revision != contents.revision)) return stale()
                 val next = contents.next?.let {
                     val seen = current?.visited.orEmpty()
                     if (session == null || it in seen) return stale()
-                    remember(Continuation(workspace, session, contents.revision, it, seen + it))
+                    remember(
+                        Continuation(workspace, session, contents.revision, it, seen + it, current?.boardIds.orEmpty() + boardIds),
+                    )
                 }
                 Result.success(ProjectViewPage(contents.items, next, contents.revision, emptyList()))
             }

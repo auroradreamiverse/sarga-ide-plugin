@@ -71,7 +71,7 @@ export class ReadOnlyViews implements vscode.Disposable {
     }
 
     presentationPanel(title: string, content: string, origins: readonly string[], active = true,
-        interaction?: (action: string) => void): vscode.WebviewPanel {
+        interaction?: (action: string) => void, clientScript = ""): vscode.WebviewPanel {
         const panel = vscode.window.createWebviewPanel("sarga.presentation", title, {
             viewColumn: interaction ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside, preserveFocus: !active,
         }, { enableScripts: active || !!interaction, retainContextWhenHidden: active, localResourceRoots: [] });
@@ -83,12 +83,70 @@ export class ReadOnlyViews implements vscode.Disposable {
             });
             panel.onDidDispose(() => listener.dispose());
         }
-        this.updatePresentationPanel(panel, title, content, origins, !!interaction);
+        this.updatePresentationPanel(panel, title, content, origins, !!interaction, clientScript);
         return panel;
     }
 
+    storyboardWorkspace(interaction: (action: string) => void): vscode.WebviewPanel {
+        const script = `
+const player = document.querySelector("#storyboard-player");
+const split = player.querySelector("#storyboard-split");
+const fullScreen = player.querySelector("#storyboard-full-screen");
+const panes = Array.from(player.querySelectorAll("[data-pane]"));
+const previous = [];
+window.addEventListener("message", event => {
+    const state = event.data;
+    if (!Array.isArray(state?.panes)) return;
+    player.classList.toggle("comparison", state.split);
+    player.classList.toggle("full-screen", state.fullScreen);
+    fullScreen.textContent = state.fullScreen ? "Exit Full Screen" : "Full Screen";
+    fullScreen.setAttribute("aria-pressed", state.fullScreen);
+    split.textContent = state.split ? "Single view" : "Split view";
+    split.dataset.action = state.split ? "single" : "split";
+    panes.forEach((pane, index) => {
+        pane.style.order = index === state.first ? 0 : 1;
+        pane.hidden = !state.split && index !== state.first;
+        pane.classList.toggle("focused", index === state.focused);
+        const focus = pane.querySelector("header button");
+        focus.hidden = !state.split;
+        focus.textContent = index === state.first ? "Left storyboard" : "Right storyboard";
+        focus.setAttribute("aria-pressed", index === state.focused);
+        if (previous[index] === state.panes[index]) return;
+        const body = pane.querySelector(".storyboard-content");
+        const focused = body.contains(document.activeElement) && document.activeElement?.dataset.action;
+        body.innerHTML = state.panes[index];
+        previous[index] = state.panes[index];
+        if (focused === "previous" || focused === "next") body.querySelector('[data-action="' + focused + '"]')?.focus();
+    });
+});
+player.addEventListener("pointerdown", event => {
+    const pane = event.target.closest("[data-pane]");
+    if (pane) host.postMessage({ action: pane.dataset.pane + ":focus" });
+});
+window.addEventListener("blur", () => {
+    const pane = document.activeElement?.closest("[data-pane]");
+    if (pane && document.activeElement?.tagName === "IFRAME") host.postMessage({ action: pane.dataset.pane + ":focus" });
+});
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && player.classList.contains("full-screen")) {
+        event.preventDefault();
+        event.stopPropagation();
+        host.postMessage({ action: "exit-full-screen" });
+    }
+});
+host.postMessage({ action: "ready" });`;
+        const pane = (index: number) => `<section class="storyboard-pane" data-pane="${index}"${index ? " hidden" : ""}>
+<header><button type="button" data-action="focus" hidden></button></header><div class="storyboard-content"></div></section>`;
+        const content = `<section id="storyboard-player" aria-label="Storyboard Player">
+<div class="storyboard-toolbar"><button type="button" id="storyboard-split" data-action="split">Split view</button>
+<button type="button" id="storyboard-full-screen" data-action="full-screen" aria-pressed="false">Full Screen</button></div>
+<div class="storyboard-panes">${pane(0)}${pane(1)}</div></section>`;
+        return this.presentationPanel("Storyboard Player", content,
+            ["http://127.0.0.1:*", "http://[::1]:*"], true, interaction, script);
+    }
+
     updatePresentationPanel(panel: vscode.WebviewPanel, title: string, content: string, origins: readonly string[],
-        interactive = false): void {
+        interactive = false, clientScript = ""): void {
         const sources = [...new Set(origins)].map(escapeHtml).join(" ");
         const policy = sources ? `frame-src ${sources}; img-src ${sources}; media-src ${sources};` : "";
         const nonce = interactive ? randomUUID().replaceAll("-", "") : undefined;
@@ -96,8 +154,13 @@ export class ReadOnlyViews implements vscode.Disposable {
 const host = acquireVsCodeApi();
 document.addEventListener("click", event => {
     const button = event.target.closest("button[data-action]");
-    if (button) host.postMessage({ action: button.dataset.action });
+    if (button) {
+        const pane = button.closest("[data-pane]");
+        const action = pane ? pane.dataset.pane + ":" + button.dataset.action : button.dataset.action;
+        host.postMessage({ action });
+    }
 });
+${clientScript}
 </script>` : "";
         panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${nonce ? `'nonce-${nonce}'` : "'none'"}; ${policy} style-src 'unsafe-inline';">
@@ -113,6 +176,18 @@ article { border-top: 1px solid var(--vscode-panel-border); }
 article button { display: flex; justify-content: space-between; gap: 1rem; text-align: left; width: 100%; padding: .8rem; }
 button { font: inherit; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 0; padding: .5rem .85rem; cursor: pointer; }
 button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.storyboard-toolbar { display: flex; justify-content: flex-end; gap: .5rem; margin-bottom: .75rem; }
+.storyboard-panes { display: flex; gap: .75rem; }
+.storyboard-pane { flex: 1 1 0; min-width: 0; }
+.comparison .storyboard-pane { padding: .5rem; border: 1px solid var(--vscode-panel-border); border-radius: .35rem; }
+.comparison .storyboard-pane.focused { border-color: var(--vscode-focusBorder); }
+.storyboard-pane h1 { margin: .65rem 0; font-size: 1rem; }
+.storyboard-pane iframe { height: min(74vh, 60rem); }
+.storyboard-pane figure { border: 0; padding: 0; }
+.storyboard-pane img { max-height: 62vh; }
+#storyboard-player.full-screen { position: fixed; inset: 0; overflow: auto; padding: 1rem; background: var(--vscode-editor-background); }
+#storyboard-player.full-screen iframe { height: calc(100vh - 7rem); }
+
 small { color: var(--vscode-descriptionForeground); }
 </style></head><body><main>${content}</main>${script}</body></html>`;
     }

@@ -197,6 +197,11 @@ export interface StoryboardView {
     readonly thumbnail?: ArtefactRef;
     readonly description?: string;
     readonly presentationBoard?: PresentationBoardRef;
+    readonly catalogueLocation?: {
+        readonly modulePath: readonly { readonly id: string; readonly title?: string }[];
+        readonly boardType: string;
+        readonly version: string;
+    };
     readonly presentationTiming?: PresentationTimingSelection;
     readonly presentationPreviews?: readonly { receipt: PresentationReceiptRef; board: PresentationBoardRef; entryId?: string }[];
     readonly timing?: { readonly clock?: { readonly ticksPerSecond: number; readonly originTick: number } };

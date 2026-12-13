@@ -176,11 +176,32 @@ internal class IntellijEvidenceViews(
         openEditor(title, container)?.let { galleries[root] = it }
     }
 
-    suspend fun presentationPanels(
+    private val storyboardEditors = mutableMapOf<URI, Pair<SargaEditorFile, IntellijStoryboardWorkspace>>()
+
+    suspend fun storyboardWorkspace(root: URI, reveal: Boolean): IntellijStoryboardWorkspace? = withContext(Dispatchers.EDT) {
+        if (project.isDisposed) return@withContext null
+        val manager = FileEditorManager.getInstance(project)
+        val current = storyboardEditors[root]
+        if (current != null && manager.isFileOpen(current.first)) {
+            if (reveal) manager.openFile(current.first, true)
+            return@withContext current.second
+        }
+        if (!reveal) return@withContext null
+        val player = IntellijStoryboardWorkspace()
+        val file = openEditor("Storyboard Player", player.component, player) ?: return@withContext null
+        storyboardEditors[root] = file to player
+        Disposer.register(player, Disposable {
+            if (storyboardEditors[root]?.first === file) storyboardEditors.remove(root)
+        })
+        player.status("Select a storyboard in the Sarga sidebar.")
+        player
+    }
+
+    fun presentationPanels(
         title: String,
         panels: List<Pair<String, URI?>>,
         first: Int,
-    ) = withContext(Dispatchers.EDT) {
+    ): Pair<JComponent, Disposable?> {
         check(panels.isNotEmpty()) { "The storyboard has no authored panels." }
         panels.mapNotNull { it.second }.forEach(::requirePresentationViewUri)
         val browser = if (JBCefApp.isSupported()) JBCefBrowser() else null
@@ -222,7 +243,8 @@ internal class IntellijEvidenceViews(
                 add(controls, BorderLayout.SOUTH)
             }
         select(index)
-        openEditor(title, content, browser)
+        content.accessibleContext.accessibleName = title
+        return content to browser
         Unit
     }
 
@@ -303,27 +325,31 @@ internal class IntellijEvidenceViews(
         editor: Boolean = false,
         closed: () -> Unit = {},
     ) = withContext(Dispatchers.EDT) {
-        requirePresentationViewUri(uri)
         if (project.isDisposed) {
             closed()
             return@withContext
         }
+        val (panel, owner) = presentationComponent(title, uri, closed)
+        if (editor) openEditor(title, panel, owner) else tab(title, panel, owner)
+        Unit
+    }
+
+    fun presentationComponent(title: String, uri: URI, closed: () -> Unit): Pair<JComponent, Disposable> {
+        requirePresentationViewUri(uri)
         val owner = Disposer.newDisposable("Sarga Presentation view")
         Disposer.register(owner, Disposable { closed() })
         try {
             val browser = if (JBCefApp.isSupported()) JBCefBrowser(uri.toASCIIString()) else null
             val panel = JPanel(BorderLayout())
-            val open = JButton("Open Presentation in Browser").apply { addActionListener { BrowserUtil.browse(uri) } }
-            panel.add(open, BorderLayout.NORTH)
             if (browser == null) {
-                panel.add(JBLabel("Open this Presentation view in your browser."), BorderLayout.CENTER)
+                val open = JButton("Open Presentation in Browser").apply { addActionListener { BrowserUtil.browse(uri) } }
+                panel.add(open, BorderLayout.CENTER)
             } else {
                 Disposer.register(owner, browser)
                 browser.component.accessibleContext.accessibleName = title
                 panel.add(browser.component, BorderLayout.CENTER)
             }
-            if (editor) openEditor(title, panel, owner) else tab(title, panel, owner)
-            Unit
+            return panel to owner
         } catch (failure: Exception) {
             Disposer.dispose(owner)
             throw failure

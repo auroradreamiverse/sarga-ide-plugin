@@ -29,9 +29,22 @@ data class StoryboardView(
     val presentationPreviews: List<PresentationPreviewLink> = emptyList(),
     /** Action names declared on this board with their eligible entry identities. */
     val nativeStoryboardActions: Map<String, List<String>> = emptyMap(),
+    /** Authored catalogue location for listing boards within their module and type. */
+    val catalogueLocation: StoryboardCatalogueLocation? = null,
 ) {
     init {
         require(presentationBoard?.boardRevision == null || presentationBoard.boardRevision == revision)
         require(presentationTiming == null || presentationTiming.board == presentationBoard)
     }
 }
+
+data class StoryboardCatalogueLocation(
+    val modulePath: List<StoryboardCatalogueModule>,
+    val boardType: String,
+    val version: String,
+)
+
+data class StoryboardCatalogueModule(
+    val id: String,
+    val title: String? = null,
+)

@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import * as vscode from "vscode";
 import { inventorySections, ProjectTreeInventory } from "./ProjectTreeInventory";
 import type { InventoryEntry, InventorySection } from "./ProjectTreeInventory";
@@ -6,7 +6,7 @@ import type { ArtefactRef, ProjectChange, ProjectSnapshot, TargetModel, TargetRe
 import type { PresentationBoardRef, StoryboardView } from "./CreativeProtocol";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 
-type TreeKind = "picker" | "project" | "module" | "target" | "section" | "entry" | "next" | "notice" | "projectStoryboards" | "projectArtefacts";
+type TreeKind = "picker" | "project" | "module" | "target" | "section" | "entry" | "next" | "notice" | "projectStoryboards" | "projectArtefacts" | "storyboardBranch";
 
 export interface ProjectTreeSelection {
     readonly root: string;
@@ -30,6 +30,8 @@ interface InventoryPosition {
 }
 
 export class ProjectTreeItem extends vscode.TreeItem {
+    readonly children: ProjectTreeItem[] = [];
+
     constructor(readonly kind: TreeKind, id: string, label: string, readonly selection: ProjectTreeSelection,
         collapsibleState: vscode.TreeItemCollapsibleState = vscode.TreeItemCollapsibleState.None,
         readonly page?: InventoryPosition) {
@@ -58,6 +60,18 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             this.source.onProjectChanged(change => this.projectChanged(change)),
             vscode.commands.registerCommand("sarga.refreshInventory", () => this.refresh()),
             vscode.commands.registerCommand("sarga.chooseProject", () => this.chooseProject()),
+            vscode.commands.registerCommand("sarga.revealStoryboardSection", async (root: string) => {
+                const key = [...this.projects.keys()].find(path => resolve(vscode.Uri.parse(path).fsPath) === resolve(vscode.Uri.parse(root).fsPath));
+                if (!key) return;
+                const current = this.projects.get(key)?.item;
+                if (!current) return;
+                if (this.selectedRoot !== key) {
+                    this.selectedRoot = key;
+                    this.changes.fire(undefined);
+                }
+                const section = (await this.getChildren(current)).find(child => child.kind === "projectStoryboards");
+                if (section) await view.reveal(section, { select: false, focus: false, expand: true });
+            }),
             vscode.commands.registerCommand("sarga.openProjectBoard", (root: string, ref: PresentationBoardRef) =>
                 this.openOutput(root, () => this.outputs.openBoard(ref))),
             vscode.commands.registerCommand("sarga.openProjectArtefact", (root: string, ref: ArtefactRef) =>
@@ -67,6 +81,10 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     getTreeItem(item: ProjectTreeItem): vscode.TreeItem {
         return item;
+    }
+
+    getParent(item: ProjectTreeItem): ProjectTreeItem | undefined {
+        return item.kind === "projectStoryboards" ? this.projects.get(item.selection.root)?.item : undefined;
     }
 
     async getChildren(item?: ProjectTreeItem): Promise<ProjectTreeItem[]> {
@@ -99,8 +117,9 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             }
             case "projectStoryboards":
                 return presentation ? this.projectContents(item, async token =>
-                    (await this.outputs.storyboards(presentation.workspace, token)).flatMap(board => board.presentationBoard ?
-                        [this.outputItem(item, board.presentationBoard.boardId, board.title, "sarga.openProjectBoard", board.presentationBoard)] : [])) : [];
+                    this.storyboardTree(item, await this.outputs.storyboards(presentation.workspace, token))) : [];
+            case "storyboardBranch":
+                return item.children;
             case "projectArtefacts":
                 return project ? this.projectContents(item, async token =>
                     (await this.outputs.artefacts(project.workspace, token)).map(ref =>
@@ -262,6 +281,35 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         return item;
     }
 
+    private storyboardTree(root: ProjectTreeItem, boards: readonly StoryboardView[]): ProjectTreeItem[] {
+        const branches = new Map<string, ProjectTreeItem>();
+        const branch = (parent: ProjectTreeItem, kind: string, id: string, label: string) => {
+            const key = treeId(parent.id, kind, id);
+            const existing = branches.get(key);
+            if (existing) return existing;
+            const item = new ProjectTreeItem("storyboardBranch", key, label, parent.selection, vscode.TreeItemCollapsibleState.Collapsed);
+            parent.children.push(item);
+            branches.set(key, item);
+            return item;
+        };
+        root.children.length = 0;
+        for (const board of boards) {
+            const ref = board.presentationBoard;
+            if (!ref) continue;
+            const location = board.catalogueLocation;
+            let parent = root;
+            for (const module of location?.modulePath ?? []) {
+                parent = branch(parent, "module", module.id, module.title ?? storyboardLabel(module.id.split("/").at(-1) ?? module.id));
+            }
+            const type = location?.boardType ?? board.sdkIdentity?.kind ?? "storyboard";
+            const category = branch(parent, "type", type, storyboardLabel(type.split(".").at(-1) ?? type));
+            const leaf = this.outputItem(category, ref.boardId, board.title, "sarga.openProjectBoard", ref);
+            leaf.description = location?.version;
+            category.children.push(leaf);
+        }
+        return root.children;
+    }
+
     private async projectContents(item: ProjectTreeItem,
         read: (token: vscode.CancellationToken) => Promise<ProjectTreeItem[]>): Promise<ProjectTreeItem[]> {
         const cancellation = new vscode.CancellationTokenSource();
@@ -334,4 +382,9 @@ export function sameTreeTarget(left: TargetRef, right: TargetRef): boolean {
     return left.workspace.id === right.workspace.id && left.workspace.revision === right.workspace.revision &&
         left.workspace.root === right.workspace.root && left.module === right.module && left.target === right.target &&
         left.sdk === right.sdk && left.graphFingerprint === right.graphFingerprint && left.dialect === right.dialect;
+}
+
+
+function storyboardLabel(value: string): string {
+    return value.split(/[-_]/u).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }

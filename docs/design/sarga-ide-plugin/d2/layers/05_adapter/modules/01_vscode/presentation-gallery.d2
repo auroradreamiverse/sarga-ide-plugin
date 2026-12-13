@@ -28,3 +28,9 @@ host -> bridge: "Return verified lease"
 bridge -> surface: "Embed"
 bridge -> browser: "Fallback"
 bridge -> rpc: "Close view"
+sidebar: "VsCodeProjectTree\nSelect project, module, type and exact board" {class: internal}
+player: "VsCodeStoryboardWorkspace\nOne player tab, focused pane and Full Screen Mode" {class: internal}
+sidebar -> workflow: "Open selected board"
+workflow -> player: "Open or reuse player"
+player -> bridge: "Display exact selection"
+player -> surface: "Apply pane update"

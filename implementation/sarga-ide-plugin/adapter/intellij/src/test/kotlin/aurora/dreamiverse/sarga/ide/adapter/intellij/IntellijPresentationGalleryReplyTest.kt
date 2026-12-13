@@ -125,11 +125,8 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
             page(listOf(board), next = "more")
             page(listOf(other), cursor = "more")
             interact { gallery.gallery(workspace) }
-            val catalogue = editorContent("Sarga Storyboards")
-            val boardTree = checkNotNull(UIUtil.findComponentOfType(catalogue, Tree::class.java))
-            val outline = boardTree.model.root as DefaultMutableTreeNode
-            assertEquals(listOf("Arrival", "Departure"), childLabels(outline))
-            boardTree.selectionPath = TreePath((outline.getChildAt(0) as DefaultMutableTreeNode).path)
+            val player = editorContent("Storyboard Player")
+            assertTrue(find<JBLabel>(player).any { it.text.contains("2 boards") })
             val first = board.shots.single()
             boardReply(
                 board.copy(
@@ -137,9 +134,8 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
                     shots = listOf(first, first.copy(id = "gate", title = "City Gate")),
                 ),
             )
-            find<JButton>(catalogue).single { it.text == "Open Storyboard" }.doClick()
-            awaitCondition { editorContentOrNull("Arrival") != null }
-            val player = editorContent("Arrival")
+            interact { gallery.openPlayer(exact) }
+            assertSame(player, editorContent("Storyboard Player"))
             assertTrue(find<JBLabel>(player).any { it.text == "1 / 2" })
             find<JButton>(player).single { it.accessibleContext.accessibleName == "Next panel" }.doClick()
             assertTrue(find<JBLabel>(player).any { it.text == "2 / 2" })
@@ -561,7 +557,7 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
         withEvidenceWindow {
             page(listOf(board))
             interact { gallery.gallery(workspace) }
-            val previous = editorContent("Sarga Storyboards")
+            val previous = editorContent("Storyboard Player")
             val departure = exact.copy(boardId = "lotus/film/sequence/departure")
             for ((identity, diagnostic) in listOf(
                 null to "Required value was null",
@@ -569,12 +565,8 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
             )) {
                 boardReply(board.copy(presentationBoard = identity, presentationTiming = null))
                 assertFailure(diagnostic) { gallery.open(exact) }
-                assertSame(previous, editorContent("Sarga Storyboards"))
-                val outline =
-                    checkNotNull(
-                        UIUtil.findComponentOfType(previous, Tree::class.java),
-                    ).model.root as DefaultMutableTreeNode
-                assertEquals(listOf("Arrival"), childLabels(outline))
+                assertSame(previous, editorContent("Storyboard Player"))
+                assertTrue(find<JBLabel>(previous).any { it.text.contains("1 boards") })
             }
         }
 
@@ -610,7 +602,7 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
                 if (run) select("Choose a storyboard to export", DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
                 interact { editor.storyboard(null, run) }
 
-                assertGalleryBoard("Arrival")
+                assertGalleryCount(1)
             }
         }
 
@@ -626,7 +618,7 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
 
             interact { project.service<IntellijStoryboards>().contextual("storyboard.gallery", scope, candidate) }
 
-            assertGalleryBoard("Arrival")
+            assertGalleryCount(1)
         }
 
     fun testExportRejectsAnUntimedBoardBeforeRequestingAnExportPlan() {
@@ -789,9 +781,9 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
 
     private fun editorContent(title: String) = checkNotNull(editorContentOrNull(title))
 
-    private fun assertGalleryBoard(title: String) {
-        val tree = checkNotNull(UIUtil.findComponentOfType(editorContent("Sarga Storyboards"), Tree::class.java))
-        assertEquals(listOf(title), childLabels(tree.model.root as DefaultMutableTreeNode))
+    private fun assertGalleryCount(count: Int) {
+        val player = editorContent("Storyboard Player")
+        assertTrue(find<JBLabel>(player).any { it.text.startsWith("$count boards") })
     }
 
     private fun content(window: ToolWindow) = checkNotNull(window.contentManager.selectedContent).component

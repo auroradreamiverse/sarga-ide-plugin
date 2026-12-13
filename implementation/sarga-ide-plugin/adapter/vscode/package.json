@@ -38,7 +38,7 @@
   ],
   "contributes": {
     "viewsContainers": {
-      "activitybar": [{ "id": "sarga", "title": "Sarga", "icon": "sarga-activity.png" }]
+      "activitybar": [{ "id": "sarga", "title": "Sarga", "icon": "sarga-activity.svg" }]
     },
     "views": {
       "sarga": [{ "id": "sarga.projects", "name": "Projects" }]

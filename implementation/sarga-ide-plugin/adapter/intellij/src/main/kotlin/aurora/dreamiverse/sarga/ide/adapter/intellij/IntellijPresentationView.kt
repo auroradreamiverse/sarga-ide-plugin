@@ -5,8 +5,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlayba
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.requirePresentationViewUri
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /** Opens a view issued by the selected Presentation session and releases its live playback. */
 internal class IntellijPresentationView(private val project: Project) {
@@ -25,6 +29,30 @@ internal class IntellijPresentationView(private val project: Project) {
                 requests.launchOperation { runCatching { close(active.ref) } }
             }
         }
+    }
+
+    suspend fun replace(
+        player: IntellijStoryboardWorkspace,
+        selection: IntellijStoryboardWorkspace.Selection,
+        title: String,
+        workspace: WorkspaceRef,
+        lease: PresentationViewRef,
+    ) {
+        var attached = false
+        try {
+            validatePresentationLease(workspace, lease)
+            attached = withContext(Dispatchers.EDT + NonCancellable) {
+                player.replace(selection) {
+                    views.presentationComponent(title, lease.viewUri) { release(lease) }
+                }
+            }
+        } finally {
+            if (!attached) release(lease)
+        }
+    }
+
+    private fun release(lease: PresentationViewRef) {
+        lease.playback?.let { active -> requests.launchOperation { runCatching { close(active.ref) } } }
     }
 
     private suspend fun close(ref: PresentationPlaybackRef) {
