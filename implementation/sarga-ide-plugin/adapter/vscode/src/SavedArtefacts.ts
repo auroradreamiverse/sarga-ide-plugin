@@ -1,3 +1,4 @@
+import type { CancellationToken } from "vscode";
 import type { SourceSpan } from "./ActionContextProtocol";
 import type { ArtefactSummary, Diagnostic, Page, TargetRef, WorkspaceRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
@@ -34,10 +35,10 @@ export function readScopedArtefacts(requests: Pick<SargaRequests, "read">, query
 }
 
 export async function readProjectArtefacts(requests: Pick<SargaRequests, "read">,
-    workspace: WorkspaceRef): Promise<{ receipts: ArtefactSummary[]; diagnostics: string[] }> {
+    workspace: WorkspaceRef, token?: CancellationToken): Promise<{ receipts: ArtefactSummary[]; diagnostics: string[] }> {
     const diagnostics = new Set<string>();
     const receipts = await readPages(async cursor => {
-        const page = await requests.read<ProjectResultPage>("sarga/artefacts/projectResults", { workspace, cursor });
+        const page = await requests.read<ProjectResultPage>("sarga/artefacts/projectResults", { workspace, cursor }, token);
         for (const issue of page.targetDiagnostics) {
             for (const diagnostic of issue.diagnostics) {
                 diagnostics.add(`${issue.target.module} · ${issue.target.target} · ${diagnostic.code}: ${diagnostic.message}`);

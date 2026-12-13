@@ -20,8 +20,9 @@
                                        implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.IntellijRunLineMarkers"/>
         <programRunner implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaProgramRunner"/>
         <xdebugger.breakpointType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaBreakpointType"/>
-        <toolWindow id="Sarga" anchor="right" canCloseContents="true"
+        <toolWindow id="Sarga" anchor="left" icon="/icons/sargaToolWindow.png" canCloseContents="true"
                     factoryClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaToolWindow"/>
+        <fileEditorProvider implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaEditorProvider"/>
         <editorHighlighterProvider filetype="Sarga"
                                    implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaEditorHighlighterProvider"/>
     </extensions>

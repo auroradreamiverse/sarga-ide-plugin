@@ -112,7 +112,7 @@ val stageExtension = tasks.register<Sync>("stageExtension") {
     )
     into(extensionDirectory)
     from(stagedManifestDirectory)
-    from("language-configuration.json", "README.md")
+    from("language-configuration.json", "README.md", "sarga-activity.png")
     from("out/src") { into("out/src") }
     from(syntaxDirectory) { into("syntaxes") }
     from(grammarInputs) {

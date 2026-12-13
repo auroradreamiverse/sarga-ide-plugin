@@ -33,7 +33,7 @@ internal class IntellijStoryboards(
     private val requests get() = project.service<IntellijRequests>()
     private val views get() = project.service<IntellijEvidenceViews>()
     private val scoped get() = project.service<IntellijScopedResults>()
-    private val presentation = IntellijPresentationGallery(project)
+    private val presentation get() = project.service<IntellijPresentationGallery>()
     private val outputs = ConcurrentHashMap<IntellijStoryboardOrigin, Set<ArtefactRef>>()
 
     suspend fun contextual(

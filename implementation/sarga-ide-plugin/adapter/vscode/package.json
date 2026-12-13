@@ -37,8 +37,11 @@
     "workspaceContains:**/build.gradle.kts"
   ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "sarga", "title": "Sarga", "icon": "sarga-activity.png" }]
+    },
     "views": {
-      "explorer": [{ "id": "sarga.projects", "name": "Sarga Projects" }]
+      "sarga": [{ "id": "sarga.projects", "name": "Projects" }]
     },
     "viewsWelcome": [
       { "view": "sarga.projects", "contents": "Open a folder with a Sarga project to browse its targets." }

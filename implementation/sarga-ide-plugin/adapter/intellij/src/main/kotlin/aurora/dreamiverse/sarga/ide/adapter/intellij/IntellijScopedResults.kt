@@ -100,6 +100,15 @@ internal class IntellijScopedResults(
         return IntellijProjectResults(items, diagnostics.toList())
     }
 
+    suspend fun openFromInventory(ref: ArtefactRef) {
+        val opened = projection.reopen(ref)
+        val title =
+            ref.uri.path
+                ?.trimEnd('/')
+                ?.substringAfterLast('/') ?: ref.format
+        views.editorText(title, IntellijEvidenceViews.describeReceipt(opened))
+    }
+
     private suspend fun open(
         ref: ArtefactRef,
         inventory: List<ArtefactView>,

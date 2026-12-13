@@ -1,3 +1,4 @@
+import type { PresentationBoardRef } from "./CreativeProtocol";
 import { createHash } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -75,10 +76,23 @@ export class VsCodeCreativeViews {
         ];
     }
 
+    async workspaceStoryboards(workspace: WorkspaceRef, token: vscode.CancellationToken): Promise<readonly StoryboardView[]> {
+        return this.presentation.catalogue(workspace, token);
+    }
+
+    async openProjectBoard(ref: PresentationBoardRef): Promise<void> {
+        return this.presentation.openPlayer(ref);
+    }
+
+    async inspectProjectArtefact(ref: ArtefactRef): Promise<void> {
+        const view = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        const title = artefactName(view.ref);
+        await this.views.open(title, summary(view.ref, view.metadata, view.diagnostics,
+            view.representation ?? "", view.entries));
+    }
+
     async openWorkspaceStoryboards(root: vscode.Uri): Promise<void> {
-        const project = await this.presentation.workspace(root.toString());
-        if (project) await this.presentation.browse(project.workspace, false, undefined,
-            ref => this.openStoryboardNative(ref), () => this.projects.activeTarget(root));
+        await this.presentation.openWorkspace(root);
     }
 
     contextualHandlers(open: (ref: ArtefactRef) => Promise<void>, openActions?: OpenActions): [string, ContextualActionHandler][] {
@@ -262,6 +276,10 @@ export class VsCodeCreativeViews {
     }
 
     private async inspect(location: unknown): Promise<void> {
+        if (location instanceof vscode.Uri) {
+            const workspace = await this.projects.workspaceFor(location);
+            if (workspace) return this.openResults(workspace, undefined, ref => this.inspectProjectArtefact(ref));
+        }
         const target = await this.projects.activeTarget(location);
         if (!target) return;
         const choices = await readSavedArtefacts(this.requests, target);
@@ -687,15 +705,15 @@ export class VsCodeCreativeViews {
 
     private async storyboard(location: unknown, run: boolean): Promise<void> {
         const resource = location instanceof vscode.Uri ? location : vscode.window.activeTextEditor?.document.uri;
-        const folder = resource ? vscode.workspace.getWorkspaceFolder(resource)?.uri : vscode.workspace.workspaceFolders?.[0]?.uri;
-        const owner = resource ? await this.projects.workspaceFor(resource) : undefined;
-        const root = owner?.root ?? folder?.toString();
-        const standalone = root && await this.presentation.workspace(root);
+        const root = await this.storyboardFolder(resource, location instanceof vscode.Uri);
+        if (!root) return;
+        if (!run && await this.hasStoryboardLibrary(root)) return this.presentation.openWorkspace(root);
+        const standalone = await this.presentation.workspace(root.toString());
         if (standalone) {
             return this.presentation.browse(standalone.workspace, run, undefined, ref => this.openStoryboardNative(ref),
-                () => this.projects.activeTarget(resource ?? folder));
+                () => this.projects.activeTarget(root));
         }
-        const target = await this.projects.activeTarget(location);
+        const target = await this.projects.activeTarget(resource ?? root);
         if (!target) return;
         const boards: StoryboardView[] = [];
         const seen = new Set<string>();
@@ -745,19 +763,50 @@ export class VsCodeCreativeViews {
         }
     }
 
+    private async hasStoryboardLibrary(root: vscode.Uri): Promise<boolean> {
+        try {
+            const stat = await vscode.workspace.fs.stat(vscode.Uri.joinPath(root, "src/main/storyboards/library.yaml"));
+            return !!(stat.type & vscode.FileType.File);
+        } catch (failure) {
+            const code = (failure as NodeJS.ErrnoException).code;
+            if (["FileNotFound", "FileNotADirectory", "ENOENT", "ENOTDIR"].includes(code ?? "")) return false;
+            throw failure;
+        }
+    }
+
+    private async storyboardFolder(resource: vscode.Uri | undefined, explicit: boolean): Promise<vscode.Uri | undefined> {
+        const folder = resource && vscode.workspace.getWorkspaceFolder(resource)?.uri;
+        if (resource?.scheme === "file" && !resource.authority) {
+            for (let candidate = explicit ? resource : vscode.Uri.joinPath(resource, "..");;) {
+                if (await this.hasStoryboardLibrary(candidate)) return candidate;
+                if (!folder || candidate.path === folder.path) break;
+                const parent = vscode.Uri.joinPath(candidate, "..");
+                if (parent.path === candidate.path || !candidate.path.startsWith(folder.path.replace(/\/$/u, "") + "/")) break;
+                candidate = parent;
+            }
+        }
+        if (folder) return folder;
+        if (explicit && resource) return resource;
+        const folders = vscode.workspace.workspaceFolders ?? [];
+        if (folders.length === 1) return folders[0].uri;
+        if (folders.length > 1) return (await vscode.window.showWorkspaceFolderPick({ placeHolder: "Select a storyboard workspace" }))?.uri;
+        if (!resource) throw new Error("Open a workspace folder to view its storyboards.");
+        return undefined;
+    }
+
     private async storyboardSource(location: unknown, openActions?: OpenActions): Promise<void> {
         const uri = location instanceof vscode.Uri ? location : vscode.window.activeTextEditor?.document.uri;
         if (!uri || uri.scheme !== "file" || uri.authority) throw new Error("Select the saved local storyboard source.");
         if (vscode.workspace.textDocuments.some(document => document.uri.toString() === uri.toString() && document.isDirty)) {
             throw new Error("Save the storyboard source before opening its board.");
         }
-        const workspace = await this.projects.workspaceFor(uri);
-        const root = workspace?.root ?? vscode.workspace.getWorkspaceFolder(uri)?.uri.toString();
-        const standalone = root && await this.presentation.workspace(root);
+        const root = await this.storyboardFolder(uri, false);
+        const standalone = root && await this.presentation.workspace(root.toString());
         if (standalone) {
             return this.presentation.browse(standalone.workspace, false, uri.toString(), ref => this.openStoryboardNative(ref),
                 () => this.projects.activeTarget(uri));
         }
+        const workspace = await this.projects.workspaceFor(uri);
         if (!workspace) throw new Error("Open the Sarga project that owns the storyboard source.");
         const bytes = await vscode.workspace.fs.readFile(uri);
         await this.storyboardGallery(workspace, undefined, {

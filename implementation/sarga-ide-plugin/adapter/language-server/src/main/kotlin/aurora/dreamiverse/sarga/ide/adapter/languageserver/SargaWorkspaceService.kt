@@ -30,6 +30,7 @@ internal class SargaWorkspaceService(
     AutoCloseable {
     constructor(projects: ProjectClientApi, changed: (ProjectChange) -> Unit) : this(projects, Runnable::run, changed)
 
+    private val nativeReads = Any()
     private val roots = linkedSetOf<URI>()
     private val folders = linkedMapOf<Path, Path>()
     private val aliases = mutableMapOf<Path, Path>()
@@ -41,7 +42,6 @@ internal class SargaWorkspaceService(
     @Volatile
     private var closed = false
 
-    @Synchronized
     fun open(root: URI): Result<ProjectSnapshot> {
         if (closed) return workspaceFailure("workspace.closed", "The editor workspace is closed.")
         val path = localPath(root)
@@ -49,7 +49,7 @@ internal class SargaWorkspaceService(
         return if (path == null || canonical == null) {
             workspaceFailure("workspace.root", "Choose an existing local project folder.")
         } else {
-            if (path != canonical) aliases[path] = canonical
+            if (path != canonical) synchronized(this) { if (!closed) aliases[path] = canonical }
             read(canonical.toUri())
         }
     }
@@ -58,8 +58,9 @@ internal class SargaWorkspaceService(
     fun openPresentation(root: URI): Result<PresentationWorkspaceSnapshot> {
         if (closed) return workspaceFailure("workspace.closed", "The editor workspace is closed.")
         val path = localPath(root)
-        val canonical = path?.let(::canonical)
-            ?: return workspaceFailure("workspace.root", "Choose an existing local project folder.")
+        val canonical =
+            path?.let(::canonical)
+                ?: return workspaceFailure("workspace.root", "Choose an existing local project folder.")
         if (path != canonical) aliases[checkNotNull(path)] = canonical
         val resolved = canonical.toUri()
         val added = roots.add(resolved)
@@ -71,13 +72,26 @@ internal class SargaWorkspaceService(
     @Synchronized
     fun currentPresentation(workspace: WorkspaceRef): Result<PresentationWorkspaceSnapshot> {
         if (closed) return workspaceFailure("workspace.closed", "The editor workspace is closed.")
-        val current = presentations[workspace.root]
-            ?: return workspaceFailure("workspace.revision", "Open the current Presentation workspace first.")
-        if (current.workspace != workspace) return workspaceFailure("workspace.revision", "Refresh the selected workspace revision.")
+        val current =
+            presentations[workspace.root]
+                ?: return workspaceFailure("workspace.revision", "Open the current Presentation workspace first.")
+        if (current.workspace !=
+            workspace
+        ) {
+            return workspaceFailure("workspace.revision", "Refresh the selected workspace revision.")
+        }
         return when (val fresh = readPresentation(workspace.root)) {
-            is Result.Failure -> fresh
-            is Result.Success -> if (fresh.value.workspace == workspace) fresh
-                else workspaceFailure("workspace.revision", "Refresh the selected workspace revision.")
+            is Result.Failure -> {
+                fresh
+            }
+
+            is Result.Success -> {
+                if (fresh.value.workspace == workspace) {
+                    fresh
+                } else {
+                    workspaceFailure("workspace.revision", "Refresh the selected workspace revision.")
+                }
+            }
         }
     }
 
@@ -94,6 +108,7 @@ internal class SargaWorkspaceService(
                     presentations.remove(root)
                 }
             }
+
             is Result.Success -> {
                 val previous = presentations.put(root, result.value)
                 if (previous != result.value) {
@@ -118,25 +133,46 @@ internal class SargaWorkspaceService(
                 }
             }
         if (registered) {
-            val candidates = WorkspaceDiscovery.projects(directory)
-            synchronized(this) {
-                if (!closed && folders[path] == directory) {
-                    for (project in candidates) {
-                        val root = project.toUri()
-                        if (root !in roots) read(root)
-                    }
-                }
+            val candidates = WorkspaceDiscovery.projects(directory).map(Path::toUri)
+            for (root in candidates) {
+                if (WorkspaceDiscovery.presentation(Path.of(root))) openPresentation(root)
+            }
+            for (root in candidates) {
+                if (synchronized(this) { !closed && folders[path] == directory && root !in snapshots }) read(root)
             }
         }
+    }
+
+    fun discoverInBackground(folders: List<URI>) {
+        schedule { folders.forEach(::discover) }
     }
 
     private fun read(
         root: URI,
         gradleInputsChanged: Boolean = false,
-    ): Result<ProjectSnapshot> {
-        roots.add(root)
-        val hadStaleGradle = root in changedGraphs
-        val result = projects.open(root, gradleInputsChanged)
+    ): Result<ProjectSnapshot> =
+        synchronized(nativeReads) {
+            val hadStaleGradle =
+                synchronized(this) {
+                    if (closed) return workspaceFailure("workspace.closed", "The editor workspace is closed.")
+                    roots.add(root)
+                    root in changedGraphs
+                }
+            // Capability discovery can wait on a native SDK process. The Presentation
+            // request path must retain access to workspace state while that request is in flight.
+            val result = projects.open(root, gradleInputsChanged)
+            synchronized(this) {
+                if (!closed && root in roots) publish(root, result, gradleInputsChanged, hadStaleGradle)
+            }
+            result
+        }
+
+    private fun publish(
+        root: URI,
+        result: Result<ProjectSnapshot>,
+        gradleInputsChanged: Boolean,
+        hadStaleGradle: Boolean,
+    ) {
         when (result) {
             is Result.Success -> {
                 val project = result.value
@@ -156,14 +192,14 @@ internal class SargaWorkspaceService(
                 changedGraphs.remove(root)
                 snapshots.remove(root)?.let { projects.close(it.workspace) }
                 val standalone = WorkspaceDiscovery.presentation(Path.of(root))
-                if (standalone) readPresentation(root)
-                else {
+                if (standalone) {
+                    readPresentation(root)
+                } else {
                     presentations.remove(root)
                     changed(ProjectChange(root, null, result.diagnostics))
                 }
             }
         }
-        return result
     }
 
     @Synchronized
@@ -275,7 +311,15 @@ internal class SargaWorkspaceService(
             if (workspace.revision > previous.workspace.revision) changedGraphs.remove(workspace.root)
             snapshots[workspace.root] = current
             current.presentation?.let { presentations[workspace.root] = it } ?: presentations.remove(workspace.root)
-            changed(ProjectChange(workspace.root, current, current.problems, workspace.root in changedGraphs, current.presentation))
+            changed(
+                ProjectChange(
+                    workspace.root,
+                    current,
+                    current.problems,
+                    workspace.root in changedGraphs,
+                    current.presentation,
+                ),
+            )
         }
     }
 
@@ -310,9 +354,8 @@ internal class SargaWorkspaceService(
         schedule { refreshConfiguration() }
     }
 
-    @Synchronized
     private fun refreshConfiguration() {
-        if (!closed) roots.toList().forEach { read(it) }
+        synchronized(this) { roots.toList() }.forEach { read(it) }
     }
 
     override fun didChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
@@ -320,35 +363,41 @@ internal class SargaWorkspaceService(
         schedule { refreshWatched(watched) }
     }
 
-    @Synchronized
     private fun refreshWatched(watched: List<URI>) {
-        if (closed) return
-        val paths = watched.mapNotNull { workspacePath(sourceUri(it)) }.filter(WorkspaceDiscovery::watches)
-        val added =
-            paths
-                    .mapNotNull { WorkspaceDiscovery.presentationRoot(it) ?: it.parent }
-                .distinct()
-                .filter { directory ->
-                    val parent = owner(directory)?.let(::localPath)
-                    directory.toUri() !in roots &&
-                        folders.values.any { WorkspaceDiscovery.contained(it, directory) } &&
-                        WorkspaceDiscovery.recognizes(directory, parent)
-                }.map { directory ->
-                    directory.toUri().also { read(it) }
-                }.toSet()
-        val refresh = paths.groupBy(::owner)
-        for ((root, inputs) in refresh) {
-            val directory = root?.let(::localPath) ?: continue
-            val relevant = inputs.filter { WorkspaceDiscovery.contained(directory, it) }
-            val knownProject = snapshots[root] != null || presentations[root] != null || directory.resolve("gradle.properties") in relevant
-            if (root !in added && relevant.isNotEmpty() && knownProject) {
-                if (presentations[root] != null && snapshots[root] == null && !WorkspaceDiscovery.recognizes(directory, null)) {
-                    remove(root)
-                } else {
-                    read(root, relevant.any(WorkspaceDiscovery::changesGradle))
-                }
+        val (added, refreshed) =
+            synchronized(this) {
+                if (closed) return
+                val paths = watched.mapNotNull { workspacePath(sourceUri(it)) }.filter(WorkspaceDiscovery::watches)
+                val added =
+                    paths
+                        .mapNotNull { WorkspaceDiscovery.presentationRoot(it) ?: it.parent }
+                        .distinct()
+                        .filter { directory ->
+                            val parent = owner(directory)?.let(::localPath)
+                            directory.toUri() !in roots &&
+                                folders.values.any { WorkspaceDiscovery.contained(it, directory) } &&
+                                WorkspaceDiscovery.recognizes(directory, parent)
+                        }.map(Path::toUri)
+                val refreshed =
+                    paths.groupBy(::owner).mapNotNull { (root, inputs) ->
+                        val directory = root?.let(::localPath) ?: return@mapNotNull null
+                        val relevant = inputs.filter { WorkspaceDiscovery.contained(directory, it) }
+                        val knownProject =
+                            snapshots[root] != null || presentations[root] != null ||
+                                directory.resolve("gradle.properties") in relevant
+                        if (root in added || relevant.isEmpty() || !knownProject) return@mapNotNull null
+                        if (presentations[root] != null && snapshots[root] == null &&
+                            !WorkspaceDiscovery.recognizes(directory, null)
+                        ) {
+                            remove(root)
+                            return@mapNotNull null
+                        }
+                        root to relevant.any(WorkspaceDiscovery::changesGradle)
+                    }
+                added to refreshed
             }
-        }
+        added.forEach { read(it) }
+        refreshed.forEach { (root, changesGradle) -> read(root, changesGradle) }
     }
 
     override fun didChangeWorkspaceFolders(params: DidChangeWorkspaceFoldersParams) {
@@ -399,8 +448,11 @@ internal class SargaWorkspaceService(
         closed = true
         notifications.cancel(true)
         folders.clear()
-        (snapshots.values.map(ProjectSnapshot::workspace) + presentations.values.map(PresentationWorkspaceSnapshot::workspace))
-            .distinctBy(WorkspaceRef::id).forEach(projects::close)
+        (
+            snapshots.values.map(ProjectSnapshot::workspace) +
+                presentations.values.map(PresentationWorkspaceSnapshot::workspace)
+        ).distinctBy(WorkspaceRef::id)
+            .forEach(projects::close)
         snapshots.clear()
         presentations.clear()
         roots.clear()

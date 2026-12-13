@@ -3,6 +3,8 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import com.intellij.ide.trustedProjects.TrustedProjects
+import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.ToolWindowManager
@@ -66,7 +68,7 @@ internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
         val gallery = IntellijPresentationGallery(project)
         val windows = ToolWindowManager.getInstance(project)
         val previous = windows.getToolWindow("Sarga")
-        val window = previous ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
+        if (previous == null) windows.registerToolWindow("Sarga") { canCloseContent = true }
         try {
             interact { SargaProjectStartup().execute(project) }
             val pin = IntellijPresentationPin.read(readPresentationJson(active))
@@ -81,7 +83,7 @@ internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
                 assertEquals(pin.manifestSha256, snapshot.installation?.manifestDigest)
                 assertEquals(true, snapshot.installation?.available)
                 gallery.gallery(snapshot.workspace)
-                assertTrue(window.contentManager.contents.any { it.displayName == "Sarga Storyboards" })
+                assertTrue(FileEditorManager.getInstance(project).openFiles.any { it.name == "Sarga Storyboards" })
                 val page =
                     requests.projectStoryboards(
                         IntellijProjectViewQuery(snapshot.workspace, target = null, cursor = null),
@@ -137,6 +139,36 @@ internal class IntellijPresentationStartupTest : IntellijSdkPlatformTestCase() {
                 model.contentEntries.firstOrNull { it.file == virtualRoot }?.let(model::removeContentEntry)
             }
             scratch.toFile().deleteRecursively()
+        }
+    }
+
+    fun testInstalledZipOpensTenaliGalleryAndExactPlayers() {
+        val source = System.getenv("SARGA_INTELLIJ_TENALI")
+        assumeTrue("Requires the signed macOS ZIP and the local Tenali workspace", !source.isNullOrBlank())
+        val workspace = Path.of(checkNotNull(source)).toRealPath()
+        val virtualRoot = checkNotNull(VfsUtil.findFile(workspace, true))
+        ModuleRootModificationUtil.addContentRoot(module, virtualRoot)
+        val gallery = project.service<IntellijPresentationGallery>()
+        val editors = FileEditorManager.getInstance(project)
+        try {
+            interact {
+                gallery.openWorkspace(workspace.toUri())
+                gallery.openWorkspace(workspace.toUri())
+                assertEquals(1, editors.openFiles.count { it.name == "Sarga Storyboards" })
+                val snapshot = checkNotNull(gallery.workspace(virtualRoot))
+                val boards = gallery.catalogue(snapshot.workspace)
+                assertEquals(510, boards.size)
+                val still = boards.single { it.title.contains("Box Recovery and Stone-Reveal Contacts") }
+                val timed = boards.single { it.title.endsWith("— City Movement") }
+                gallery.openPlayer(checkNotNull(still.presentationBoard))
+                gallery.openPlayer(checkNotNull(timed.presentationBoard))
+                assertTrue(editors.openFiles.any { it.name == still.title })
+                assertTrue(editors.openFiles.any { it.name == timed.title })
+            }
+        } finally {
+            ModuleRootModificationUtil.updateModel(module) { model ->
+                model.contentEntries.firstOrNull { it.file == virtualRoot }?.let(model::removeContentEntry)
+            }
         }
     }
 

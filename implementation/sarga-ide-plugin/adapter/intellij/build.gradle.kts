@@ -177,8 +177,13 @@ tasks.named<Test>("test") {
         if (!providers.environmentVariable("SARGA_INTELLIJ_PRESENTATION_CANDIDATE_STORE").isPresent) {
             excludeTestsMatching("*.IntellijPresentationStartupTest.testCandidateZipProvisionsPresentation")
         }
+        if (!providers.environmentVariable("SARGA_INTELLIJ_TENALI").isPresent) {
+            excludeTestsMatching("*.IntellijPresentationStartupTest.testInstalledZipOpensTenaliGalleryAndExactPlayers")
+        }
         if (!providers.environmentVariable("SARGA_INTELLIJ_PRESENTATION_PROJECT").isPresent) {
-            excludeTestsMatching("*.IntellijPresentationStartupTest.testInstalledZipProvisionsAndReadsLotusRingWithoutAnSdk")
+            excludeTestsMatching(
+                "*.IntellijPresentationStartupTest.testInstalledZipProvisionsAndReadsLotusRingWithoutAnSdk",
+            )
         }
     }
     if (suppliedArchive.isPresent) {

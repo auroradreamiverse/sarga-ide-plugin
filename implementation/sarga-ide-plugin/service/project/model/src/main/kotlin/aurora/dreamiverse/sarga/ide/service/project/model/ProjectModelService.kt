@@ -51,43 +51,63 @@ class ProjectModelService(
         }
     }
 
-    @Synchronized
-    override fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> {
-        val directory = directory(root) ?: return projectFailure("project.root", "Choose an existing local project directory.")
-        if (!presentationDeclared(directory)) {
-            snapshots.clearPresentation(directory.toUri())?.let(sdk::close)
-            return projectFailure("PRESENTATION_PROJECT_UNAVAILABLE", "The workspace has no Presentation catalogue or lock.")
+    override fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> =
+        synchronized(snapshots) {
+            val directory =
+                directory(root) ?: return projectFailure("project.root", "Choose an existing local project directory.")
+            if (!presentationDeclared(directory)) {
+                snapshots.clearPresentation(directory.toUri())?.let(sdk::close)
+                return projectFailure(
+                    "PRESENTATION_PROJECT_UNAVAILABLE",
+                    "The workspace has no Presentation catalogue or lock.",
+                )
+            }
+            Result.success(discoverPresentation(directory))
         }
-        return Result.success(discoverPresentation(directory))
-    }
 
-    private fun discoverPresentation(directory: Path): PresentationWorkspaceSnapshot {
-        val workspace = snapshots.reference(directory.toUri())
-        val catalogue = directory.resolve(PRESENTATION_CATALOGUE)
-        val problems = mutableListOf<Diagnostic>()
-        val localCatalogue = catalogue.takeIf { Files.exists(it, NOFOLLOW_LINKS) }
-        val digest = localCatalogue?.let { path ->
-            try {
-                require(path.toRealPath() == path && Files.isRegularFile(path, NOFOLLOW_LINKS))
-                val data = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(CATALOGUE_LIMIT + 1) }
-                require(data.size in 1..CATALOGUE_LIMIT)
-                HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data))
-            } catch (_: Exception) {
-                problems += projectFailure("PRESENTATION_CATALOGUE_INVALID", "The Presentation catalogue could not be read.").diagnostics
-                null
-            }
+    private fun discoverPresentation(directory: Path): PresentationWorkspaceSnapshot =
+        synchronized(snapshots) {
+            val workspace = snapshots.reference(directory.toUri())
+            val catalogue = directory.resolve(PRESENTATION_CATALOGUE)
+            val problems = mutableListOf<Diagnostic>()
+            val localCatalogue = catalogue.takeIf { Files.exists(it, NOFOLLOW_LINKS) }
+            val digest =
+                localCatalogue?.let { path ->
+                    try {
+                        require(path.toRealPath() == path && Files.isRegularFile(path, NOFOLLOW_LINKS))
+                        val data = Files.newInputStream(path, NOFOLLOW_LINKS).use { it.readNBytes(CATALOGUE_LIMIT + 1) }
+                        require(data.size in 1..CATALOGUE_LIMIT)
+                        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data))
+                    } catch (_: Exception) {
+                        problems +=
+                            projectFailure(
+                                "PRESENTATION_CATALOGUE_INVALID",
+                                "The Presentation catalogue could not be read.",
+                            ).diagnostics
+                        null
+                    }
+                }
+            val installed =
+                when (val result = sdk.presentationInstallation(workspace)) {
+                    is Result.Success -> {
+                        result.value
+                    }
+
+                    is Result.Failure -> {
+                        problems += result.diagnostics
+                        null
+                    }
+                }
+            snapshots.publishPresentation(
+                PresentationWorkspaceSnapshot(
+                    workspace,
+                    localCatalogue?.takeIf { digest != null }?.toUri(),
+                    digest,
+                    installed,
+                    problems,
+                ),
+            )
         }
-        val installed = when (val result = sdk.presentationInstallation(workspace)) {
-            is Result.Success -> result.value
-            is Result.Failure -> {
-                problems += result.diagnostics
-                null
-            }
-        }
-        return snapshots.publishPresentation(PresentationWorkspaceSnapshot(
-            workspace, localCatalogue?.takeIf { digest != null }?.toUri(), digest, installed, problems,
-        ))
-    }
 
     private fun directory(root: Uri): Path? = try {
         Path.of(root).toRealPath().takeIf(Files::isDirectory)

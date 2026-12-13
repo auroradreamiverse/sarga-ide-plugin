@@ -13,9 +13,14 @@ internal class IntellijPresentationView(private val project: Project) {
     private val requests get() = project.service<IntellijRequests>()
     private val views get() = project.service<IntellijEvidenceViews>()
 
-    suspend fun open(title: String, workspace: WorkspaceRef, lease: PresentationViewRef) {
+    suspend fun open(
+        title: String,
+        workspace: WorkspaceRef,
+        lease: PresentationViewRef,
+        editor: Boolean = false,
+    ) {
         validatePresentationLease(workspace, lease)
-        views.presentation(title, lease.viewUri) {
+        views.presentation(title, lease.viewUri, editor) {
             lease.playback?.let { active ->
                 requests.launchOperation { runCatching { close(active.ref) } }
             }
@@ -39,8 +44,13 @@ internal class IntellijPresentationView(private val project: Project) {
     }
 }
 
-internal fun validatePresentationLease(workspace: WorkspaceRef, lease: PresentationViewRef) {
-    require(lease.board.session.workspace == workspace) { "The Presentation view belongs to another workspace revision." }
+internal fun validatePresentationLease(
+    workspace: WorkspaceRef,
+    lease: PresentationViewRef,
+) {
+    require(
+        lease.board.session.workspace == workspace,
+    ) { "The Presentation view belongs to another workspace revision." }
     requirePresentationViewUri(lease.viewUri)
     require(lease.playback?.ref?.board?.let { it == lease.board } != false) {
         "The playback lease belongs to another board."

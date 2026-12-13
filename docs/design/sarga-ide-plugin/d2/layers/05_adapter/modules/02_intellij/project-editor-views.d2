@@ -1,0 +1,51 @@
+vars: {d2-config: {layout-engine: elk; pad: 26}}
+style.fill: "#f8faff"
+direction: right
+
+IntellijInventoryTree: {
+  shape: class
+  "- refreshPicker()": ""
+  "- showSelectedProject()": ""
+  "- loadOutputs(node, section)": ""
+}
+IntellijPresentationGallery: {
+  shape: class
+  "+ openWorkspace(root)": ""
+  "+ catalogue(workspace)": ""
+  "+ openPlayer(ref)": ""
+}
+IntellijScopedResults: {
+  shape: class
+  "+ projectReceipts(workspace)": ""
+  "+ openFromInventory(ref)": ""
+}
+IntellijEvidenceViews: {
+  shape: class
+  "+ editorText(title, text)": ""
+  "+ presentationPanels(title, panels, first)": ""
+  "- galleryEditor(title, root, component, reveal)": ""
+}
+SargaEditorProvider: {
+  shape: class
+  "+ accept(project, file)": ""
+  "+ createEditor(project, file)": ""
+}
+SargaEditorFile: {
+  shape: class
+  "+ view": ""
+  "+ owner": ""
+}
+SargaEditor: {
+  shape: class
+  "+ getComponent()": ""
+  "+ getFile()": ""
+  "+ dispose()": ""
+}
+IntellijInventoryTree -> IntellijPresentationGallery: "routes the selected project"
+IntellijInventoryTree -> IntellijScopedResults: "selects exact receipts"
+IntellijPresentationGallery -> IntellijEvidenceViews: "shows gallery and player"
+IntellijScopedResults -> IntellijEvidenceViews: "shows retained output"
+IntellijEvidenceViews -> SargaEditorFile: "opens a native editor tab"
+SargaEditorProvider -> SargaEditorFile: "accepts the Sarga view"
+SargaEditorProvider -> SargaEditor: "creates the editor"
+SargaEditor -> SargaEditorFile: "owns the view lifecycle"

@@ -87,14 +87,12 @@ export async function verifyPresentationBrowse(root: vscode.Uri, port: string): 
     try {
         assert.deepEqual((await fixture.gallery.workspace(root.toString()))?.workspace, fixture.workspace);
         const browse = fixture.gallery.browse(fixture.workspace, false, undefined, fixture.openNative, fixture.selectTarget);
+        await browse;
         await assertWebview(port, "Sarga storyboards",
             `document.querySelectorAll("article").length === 2 &&
-            document.querySelector("h2").textContent === "Arrival & <First Light>" &&
-            document.querySelector("article img").src === "${cover}" &&
-            document.querySelector('meta[http-equiv="Content-Security-Policy"]').content.includes("img-src ${origin};")`);
-        await assertQuickPickActions(port, "Open storyboard", [fixture.board.title, second.title]);
-        await dismissQuickInput(port, "Open storyboard");
-        await browse;
+            document.querySelector("article button span").textContent === "Arrival & <First Light>"`);
+        await fixture.gallery.browse(fixture.workspace, false, undefined, fixture.openNative, fixture.selectTarget);
+        assert.equal(webviewTabs().filter(panel => panel.label === "Sarga storyboards").length, 1);
         assert.ok(!fixture.calls.includes("sarga/storyboards/board"));
 
         const open = fixture.gallery.browse(fixture.workspace, false, fixture.board.board.uri, fixture.openNative, fixture.selectTarget);
@@ -103,11 +101,6 @@ export async function verifyPresentationBrowse(root: vscode.Uri, port: string): 
         await open;
         await assertWebview(port, fixture.board.title,
             `document.querySelector("img").src === "${cover}" && !document.querySelector("iframe")`);
-
-        const showCover = fixture.gallery.browse(fixture.workspace, false, undefined, fixture.openNative, fixture.selectTarget);
-        await chooseQuickPickItem(port, "Open storyboard", fixture.board.title);
-        await dismissQuickInput(port, fixture.board.title);
-        await showCover;
 
         const noMatch = "https://example.test/Arrival.storyboard.json";
         await fixture.gallery.browse(fixture.workspace, false, noMatch, fixture.openNative, fixture.selectTarget);
@@ -119,7 +112,7 @@ export async function verifyPresentationRejections(root: vscode.Uri): Promise<vo
     let read: Response;
     const fixture = setup(root, (method, input) => read(method, input));
     const { board, exact, gallery, workspace, openNative, selectTarget, views } = fixture;
-    const browse = () => gallery.browse(workspace, false, undefined, openNative, selectTarget);
+    const browse = () => gallery.catalogue(workspace);
     try {
         read = () => { throw new Error("PRESENTATION_PROJECT_UNAVAILABLE: use SDK workspace routes"); };
         assert.equal(await gallery.workspace(root.toString()), undefined);
@@ -403,9 +396,14 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     const source = { projectFor: async () => owner, onProjectChanged: changes.event };
     const requests = { ...fixture.requests, command: commands.registerCommand };
     const inventory = new ProjectTreeInventory(requests, () => [], uri => uri);
-    const tree = new VsCodeProjectTree(source, inventory);
     const projects = new VsCodeProjectActions(source, requests);
     const views = new VsCodeCreativeViews(projects, requests, fixture.views);
+    const tree = new VsCodeProjectTree(source, inventory, {
+        artefacts: async () => [],
+        storyboards: (workspace, token) => views.workspaceStoryboards(workspace, token),
+        openBoard: ref => views.openProjectBoard(ref),
+        openArtefact: ref => views.inspectProjectArtefact(ref),
+    });
     const handlers = new Map(views.contextualHandlers(async () => assert.fail("unexpected native view")));
     const contextual = new VsCodeContextualActions(source, requests, handlers, () => undefined, async () => undefined,
         { prepare: async invocation => invocation });
@@ -413,7 +411,7 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     tree.bind();
     try {
         changes.fire(owner);
-        const [studio] = await tree.getChildren();
+        const [, studio] = await tree.getChildren();
         assert.equal(studio.description, "Presentation");
         const [gallery] = await tree.getChildren(studio);
         assert.equal(gallery.label, "View Storyboards");
@@ -421,17 +419,15 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
 
         const open = commands.executeCommand(gallery.command!.command, ...gallery.command!.arguments!);
-        await assertQuickPickActions(port, "Open storyboard", [fixture.board.title]);
-        await dismissQuickInput(port, "Open storyboard");
         await open;
+        await assertWebview(port, "Sarga storyboards", 'document.querySelectorAll("article").length === 1');
 
         const menu = commands.executeCommand("sarga.resourceActions", studio);
         await assertQuickPickActions(port, "Sarga Actions", ["Storyboard Gallery"]);
         changes.fire({ ...owner });
         await chooseQuickPickItem(port, "Sarga Actions", "Storyboard Gallery");
-        await assertQuickPickActions(port, "Open storyboard", [fixture.board.title]);
-        await dismissQuickInput(port, "Open storyboard");
         await menu;
+        await assertWebview(port, "Sarga storyboards", 'document.querySelectorAll("article").length === 1');
 
         const stale = commands.executeCommand("sarga.resourceActions", root);
         await assertQuickPickActions(port, "Sarga Actions", ["Storyboard Gallery"]);
@@ -442,7 +438,7 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         owner = { ...owner, presentation: undefined, project: { ...sdk, active: sdkTarget, presentation } };
         changes.fire(owner);
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
-        const [hybrid] = await tree.getChildren();
+        const [, hybrid] = await tree.getChildren();
         const hybridItems = await tree.getChildren(hybrid);
         assert.equal(hybridItems.filter(item => item.label === "View Storyboards").length, 1);
         const module = hybridItems.find(item => item.kind === "module")!;

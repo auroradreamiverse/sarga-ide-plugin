@@ -37,6 +37,7 @@ internal class SargaLanguageServer(
     private val initializing = AtomicBoolean()
     private val ready = AtomicBoolean()
     private val closed = AtomicBoolean()
+    private var initialRoots = emptyList<URI>()
     private val pending = ConcurrentHashMap<URI, ProjectChange>()
     private val workspaces = SargaWorkspaceService(clients.project, executor, ::onProjectChanged, ::workspaceSymbols)
     private val documents =
@@ -72,7 +73,7 @@ internal class SargaLanguageServer(
         documents.snippets = capabilities?.textDocument?.completion?.completionItem?.snippetSupport == true
         documents.versionedEdits = capabilities?.workspace?.workspaceEdit?.documentChanges == true
         val folders = params.workspaceFolders?.mapNotNull { uri(it.uri) }.orEmpty()
-        val roots = folders.ifEmpty { listOfNotNull(uri(params.rootUri)) }
+        initialRoots = folders.ifEmpty { listOfNotNull(uri(params.rootUri)) }
         val server = ServerCapabilities().apply {
             positionEncoding = "utf-16"
             setTextDocumentSync(TextDocumentSyncOptions().apply {
@@ -90,27 +91,12 @@ internal class SargaLanguageServer(
                     is Result.Failure -> result.diagnostics
                 } })
         }
-        return CompletableFuture.supplyAsync({
-            roots.forEach(workspaces::discover)
-            if (workspaces.requires("editor.navigate")) {
-                if (capabilities?.workspace?.symbol?.dynamicRegistration ==
-                    false
-                ) {
-                    server.setWorkspaceSymbolProvider(true)
-                }
-                if (capabilities?.textDocument?.typeHierarchy?.dynamicRegistration ==
-                    false
-                ) {
-                    server.setTypeHierarchyProvider(true)
-                }
-                if (capabilities?.textDocument?.callHierarchy?.dynamicRegistration ==
-                    false
-                ) {
-                    server.setCallHierarchyProvider(true)
-                }
-            }
-            InitializeResult(server, ServerInfo("Sarga"))
-        }, executor)
+        // A non-dynamic client negotiates these methods during the handshake. Requests
+        // still check the SDK's capabilities after project discovery.
+        if (capabilities?.workspace?.symbol?.dynamicRegistration == false) server.setWorkspaceSymbolProvider(true)
+        if (capabilities?.textDocument?.typeHierarchy?.dynamicRegistration == false) server.setTypeHierarchyProvider(true)
+        if (capabilities?.textDocument?.callHierarchy?.dynamicRegistration == false) server.setCallHierarchyProvider(true)
+        return CompletableFuture.completedFuture(InitializeResult(server, ServerInfo("Sarga")))
     }
 
     override fun initialized(params: InitializedParams) {
@@ -118,6 +104,7 @@ internal class SargaLanguageServer(
         for ((root, change) in pending.entries) {
             if (pending.remove(root, change)) editor?.projectChanged(change)
         }
+        workspaces.discoverInBackground(initialRoots)
         features.refresh()
     }
 

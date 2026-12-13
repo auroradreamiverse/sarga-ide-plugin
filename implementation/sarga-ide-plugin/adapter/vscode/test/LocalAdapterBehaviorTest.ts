@@ -1393,7 +1393,15 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
             } as T;
         },
     }, () => [], uri => URI.parse(uri).path);
-    const tree = new VsCodeProjectTree({ onProjectChanged: changes.event }, inventory);
+    const tree = new VsCodeProjectTree({ onProjectChanged: changes.event }, inventory, {
+        storyboards: async () => [],
+        artefacts: async workspace => {
+            assert.deepEqual(workspace, course.workspace);
+            return [{ uri: pathToFileURL(join(directory, "retained.blend")).href, identity: "retained", format: "blend", receiptId: "exact-art" }];
+        },
+        openBoard: async () => assert.fail("Expected a build output"),
+        openArtefact: async ref => { assert.equal(ref.receiptId, "exact-art"); },
+    });
     tree.bind();
     const refreshes: (string | undefined)[] = [];
     const refreshListener = tree.onDidChangeTreeData(item => refreshes.push(item?.label as string | undefined));
@@ -1402,10 +1410,23 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
         changes.fire({ root: course.workspace.root, project: snapshot, diagnostics: [], needsImport: false });
         changes.fire({ root: detached.workspace.root,
             diagnostics: [{ code: "MISSING_DIALECT", message: "Choose a project dialect", severity: "error" }], needsImport: true });
-        const [studio, missing] = await tree.getChildren();
+        const [picker, studio] = await tree.getChildren();
+        assert.equal(picker.label, "Select Project");
+        const choose = editor.commands.executeCommand("sarga.chooseProject");
+        await chooseQuickPickItem("local", "Select Sarga Project", "Detached");
+        await choose;
+        const [, missing] = await tree.getChildren();
         assert.equal(missing.description, "Project unavailable");
         assert.equal((await tree.getChildren(missing))[0].tooltip, "MISSING_DIALECT\nChoose a project dialect");
-        const [module, props] = await tree.getChildren(studio);
+        const reopen = editor.commands.executeCommand("sarga.chooseProject");
+        await chooseQuickPickItem("local", "Select Sarga Project", String(studio.label));
+        await reopen;
+        const nodes = await tree.getChildren(studio);
+        const [module, props] = nodes.filter(item => item.kind === "module");
+        const artefacts = nodes.find(item => item.label === "Artefacts")!;
+        const [retained] = await tree.getChildren(artefacts);
+        assert.equal(retained.label, "retained.blend");
+        await editor.commands.executeCommand(retained.command!.command, ...retained.command!.arguments!);
         assert.equal(props.resourceUri?.toString(), declaredModules[":props"]);
         assert.equal((await tree.getChildren(props))[0].label, "No declared targets");
         const [courseItem] = await tree.getChildren(module);
@@ -1440,7 +1461,7 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
             targets: [info({ ...course, workspace: { ...course.workspace, revision: 2 } })] }, diagnostics: [], needsImport: false });
         assert.deepEqual(await tree.getChildren(pipelines), []);
         changes.fire({ root: course.workspace.root, diagnostics: [], needsImport: false });
-        assert.deepEqual((await tree.getChildren()).map(item => item.selection.root), [detached.workspace.root]);
+        assert.equal((await tree.getChildren())[1].selection.root, detached.workspace.root);
         assert.deepEqual(await tree.getChildren(studio), []);
     } finally {
         refreshListener.dispose();
