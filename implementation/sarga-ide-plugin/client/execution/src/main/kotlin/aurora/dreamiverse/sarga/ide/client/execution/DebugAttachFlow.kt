@@ -33,6 +33,9 @@ class DebugAttachFlow(
             startForAttach(request, role)
         }
 
+    /** Starts a configuration stop on the exact retained build without rebuilding it. */
+    fun startExisting(request: DebugLaunchRequest) = launch.debugExisting(request, debugger::launch)
+
     private fun startForAttach(
         request: BuildRunRequest,
         role: String,

@@ -16,6 +16,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
@@ -236,6 +237,10 @@ internal class SargaWorkflowRequests(
     fun launchDebug(request: WorkflowRequest<DebugLaunchSelection>) = launch(request, { it.request.build.target }) {
         clients.execution.debugGame(it.request, it.role)
     }
+
+    @JsonRequest("debug/launchSaved")
+    fun launchSavedDebug(request: WorkflowRequest<DebugLaunchRequest>) =
+        launch(request, { it.launch.target }, clients.execution::debugExisting)
 
     @JsonRequest("debug/attach")
     fun attachDebug(request: WorkflowRequest<DebugRequest>) = launch(request, { it.run.build.target }, clients.execution::attach)

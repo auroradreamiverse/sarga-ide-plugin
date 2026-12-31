@@ -165,7 +165,7 @@ private class IntellijAuthoredRunReview(
                 add(
                     JMenuItem(label).apply {
                         toolTipText =
-                            if (action == AuthoredAction.DEBUG) actions?.debugProblem?.invoke(review) else null
+                            if (action == AuthoredAction.DEBUG) debugProblem() else null
                         isEnabled = toolTipText == null
                         addActionListener { update(review.query, action) }
                     },
@@ -213,6 +213,10 @@ private class IntellijAuthoredRunReview(
         repaint()
     }
 
+    private fun debugProblem(current: BuildItemReview = review): String? =
+        actions?.debugProblem?.invoke(current)
+            ?: "The SDK cannot apply Cold to this debugger build. Choose Warm to review Debug.".takeIf { cold }
+
     private fun renderControls(
         running: Boolean,
         observing: Boolean,
@@ -221,7 +225,7 @@ private class IntellijAuthoredRunReview(
         more.isVisible = actions != null
         more.isEnabled = runButton.isEnabled
         debugButton.isVisible = actions?.showDebug == true
-        debugButton.toolTipText = actions?.debugProblem?.invoke(review)
+        debugButton.toolTipText = debugProblem()
         debugButton.isEnabled = runButton.isEnabled && debugButton.toolTipText == null
         observeButton.isVisible = review.placement != null || review.item.kind == BuildHierarchyKind.PIPELINE
         observeButton.isEnabled = !running
@@ -254,7 +258,7 @@ private class IntellijAuthoredRunReview(
                     )
                 }
             }
-            if (actions?.showDebug == true) actions.debugProblem(review)?.let(::add)
+            if (actions?.showDebug == true) debugProblem()?.let(::add)
             if (message.isNotBlank()) add(message)
         }.joinToString("\n")
 
@@ -346,7 +350,7 @@ private class IntellijAuthoredRunReview(
             }
 
             AuthoredAction.DEBUG -> {
-                actions?.debugProblem?.invoke(current)?.let { error(it) }
+                withContext(Dispatchers.EDT) { debugProblem(current) }?.let { error(it) }
                 actions?.debug?.invoke(current)
             }
 

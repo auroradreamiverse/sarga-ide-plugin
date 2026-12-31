@@ -36,6 +36,9 @@ internal data class IntellijGameRunSelection(
 )
 
 internal interface IntellijGameRunActions {
+    val debugSaved: (suspend (RunDestination, List<String>) -> Unit)? get() = null
+    val attach: (suspend (RunRef) -> Unit)? get() = null
+
     suspend fun destinations(): List<RunDestination>
 
     suspend fun builds(destination: RunDestination): List<BuildAction>
@@ -121,6 +124,7 @@ private class IntellijGameRunView(
                 else -> "Run Game"
             },
         )
+    private val debugSaved = JButton("Debug")
     private val header = JPanel(FlowLayout(FlowLayout.LEADING))
     private val fields = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
     private val arguments = JBTextArea(3, 36)
@@ -139,24 +143,31 @@ private class IntellijGameRunView(
             },
             BorderLayout.CENTER,
         )
-        runButton.addActionListener {
-            val current = destination
-            if (canRun() && current != null) {
-                val selected = build
-                val inputs =
-                    arguments.text
-                        .lineSequence()
-                        .filter(String::isNotBlank)
-                        .toList()
-                        .takeIf { current.acceptsArguments }
-                        .orEmpty()
-                execute { observe ->
-                    recheck(current, selected)
-                    actions.start(current, selected, inputs, observe)
-                }
+        runButton.addActionListener { start() }
+        debugSaved.addActionListener { start(actions.debugSaved) }
+        render()
+    }
+
+    private fun start(debug: (suspend (RunDestination, List<String>) -> Unit)? = null) {
+        val current = destination ?: return
+        if (!canRun()) return
+        val selected = build
+        val inputs =
+            arguments.text
+                .lineSequence()
+                .filter(String::isNotBlank)
+                .toList()
+                .takeIf { current.acceptsArguments }
+                .orEmpty()
+        execute { observe ->
+            recheck(current, selected)
+            if (debug == null) {
+                actions.start(current, selected, inputs, observe)
+            } else {
+                debug(current, inputs)
+                null
             }
         }
-        render()
     }
 
     override fun dispose() {
@@ -290,7 +301,15 @@ private class IntellijGameRunView(
         header.removeAll()
         header.add(JBLabel(selection.label))
         header.add(runButton)
+        if (actions.debugSaved != null) {
+            debugSaved.isEnabled = canRun()
+            header.add(debugSaved)
+        }
         fields.removeAll()
+        if (selection.debug && selection.saved == null) {
+            fields.add(moduleField("Cache", JBLabel(WARM_BUILD_CACHE)))
+            fields.add(JBLabel("The SDK cannot apply Cold to this debugger build."))
+        }
         selection.inputs.entry?.let { fields.add(JBLabel("Entry · $it")) }
         fields.add(JBLabel("Role · ${selection.inputs.role}"))
         build?.native?.let {
@@ -344,31 +363,25 @@ private class IntellijGameRunView(
             current.installReceiptId?.let { controls.add(JBLabel("Install · $it")) }
             current.nativeState?.let { controls.add(JBLabel("Start · $it")) }
             current.readiness?.let { controls.add(JBLabel("Readiness · $it")) }
-            current.roles.forEach { controls.add(roleButton(it, active)) }
+            current.roles.forEach { run ->
+                val attach: (() -> Unit)? =
+                    actions.attach?.takeIf { active }?.let { connect ->
+                        { requests.action { connect(run) } }
+                    }
+                val primary: () -> Unit = {
+                    if (active) {
+                        requests.action { stop(run) }
+                    } else {
+                        execute { actions.rerun(run, it) }
+                    }
+                }
+                controls.add(gameRunRoleButton(run, active, primary, attach))
+            }
             (current.logs.map { it.uri } + current.liveLogs).distinct().forEach { controls.add(JBLabel(it.toString())) }
         }
         revalidate()
         repaint()
     }
-
-    private fun roleButton(
-        run: RunRef,
-        active: Boolean,
-    ): JPanel =
-        JPanel(FlowLayout(FlowLayout.LEADING)).apply {
-            add(JBLabel("${run.role} · ${run.destinationId}"))
-            add(
-                JButton(if (active) "Stop" else "Rerun").apply {
-                    addActionListener {
-                        if (active) {
-                            requests.action { stop(run) }
-                        } else {
-                            execute { actions.rerun(run, it) }
-                        }
-                    }
-                },
-            )
-        }
 
     private suspend fun stop(run: RunRef) {
         actions.stop(run)
@@ -388,6 +401,18 @@ private class IntellijGameRunView(
         }
     }
 }
+
+private fun gameRunRoleButton(
+    run: RunRef,
+    active: Boolean,
+    primary: () -> Unit,
+    attach: (() -> Unit)?,
+): JPanel =
+    JPanel(FlowLayout(FlowLayout.LEADING)).apply {
+        add(JBLabel("${run.role} · ${run.destinationId}"))
+        attach?.let { add(JButton("Attach Debugger").apply { addActionListener { it() } }) }
+        add(JButton(if (active) "Stop" else "Rerun").apply { addActionListener { primary() } })
+    }
 
 private fun <T> gameOptionSelector(
     values: List<T>,

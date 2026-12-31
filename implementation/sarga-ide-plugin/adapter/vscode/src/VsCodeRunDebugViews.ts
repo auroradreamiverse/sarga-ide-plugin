@@ -226,6 +226,18 @@ export class VsCodeRunDebugViews {
                 target, role: inputs.role, entry: inputs.entry, build: saved,
             }),
             builds: async () => [],
+            debugSaved: async (destination, args) => {
+                await this.requireSavedGameBuild(target, choice, saved);
+                const launch = await this.launchRequest(target, destination, inputs, saved, undefined, args);
+                if (!launch) return;
+                await this.requireCurrentSource(invocation);
+                const grant = await reviewGrant(target.workspace, "debug.launch", target.graphFingerprint,
+                    "Debug the exact saved build?", `${saved.identity} · ${destination.id} · ${inputs.role}`);
+                if (!grant) return;
+                const snapshot = await this.requests.run<DebugSnapshot>("sarga/debug/launchSaved", { launch, grant },
+                    "Debugging saved Sarga build");
+                await this.adoptStopped(snapshot, target, grant);
+            },
             start: async (destination, _, args, observe) => {
                 await this.requireSavedGameBuild(target, choice, saved);
                 const selection = await this.launchRequest(target, destination, inputs, saved, undefined, args);
@@ -259,6 +271,7 @@ export class VsCodeRunDebugViews {
                 if (vscode.workspace.isTrusted) await this.requests.read<void>("sarga/operations/cancel", { id });
             },
             stop: (run: RunRef) => this.stopRun(run),
+            attach: (run: RunRef) => this.attachReviewedRun(run),
             rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => this.rerunSelected(run, observe),
         };
     }
@@ -621,14 +634,17 @@ export class VsCodeRunDebugViews {
     private async startConfigurationStop(request: BuildRunRequest, role: string, source?: SourceSpan): Promise<void> {
         if (!request.debugGrant) throw new Error("Approve the configuration-stop debugger before launching it.");
         const stopped = await this.requests.run<DebugSnapshot>("sarga/debug/launch", { request, role }, "Starting Sarga debugger");
+        await this.adoptStopped(stopped, request.launch.target, request.debugGrant, source);
+    }
+
+    private async adoptStopped(stopped: DebugSnapshot, target: TargetRef, grant: ActionGrant, source?: SourceSpan): Promise<void> {
         const key = this.runKey(stopped.run);
-        const target = request.launch.target;
         this.observed.set(key, stopped.run);
         this.managedDebugRuns.set(key, stopped.run);
         this.onRunsChanged(target);
         try {
-            await this.startDebugger(target, { snapshot: stopped, grant: request.debugGrant },
-                "launch", `Sarga · ${target.target} · ${role}`, source);
+            await this.startDebugger(target, { snapshot: stopped, grant },
+                "launch", `Sarga · ${target.target} · ${stopped.run.role}`, source);
         } catch (error) {
             try {
                 await this.requests.read<void>("sarga/run/stop", stopped.run);
@@ -717,6 +733,19 @@ export class VsCodeRunDebugViews {
     private async attach(): Promise<void> {
         const run = await this.pickRun();
         if (run) await this.attachRun(run);
+    }
+
+    private async attachReviewedRun(run: RunRef): Promise<void> {
+        const target = run.build.target;
+        if (!target) throw new Error("Select the running Sarga role.");
+        const context = await this.requests.read<ActionContextResult>("sarga/actions/context", {
+            workspace: target.workspace, subject: { workflow: { run } },
+        });
+        const action = context.actions.find(item => item.id === "run.attach");
+        const selected = action?.candidates.find(candidate => isDeepStrictEqual(candidate.workflow?.run, run));
+        const diagnostic = action?.diagnostic ?? selected?.diagnostic;
+        if (!selected || diagnostic) throw new Error(diagnostic?.message ?? "Sarga did not admit attaching to this running role.");
+        await this.attachRun(run);
     }
 
     private async attachRun(run: RunRef): Promise<void> {

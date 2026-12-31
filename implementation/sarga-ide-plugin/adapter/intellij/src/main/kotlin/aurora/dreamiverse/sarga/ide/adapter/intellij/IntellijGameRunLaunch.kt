@@ -4,6 +4,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -32,6 +35,8 @@ internal class IntellijGameRunLaunch(
     suspend fun open(
         configured: String?,
         debug: (suspend (BuildRunRequest) -> Unit)? = null,
+        attach: suspend (RunRef) -> Unit,
+        adopt: suspend (DebugSessionAdoption) -> Unit,
     ) {
         val saved = candidate.evidence?.ref
         if (saved != null) reopen(saved)
@@ -44,13 +49,56 @@ internal class IntellijGameRunLaunch(
                 configured,
                 debug != null,
             )
-        openGameRunView(project, review, GameActions(review, debug))
+        openGameRunView(project, review, GameActions(review, debug, attach, adopt))
     }
 
     private inner class GameActions(
         private val subject: IntellijGameRunSelection,
         private val debug: (suspend (BuildRunRequest) -> Unit)?,
+        private val attachRun: suspend (RunRef) -> Unit,
+        private val adopt: suspend (DebugSessionAdoption) -> Unit,
     ) : IntellijGameRunActions {
+        override val attach: suspend (RunRef) -> Unit = { run ->
+            checkGameAttach(requests, run)
+            attachRun(run)
+        }
+
+        override val debugSaved: (suspend (RunDestination, List<String>) -> Unit)? =
+            subject.saved?.let { saved -> { destination, arguments -> debugSaved(saved, destination, arguments) } }
+
+        private suspend fun debugSaved(
+            ref: ArtefactRef,
+            destination: RunDestination,
+            arguments: List<String>,
+        ) {
+            reopen(ref)
+            val launch =
+                selection.launch(
+                    target,
+                    destination,
+                    ref,
+                    inputs = subject.inputs,
+                    arguments = arguments,
+                ) ?: return
+            validate()
+            val grant =
+                requests.review(
+                    target.workspace,
+                    "debug.launch",
+                    target.graphFingerprint,
+                    "Debug the exact saved build?\n${ref.identity} · ${destination.id} · ${subject.inputs.role}",
+                ) ?: return
+            val stopped =
+                execution.run<DebugSnapshot>(
+                    "Debugging saved Sarga build",
+                    target,
+                    DebugLaunchRequest(launch, grant),
+                    {},
+                    SargaWorkflowServer::launchSavedDebug,
+                )
+            adopt(DebugSessionAdoption(stopped, grant))
+        }
+
         override suspend fun destinations(): List<RunDestination> =
             requests.read {
                 it.destinationOptions(
@@ -139,4 +187,19 @@ internal class IntellijGameRunLaunch(
                 observe(event)
             }, send)
             .also(record)
+}
+
+private suspend fun checkGameAttach(
+    requests: IntellijRequests,
+    run: RunRef,
+) {
+    val target = checkNotNull(run.build.target) { "Select the running Sarga role." }
+    val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(run = run))
+    val current = requests.actionContext(IntellijActionSelection(subject, target.workspace))
+    val action = current.actions.singleOrNull { it.id == "run.attach" }
+    val selected = action?.candidates?.singleOrNull { it.workflow?.run == run }
+    val diagnostic = action?.diagnostic ?: selected?.diagnostic
+    check(selected != null && diagnostic == null) {
+        diagnostic?.description() ?: "Sarga did not admit attaching to this running role."
+    }
 }

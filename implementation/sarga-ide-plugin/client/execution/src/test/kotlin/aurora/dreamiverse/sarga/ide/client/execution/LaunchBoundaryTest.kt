@@ -86,7 +86,7 @@ class LaunchBoundaryTest {
         RunRef("client-run", output, destination.id, "main", "process", "native-run", "operation", ":play", review)
 
     @Test
-    fun launchesThePrimaryPackageUsingTheReviewedDesktopDestination() {
+    fun usesTheReviewedDesktopDestinationForLaunchAndSavedDebug() {
         val desktop = destination.copy(id = "desktop-packaged", launchFormats = listOf("sarga.artifact.uri"))
         val primary = output.copy(format = "sarga.artifact.uri", receiptId = "course-package")
         val selection =
@@ -115,6 +115,25 @@ class LaunchBoundaryTest {
 
         assertEquals(selection, replies.built.get())
         assertEquals(launch.copy(build = primary), replies.launched.get())
+
+        val saved = DebugLaunchRequest(launch.copy(build = primary), approval("debug.launch"))
+        val existing = BoundaryReplies(opened = primary, updatedDestination = desktop)
+        val accepted = success(DebugAttachFlow(flow(existing), existing).startExisting(saved))
+        assertEquals(primary, accepted.run.build)
+        assertEquals(desktop.id, accepted.run.destinationId)
+        assertEquals(saved.copy(launch = saved.launch.copy(debug = true)), existing.debugged.get())
+        assertNull(existing.built.get())
+        assertNull(existing.launched.get())
+        assertNull(existing.attached.get())
+
+        val stale = BoundaryReplies(opened = output.copy(identity = "previous-build"))
+        assertEquals("execution.run-selection", failure(DebugAttachFlow(flow(stale), stale).startExisting(saved)))
+        assertNull(stale.debugged.get())
+
+        val changed = BoundaryReplies(opened = primary, updatedDestination = desktop.copy(id = "tablet"))
+        val wrongDestination = DebugAttachFlow(flow(changed), changed)
+        assertEquals("execution.destination-changed", failure(wrongDestination.startExisting(saved)))
+        assertNull(changed.debugged.get())
     }
 
     @Test
@@ -257,6 +276,7 @@ class LaunchBoundaryTest {
         val launched = AtomicReference<LaunchRequest>()
         val built = AtomicReference<BuildRequest>()
         val attached = AtomicReference<DebugRequest>()
+        val debugged = AtomicReference<DebugLaunchRequest>()
         val cancelled = AtomicBoolean()
         private val stop = CountDownLatch(1)
 
@@ -362,8 +382,28 @@ class LaunchBoundaryTest {
             destinationId: String,
         ) = Result.Success(Unit)
 
-        override fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot> =
-            error("This boundary fixture covers the separate run and attach path.")
+        override fun launch(request: DebugLaunchRequest): Operation<DebugSnapshot> {
+            debugged.set(request)
+            val saved =
+                role.copy(
+                    build = checkNotNull(request.launch.build),
+                    destinationId = request.launch.destinationId,
+                    role = request.launch.roles.single(),
+                )
+            val snapshot =
+                DebugSnapshot(
+                    saved,
+                    "interactive",
+                    1,
+                    destination.capabilities,
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    emptyList(),
+                    "native-debug",
+                )
+            return completed("debug-saved", Result.Success(snapshot))
+        }
 
         override fun attach(request: DebugRequest): Operation<DebugSnapshot> {
             attached.set(request)

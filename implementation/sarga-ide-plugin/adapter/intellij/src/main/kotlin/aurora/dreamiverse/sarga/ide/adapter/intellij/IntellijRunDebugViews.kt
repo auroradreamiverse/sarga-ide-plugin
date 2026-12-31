@@ -147,7 +147,9 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 } else {
                     null
                 }
-            view.open(destinationId.takeUnless(String::isBlank), debug)
+            view.open(destinationId.takeUnless(String::isBlank), debug, ::attach) { adoption ->
+                adoptStopped(target, adoption)
+            }
             return
         }
         when (action.kind) {
@@ -306,17 +308,23 @@ internal class IntellijRunDebugViews(private val project: Project) {
             val snapshot = execution.run<DebugSnapshot>(
                 "Starting Sarga debugger", target, input, { render(console, it) }, SargaWorkflowServer::launchDebug,
             )
-            val run = snapshot.run
-            runs[run.id to run.role] = run
-            trackInventoryRun(run, true)
-            startReviewedDebugger(
-                run,
-            ) { SargaDebugProcess.launch(project, target, DebugSessionAdoption(snapshot, grant), source) }
+            adoptStopped(target, DebugSessionAdoption(snapshot, grant), source)
         } else {
             val run = startRunForDebugger(reviewed, role)
             startReviewedDebugger(run) { attachDebugger(target, run, grant, source) }
         }
         return true
+    }
+
+    private suspend fun adoptStopped(
+        target: TargetRef,
+        adoption: DebugSessionAdoption,
+        source: SourceSpan? = null,
+    ) {
+        val run = adoption.snapshot.run
+        runs[run.id to run.role] = run
+        trackInventoryRun(run, true)
+        startReviewedDebugger(run) { SargaDebugProcess.launch(project, target, adoption, source) }
     }
 
     private suspend fun startReviewedDebugger(run: RunRef, start: suspend () -> Unit) {
@@ -547,18 +555,18 @@ internal class IntellijRunDebugViews(private val project: Project) {
         }
     }
 
-    private fun runLabel(run: RunRef): String {
-        val native = run.nativeBinding
-        return listOfNotNull(
-            native?.roleId ?: run.role,
-            native?.destinationId ?: run.destinationId,
-            native?.worldId,
-            "process ${run.processId}",
-        ).joinToString(" · ")
-    }
-
     private suspend fun chooseRun(): RunRef? =
         requests.choose("Sarga Runtime Role", runs.values.sortedBy(::runLabel), ::runLabel)
+}
+
+private fun runLabel(run: RunRef): String {
+    val native = run.nativeBinding
+    return listOfNotNull(
+        native?.roleId ?: run.role,
+        native?.destinationId ?: run.destinationId,
+        native?.worldId,
+        "process ${run.processId}",
+    ).joinToString(" · ")
 }
 
 internal enum class DebugStartup(val id: String, val label: String) {

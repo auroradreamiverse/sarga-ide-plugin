@@ -16,6 +16,8 @@ type RunOptions = {
     readonly builds: (destination: RunDestination) => Promise<readonly BuildAction[]>;
     readonly start: (destination: RunDestination, build: BuildAction | undefined, args: readonly string[],
         observe: (event: OperationProgress<RunSession>) => void) => Promise<RunSession | void>;
+    readonly debugSaved?: (destination: RunDestination, args: readonly string[]) => Promise<void>;
+    readonly attach?: (run: RunRef) => Promise<void>;
     readonly cancel: (operation: string) => Promise<void>;
     readonly stop: (run: RunRef) => Promise<void>;
     readonly rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => Promise<RunSession | void>;
@@ -60,6 +62,9 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
         try {
             if (event === "cancel" && busy && operation) {
                 await options.cancel(operation);
+            } else if (event.startsWith("attach:") && session?.phase === OperationPhase.Running && options.attach) {
+                const run = session.roles[Number(event.slice("attach:".length))];
+                if (run) await options.attach(run);
             } else if (event.startsWith("stop:") && session?.phase === OperationPhase.Running) {
                 const run = session.roles[Number(event.slice("stop:".length))];
                 if (run) await stop(run);
@@ -96,6 +101,8 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
             action = actions[Number(event.slice("build:".length))];
         } else if (event === "run" && canRun()) {
             await start();
+        } else if (event === "debug-saved" && options.debugSaved && canRun()) {
+            await start(options.debugSaved);
         } else if (event.startsWith("rerun:") && session && session.phase !== OperationPhase.Running) {
             const run = session.roles[Number(event.slice("rerun:".length))];
             if (run) await execute(() => options.rerun(run, observe));
@@ -103,7 +110,7 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
         update();
     }
 
-    async function start(): Promise<void> {
+    async function start(debug?: RunOptions["debugSaved"]): Promise<void> {
         const selected = destination;
         if (!selected) return;
         await execute(async () => {
@@ -125,7 +132,7 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
                 }
             }
             const values = selected.acceptsArguments ? args.split(/\r?\n/u).filter(Boolean) : [];
-            if (!closed) return options.start(current, action, values, observe);
+            if (!closed) return debug ? debug(current, values) : options.start(current, action, values, observe);
         });
     }
 
@@ -190,7 +197,10 @@ header{display:flex;align-items:center;justify-content:space-between}dl{display:
 [role=status]{white-space:pre-wrap;color:var(--vscode-errorForeground)}
 </style><header><div><small>${escapeHtml(options.label)}</small><h1>${label}</h1></div>
 <div>${busy && operation && session?.phase !== OperationPhase.Running ? '<button data-action="cancel">Cancel</button>' : ""}
-<button data-action="run"${canRun() ? "" : " disabled"}>${label}</button></div></header>
+<button data-action="run"${canRun() ? "" : " disabled"}>${label}</button>
+${options.debugSaved ? `<button data-action="debug-saved"${canRun() ? "" : " disabled"}>Debug</button>` : ""}</div></header>
+${options.saved ? "<p>Use the exact saved build.</p>" : options.debug
+        ? "<label>Cache<select disabled><option>Warm · Reuse when current</option><option>Cold · Refresh</option></select><small>The SDK cannot apply Cold to this debugger build.</small></label>" : ""}
 ${details.map(line => `<p>${escapeHtml(line)}</p>`).join("")}
 <label>Destination<select data-choice="destination"${busy ? " disabled" : ""}>
 <option value="" disabled${destination ? "" : " selected"}>Choose destination</option>${choices.join("")}</select></label>
@@ -199,7 +209,7 @@ ${options.saved ? "" : `<label>Build<select data-choice="build"${busy ? " disabl
         option(index, action === item, [item.variant, item.id, item.toolchain].join(" · "))).join("")}</select></label>`}
 ${destination?.acceptsArguments ? `<label>Arguments<textarea aria-label="One launch argument per line"${busy ? " disabled" : ""}>${escapeHtml(args)}</textarea></label>` : ""}
 ${diagnostics.length ? `<p role="status">${escapeHtml(diagnostics.join("\n"))}</p>` : ""}
-${progress.render()}${session ? renderSession(session) : ""}`;
+${progress.render()}${session ? renderSession(session, !!options.attach) : ""}`;
     }
 }
 
@@ -221,12 +231,13 @@ function isString(value: unknown): value is string {
     return typeof value === "string";
 }
 
-function renderSession(session: RunSession): string {
+function renderSession(session: RunSession, attach: boolean): string {
     const roles = session.roles.map((role, index) => {
         const status = `${role.role} · ${role.nativeBinding?.destinationId ?? role.destinationId}`;
         const running = session.phase === OperationPhase.Running;
         const action = running ? "stop" : "rerun";
-        return `<li>${escapeHtml(status)} <button data-action="${action}:${index}">${running ? "Stop" : "Rerun"}</button></li>`;
+        return `<li>${escapeHtml(status)} <button data-action="${action}:${index}">${running ? "Stop" : "Rerun"}</button>
+${running && attach ? `<button data-action="attach:${index}">Attach Debugger</button>` : ""}</li>`;
     }).join("");
     const evidence = [session.installReceiptId && `Install · ${session.installReceiptId}`,
         session.nativeState && `Start · ${session.nativeState}`, session.readiness && `Readiness · ${session.readiness}`].filter(isString);

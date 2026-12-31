@@ -35,6 +35,10 @@ interface ExecutionClientApi {
 
     fun stop(run: RunRef): Result<Unit>
     fun debugGame(request: BuildRunRequest, role: String): Operation<DebugSnapshot>
+
+    /** Starts a new debugger session from the verified saved build. */
+    fun debugExisting(request: DebugLaunchRequest): Operation<DebugSnapshot>
+
     fun attach(request: DebugRequest): Operation<DebugSnapshot>
     fun observeDebug(session: DebugSessionRef): Operation<DebugSnapshot>
     fun debug(command: DebugCommand): Result<DebugSnapshot>

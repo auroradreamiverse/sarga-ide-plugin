@@ -171,6 +171,8 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         assert.match(String(debugView.evaluate('document.querySelector("select[data-choice=destination] option:checked").textContent')),
             /desktop-packaged/u);
         assert.match(String(debugView.evaluate('document.body.textContent')), /Entry · :course-play[\s\S]*Role · client[\s\S]*Engine · unreal/u);
+        assert.match(String(debugView.evaluate('document.body.textContent')), /Warm · Reuse when current/u);
+        assert.match(String(debugView.evaluate('document.body.textContent')), /SDK cannot apply Cold/u);
         assert.equal(builds, 1, "Opening Debug must wait for review before building.");
         usingSavedBuild = true;
         const savedAction = execution.contextualHandlers().find(([id]) => id === "run.saved-build")?.[1];
@@ -183,10 +185,17 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         assert.ok(savedView);
         assert.equal(savedView.evaluate('!!document.querySelector("select[data-choice=build]")'), false);
         assert.match(String(savedView.evaluate('document.body.textContent')), /Receipt · course-package/u);
+        savedView.evaluate('document.querySelector("button[data-action=debug-saved]").click()');
+        await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
+        await chooseDialogButton(portFile, "Debug the exact saved build?", "Cancel");
+        await until(() => savedView.evaluate('!document.querySelector("button[data-action=debug-saved]").disabled')
+            ? true : undefined, "cancelled exact saved debugger review");
+        assert.equal(builds, 1);
+        assert.equal(savedRuns, 0);
         savedView.evaluate('document.querySelector("button[data-action=run]").click()');
         await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
         await until(() => savedRuns === 1 ? true : undefined, "launch exact saved receipt");
-        assert.equal(receiptReads, 2);
+        assert.equal(receiptReads, 3);
         assert.equal(builds, 1);
         usingSavedBuild = false;
 

@@ -115,7 +115,7 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
         const measurement = /^input:(\d+):(\d+)$/u.exec(event);
         const invoke = event === "debug" ? actions?.debug : event === "build" ? actions?.build : undefined;
         if (!measurement && event !== "run" && !invoke) return;
-        const problem = event === "debug" ? actions?.debugProblem(review) : undefined;
+        const problem = event === "debug" ? debugProblem() : undefined;
         if (problem) {
             message = problem;
             update();
@@ -159,6 +159,11 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
         }
     }
 
+    function debugProblem(): string | undefined {
+        return actions?.debugProblem(review) ??
+            (cold ? "The SDK cannot apply Cold to this debugger build. Choose Warm to review Debug." : undefined);
+    }
+
     function render(): string {
         const fields = review.measurements.map((binding, index) => {
             const set = choices[index];
@@ -179,14 +184,14 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
         const cacheDetail = cold ? cacheSummary(review.refreshScope) : review.refreshScope
             ? cacheSummary() : "This SDK route supports Warm execution.";
         const results = result && [cacheSummary(result.refreshScope), ...result.outputPaths];
-        const debugProblem = actions?.debugProblem(review);
-        const problems = [...review.diagnostics.map(item => item.message), message, showOptions && debugProblem].filter((line): line is string => typeof line === "string" && line.length > 0);
+        const unavailable = debugProblem();
+        const problems = [...review.diagnostics.map(item => item.message), message, showOptions && unavailable].filter((line): line is string => typeof line === "string" && line.length > 0);
         const disabled = busy || !!observer || !!review.diagnostics.length;
         const more = actions ? `<button data-action="run-options" aria-label="Run actions" aria-expanded="${showOptions}">▾</button>
 ${showOptions ? `<div aria-label="Run actions">
 <button data-action="build"${disabled ? " disabled" : ""}>Build</button>
 <button data-action="run"${disabled ? " disabled" : ""}>Run</button>
-<button data-action="debug" title="${escapeHtml(debugProblem ?? "Debug the reviewed selection")}"${disabled || debugProblem ? " disabled" : ""}>Debug</button>
+<button data-action="debug" title="${escapeHtml(unavailable ?? "Debug the reviewed selection")}"${disabled || unavailable ? " disabled" : ""}>Debug</button>
 </div>` : ""}` : "";
         return `<style>
 header{display:flex;align-items:center;justify-content:space-between}
