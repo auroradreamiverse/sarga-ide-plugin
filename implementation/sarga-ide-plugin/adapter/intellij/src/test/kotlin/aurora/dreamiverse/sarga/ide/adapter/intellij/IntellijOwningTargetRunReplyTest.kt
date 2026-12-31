@@ -239,20 +239,6 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         assertEquals(listOf("Sarga logs · client · desktop-packaged"), consoles.map { it.displayName })
     }
 
-    fun testStandaloneRunFromTheProjectUsesItsOwnActiveTargetAndSelectedDestination() {
-        val consoles = capture()
-        currentProject()
-        standaloneOptions()
-        nativeExchange("buildAndRun") {
-            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
-            checkRun(request)
-            CompletableFuture.completedFuture(reply(session(request, listOf(run))))
-        }
-        withReview({ Messages.YES }) { interact { controls.buildAndRun(null, false) } }
-        assertEquals(listOf(run), controls.activeRuns(target))
-        assertEquals(listOf("Build and run course"), consoles.map { it.displayName })
-    }
-
     fun testStandaloneDebugBeforeStartOnlyReviewsAnExactLaunchableProduct() {
         val consoles = capture()
         currentProject()
@@ -283,7 +269,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         withReview({ note ->
             approvals += note
             if (note.startsWith("Stop before game starts?")) Messages.NO else Messages.YES
-        }) { interact { controls.buildAndRun(null, true) } }
+        }) { interact { controls.debugGame(null) } }
         assertEquals(3, approvals.size)
         assertTrue(approvals.last().contains(playable.identity))
         assertTrue(approvals.last().contains(":course-play"))
@@ -304,7 +290,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         }
         val error =
             withReview({ Messages.YES }) {
-                interact { runCatching { controls.buildAndRun(null, true) }.exceptionOrNull() }
+                interact { runCatching { controls.debugGame(null) }.exceptionOrNull() }
             }
         assertEquals(failure.description(), error?.message)
         assertEquals(listOf("Start Sarga Game for Debugging"), consoles.map { it.displayName })
@@ -313,7 +299,6 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
 
     fun testArchivedLaunchBindsTheExactSavedPackageAndDiscoveredDestinationBeforeAnyRuntimeAction() {
         val consoles = capture()
-        currentProject()
         val saved =
             receipt.copy(
                 launch = LaunchArtefact(listOf(":course-play"), listOf("client"), build.variant, build.profile),
@@ -354,7 +339,12 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
             assertTrue(note.contains(saved.identity))
             assertTrue(note.contains(destination.id))
             Messages.YES
-        }) { interact { controls.launchSaved(null) } }
+        }) {
+            invoke(
+                IntellijExecutionAction.RUN_SAVED_BUILD,
+                candidate.copy(entryId = null, role = null, destination = null),
+            )
+        }
         assertEquals(listOf("Run saved course"), consoles.map { it.displayName })
         assertEquals(listOf(run), controls.activeRuns(target))
     }
@@ -474,7 +464,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         }
         val problem =
             withReview({ Messages.YES }) {
-                interact { runCatching { controls.buildAndRun(null, true) }.exceptionOrNull()?.message }
+                interact { runCatching { controls.debugGame(null) }.exceptionOrNull()?.message }
             }
         assertEquals("The selected build did not publish a launchable Sarga receipt.", problem)
         assertEquals(listOf("Build course"), consoles.map { it.displayName })
@@ -507,7 +497,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         withReview({ note ->
             prompts += note
             Messages.YES
-        }) { interact { controls.buildAndRun(null, true) } }
+        }) { interact { controls.debugGame(null) } }
         assertEquals(2, prompts.size)
         assertEquals("Sarga returned no eligible selections.", prompts.last())
         assertEquals(listOf("Build course"), consoles.map { it.displayName })
@@ -583,7 +573,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         }
         val error =
             withReview({ Messages.YES }) {
-                interact { runCatching { controls.buildAndRun(null, true) }.exceptionOrNull()?.message }
+                interact { runCatching { controls.debugGame(null) }.exceptionOrNull()?.message }
             }
         assertEquals("The SDK did not start the reviewed debugger role.", error)
         assertEquals(listOf("Start Sarga Game for Debugging"), consoles.map { it.displayName })
@@ -608,7 +598,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
             interact(15_000) {
                 withTimeout(12_000) {
                     coroutineScope {
-                        val execution = async { controls.buildAndRun(null, true) }
+                        val execution = async { controls.debugGame(null) }
                         dispatched.await()
                         execution.cancelAndJoin()
                         while (!pending.isCancelled) kotlinx.coroutines.delay(15)

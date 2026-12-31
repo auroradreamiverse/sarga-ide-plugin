@@ -7,15 +7,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
-import com.intellij.openapi.vfs.VfsUtil
-import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Files
@@ -38,7 +36,6 @@ internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
         val snapshot = importedProject(scratch, "course")
         val target = snapshot.targets.single { it.ref.target == "course" }.ref
         val workspace = snapshot.workspace
-        val root = checkNotNull(VfsUtil.findFile(Path.of(workspace.root), true))
         project.service<IntellijAdapter>().projectChanged(
             ProjectChange(workspace.root, snapshot.copy(active = target), false),
         )
@@ -51,7 +48,6 @@ internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
         val windows = ToolWindowManager.getInstance(project)
         val prior = windows.getToolWindow("Sarga")
         val window = prior ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
-        val creative = project.service<IntellijCreativeViews>()
         var packageReview: String? = null
         val previous =
             TestDialogManager.setTestDialog { message ->
@@ -60,7 +56,7 @@ internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
                         Messages.YES
                     }
 
-                    message.startsWith("Open ${pipeline.name} at") -> {
+                    message.startsWith("Open the selected pipeline graph?") -> {
                         Messages.YES
                     }
 
@@ -79,43 +75,13 @@ internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
                 }
             }
         try {
-            val descriptor = generateAndOpenDescriptor(creative, root, pipeline, descriptorStage, target, window)
-            val stage = checkNotNull(descriptor.metadata["stageId"])
-            val revision = checkNotNull(descriptor.metadata["workflowGraphRevision"])
-            val selected =
-                PipelineRequest(
-                    target,
-                    checkNotNull(pipeline.ref),
-                    stage,
-                    emptyList(),
-                    null,
-                    null,
-                    pipeline,
-                    graphRevision = revision,
-                )
-            interact { creative.pipelineResults(selected) }
-            val results = checkNotNull(window.contentManager.selectedContent)
-            assertEquals("Results for $stage", results.displayName)
-            val tree = checkNotNull(UIUtil.findComponentOfType(results.component, Tree::class.java))
-            val nodes = tree.model.root as DefaultMutableTreeNode
-            val visible =
-                nodes.depthFirstEnumeration().toList().mapNotNull {
-                    (it as DefaultMutableTreeNode).userObject as? IntellijResultRow
-                }
-            assertEquals(listOf(descriptor.ref.receiptId), visible.map { it.artefact.ref.receiptId })
-            assertEquals(
-                descriptor.ref.identity,
-                visible
-                    .single()
-                    .artefact.ref.identity,
-            )
-            assertEquals(revision, visible.single().artefact.metadata["workflowGraphRevision"])
+            val descriptor = generateAndOpenDescriptor(pipeline, target)
+            val selected = verifyDescriptorReceipt(target, pipeline, descriptor, window)
             val before = interact { readSavedArtefacts(requests, target) }.map { it.ref.receiptId }.toSet()
-            selectStage(pipeline, packageStage)
             select("Saved input for project") { labels ->
                 labels.single { it.contains(descriptor.ref.identity) && it.endsWith(descriptor.ref.uri.toString()) }
             }
-            interact(180_000) { creative.pipeline(root, run = true) }
+            interact(180_000) { runReviewedPipelineStage(selected.copy(stageId = "package"), requests) {} }
 
             val pinnedInput = "project · ${descriptor.ref.receiptId} · ${descriptor.ref.identity}"
             assertTrue(checkNotNull(packageReview).contains(pinnedInput))
@@ -125,6 +91,45 @@ internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
             TestDialogManager.setTestDialog(previous)
             if (prior == null) windows.unregisterToolWindow("Sarga")
         }
+    }
+
+    private fun verifyDescriptorReceipt(
+        target: TargetRef,
+        pipeline: PipelineEntry,
+        descriptor: ArtefactView,
+        window: ToolWindow,
+    ): PipelineRequest {
+        val stage = checkNotNull(descriptor.metadata["stageId"])
+        val revision = checkNotNull(descriptor.metadata["workflowGraphRevision"])
+        val selected =
+            PipelineRequest(
+                target,
+                checkNotNull(pipeline.ref),
+                stage,
+                emptyList(),
+                null,
+                null,
+                pipeline,
+                graphRevision = revision,
+            )
+        interact { project.service<IntellijCreativeViews>().pipelineResults(selected) }
+        val results = checkNotNull(window.contentManager.selectedContent)
+        assertEquals("Results for $stage", results.displayName)
+        val tree = checkNotNull(UIUtil.findComponentOfType(results.component, Tree::class.java))
+        val nodes = tree.model.root as DefaultMutableTreeNode
+        val visible =
+            nodes.depthFirstEnumeration().toList().mapNotNull {
+                (it as DefaultMutableTreeNode).userObject as? IntellijResultRow
+            }
+        assertEquals(listOf(descriptor.ref.receiptId), visible.map { it.artefact.ref.receiptId })
+        assertEquals(
+            descriptor.ref.identity,
+            visible
+                .single()
+                .artefact.ref.identity,
+        )
+        assertEquals(revision, visible.single().artefact.metadata["workflowGraphRevision"])
+        return selected
     }
 
     private fun registeredPipeline(target: TargetRef): PipelineEntry =
@@ -151,40 +156,25 @@ internal class IntellijCoursePipelineTest : IntellijSdkPlatformTestCase() {
     ) = ActionGrant(target.workspace, action, true, target.graphFingerprint, "Review Course pipeline")
 
     private fun generateAndOpenDescriptor(
-        creative: IntellijCreativeViews,
-        root: VirtualFile,
         pipeline: PipelineEntry,
-        stage: String,
         target: TargetRef,
-        window: ToolWindow,
-    ): ArtefactView {
-        selectStage(pipeline, stage)
-        var opened = ""
-        select("Open Pipeline Stage Receipt") { labels ->
-            labels.single { it.startsWith("descriptor · project ·") }.also { opened = it }
+    ): ArtefactView =
+        interact(240_000) {
+            val selection =
+                PipelineRequest(target, checkNotNull(pipeline.ref), "descriptor", emptyList(), null, null, pipeline)
+            val snapshot =
+                java.util.concurrent.atomic
+                    .AtomicReference<PipelineRun>()
+            runReviewedPipelineStage(selection, requests) { event ->
+                event.snapshot?.let { snapshot.set(decode<PipelineRun>(it)) }
+            }
+            val ref = checkNotNull(snapshot.get()).stageReceipts.getValue("descriptor").single()
+            val descriptor = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
+            val path = Path.of(descriptor.ref.uri)
+            assertEquals(ref, descriptor.ref)
+            assertEquals("Course.uproject", path.fileName.toString())
+            assertTrue(Files.isRegularFile(path))
+            assertTrue(descriptor.isAvailable())
+            descriptor
         }
-        interact(240_000) { creative.pipeline(root, run = true) }
-
-        val receiptId = opened.split(" · ")[2]
-        val descriptor = interact { readSavedArtefacts(requests, target) }.single { it.ref.receiptId == receiptId }
-        val path = Path.of(descriptor.ref.uri)
-        assertEquals("Course.uproject", path.fileName.toString())
-        assertTrue(Files.isRegularFile(path))
-        assertTrue(descriptor.isAvailable())
-        assertTrue(opened.endsWith(descriptor.ref.identity))
-        val receipt = checkNotNull(window.contentManager.selectedContent)
-        assertEquals("project", receipt.displayName)
-        val text = checkNotNull(UIUtil.findComponentOfType(receipt.component, JBTextArea::class.java))
-        assertTrue(text.text.contains(descriptor.ref.identity))
-        assertFalse(text.isEditable)
-        return descriptor
-    }
-
-    private fun selectStage(
-        pipeline: PipelineEntry,
-        stage: String,
-    ) {
-        select("Sarga Pipeline") { labels -> labels.single { it.startsWith(pipeline.name + " ·") } }
-        select("Pipeline Execution Scope") { stage }
-    }
 }

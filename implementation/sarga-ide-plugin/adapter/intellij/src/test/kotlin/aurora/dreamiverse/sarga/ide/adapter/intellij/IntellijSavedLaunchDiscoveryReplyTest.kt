@@ -13,20 +13,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.NativeBuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
-import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import java.net.URI
 
 internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCase() {
-    private val controls get() = project.service<IntellijRunDebugViews>()
     private val selection get() = IntellijRunSelection(requests)
     private val workspace = WorkspaceRef("course", URI("file:///course/"), 9)
     private val target = TargetRef(workspace, ":course", "course", "sdk", "graph-r9", SourceDialect.KOTLIN)
@@ -62,14 +58,6 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
     private val compatibility = desktop.copy(id = "local-desktop", kind = "local")
     private val issue =
         Diagnostic("SIGNING_REQUIRED", "error", "Verify the course developer identity.", null, null, null)
-    private val snapshot =
-        ProjectSnapshot(
-            workspace,
-            target.dialect,
-            listOf(TargetModel(target, emptyList(), emptyList(), emptyList(), emptyList(), capabilities)),
-            target,
-            emptyList(),
-        )
 
     fun testSavedBuildPickerOmitsOldAndUnlaunchableReceiptsButKeepsReportedLegacyFormats() {
         val legacyJar =
@@ -101,7 +89,7 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
             )
             labels.last()
         }
-        interact { controls.launchSaved(null) }
+        interact { selection.contextualSavedLaunch(target, savedChoice, "") }
     }
 
     fun testSavedBuildWithoutAnyCompatibleReceiptDoesNotOpenANativePicker() {
@@ -112,7 +100,12 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
             listOf(row(archive.copy(format = "json", launch = null, receiptId = null))),
         )) {
             saved(offered)
-            assertEquals("Build a launchable Sarga archive first.", failure { controls.launchSaved(null) })
+            assertEquals(
+                "Build a launchable Sarga archive for the selected entry and role first.",
+                failure {
+                    selection.contextualSavedLaunch(target, savedChoice, "")
+                },
+            )
         }
     }
 
@@ -129,7 +122,7 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
             prompts += note
             Messages.NO
         }) {
-            interact { controls.launchSaved(null) }
+            interact { selection.contextualSavedLaunch(target, savedChoice, "") }
         }
         val approval = prompts.single()
         assertTrue(approval.contains(archive.identity))
@@ -146,7 +139,7 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
             assertEquals(listOf("client", "server"), labels)
             labels.last()
         }
-        interact { controls.launchSaved(null) }
+        interact { selection.contextualSavedLaunch(target, savedChoice, "") }
 
         val multiEntry = archive.copy(launch = archive.launch?.copy(entries = listOf(":course-play", ":course-review")))
         saved(listOf(row(multiEntry)))
@@ -155,13 +148,13 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
             assertEquals(listOf(":course-play", ":course-review"), labels)
             labels.last()
         }
-        interact { controls.launchSaved(null) }
+        interact { selection.contextualSavedLaunch(target, savedChoice, "") }
 
         saved(listOf(row(archive)))
         select("Exact Saved Build") { it.single() }
         destinations(listOf(compatibility, desktop), archive)
         select("Sarga Run Destination", DialogWrapper.CANCEL_EXIT_CODE) { it.last() }
-        interact { controls.launchSaved(null) }
+        interact { selection.contextualSavedLaunch(target, savedChoice, "") }
     }
 
     fun testDebuggerBuildRequiresTheNewlyPublishedPrimaryToContainALaunchEntry() {
@@ -326,8 +319,10 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
         }
     }
 
+    private val savedChoice get() =
+        IntellijActionCandidate("Run saved", target, null, null, null, null, null, false, null, null, null, null, null)
+
     private fun saved(receipts: List<ArtefactView>) {
-        nativeRead("openProject", snapshot)
         nativeReply("artefacts", Page(receipts, null, "saved-r9")) {
             assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
         }

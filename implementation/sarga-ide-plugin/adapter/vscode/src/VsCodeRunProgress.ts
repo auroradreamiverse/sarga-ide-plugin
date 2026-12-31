@@ -1,4 +1,4 @@
-import type { PipelineGraph, PipelineRun } from "./CreativeProtocol";
+import type { PipelineGraph, PipelineRun, SharedRunGraph } from "./CreativeProtocol";
 import { escapeHtml } from "./ReadOnlyViews";
 import { OperationPhase, type ArtefactRef, type BuildOutput, type Diagnostic, type OperationProgress } from "./SargaProtocol";
 
@@ -20,6 +20,7 @@ type Stage = {
     readonly diagnostics: Map<string, Diagnostic>;
     readonly status: string[];
     readonly elapsed?: string;
+    readonly reportedState?: string;
 };
 
 export class VsCodeRunProgress {
@@ -33,6 +34,7 @@ export class VsCodeRunProgress {
     private actions: readonly BuildResultAction[] = [];
     private graph?: PipelineGraph;
     private showLogs = false;
+    private observingShared = false;
 
     constructor(private readonly resultActions?: BuildResultActions, private readonly action = "Build",
         private readonly stageContext?: (stage: string) => object | undefined) {}
@@ -48,6 +50,7 @@ export class VsCodeRunProgress {
         this.actions = [];
         this.graph = undefined;
         this.showLogs = false;
+        this.observingShared = false;
     }
 
     report(event: OperationProgress<unknown>): boolean {
@@ -93,6 +96,33 @@ export class VsCodeRunProgress {
         }
         const all = [...Object.values(snapshot.stageReceipts ?? {}).flat(), ...snapshot.evidence];
         this.outputs = [...new Map(all.map(ref => [key(ref), ref])).values()];
+    }
+
+    showShared(snapshot: SharedRunGraph): void {
+        this.observingShared = true;
+        const ids = new Set(snapshot.stages.map(stage => stage.declaration.id));
+        if (this.active && !ids.has(this.active)) this.active = undefined;
+        for (const id of this.stages.keys()) if (!ids.has(id)) this.stages.delete(id);
+        const nodes = snapshot.stages.map(({ declaration }) => ({
+            id: declaration.id, label: declaration.label, inputTypes: {}, outputTypes: {},
+        }));
+        const dependencies = Object.fromEntries(snapshot.stages.map(({ declaration }) =>
+            [declaration.id, declaration.dependencies]));
+        this.graph = { revision: snapshot.runId, resolved: true, nodes, dependencies, handoffs: [], diagnostics: [] };
+        for (const { declaration, update } of snapshot.stages) {
+            const counts = update?.progress;
+            const percent = counts?.total && counts.completed !== undefined
+                ? Math.min(100, Math.round(100 * counts.completed / counts.total)) : undefined;
+            this.stages.set(declaration.id, {
+                id: declaration.id, phase: sharedPhase(update?.state), percent, outputs: new Map(), diagnostics: new Map(),
+                status: [update?.detail,
+                    counts?.completed === undefined ? undefined : [counts.completed, counts.total === undefined ? ""
+                        : `of ${counts.total}`, (counts.unit ?? "")].filter(part => part !== "").join(" "),
+                ].filter((line): line is string => !!line),
+                elapsed: update ? `${update.elapsedMillis} ms` : undefined,
+                reportedState: update?.state,
+            });
+        }
     }
 
     complete(output: BuildOutput | undefined): void {
@@ -149,7 +179,8 @@ export class VsCodeRunProgress {
         const chosen = this.active && this.stages.get(this.active);
         const levels = graphLevels(this.graph);
         const graph = stages.map((stage, index) => {
-            const state = phaseLabels[stage.phase] ?? "Reported";
+            const reported = stage.reportedState?.toLowerCase();
+            const state = reported ? reported[0].toUpperCase() + reported.slice(1) : phaseLabels[stage.phase] ?? "Reported";
             const marker = stage.phase === OperationPhase.Running ? " running" : "";
             const details = stage.percent === undefined ? state : `${state} · ${stage.percent}%`;
             const name = this.graph?.nodes.find(node => node.id === stage.id)?.label ?? stage.id.split("/").at(-1) ?? stage.id;
@@ -157,7 +188,7 @@ export class VsCodeRunProgress {
             const chain = dependencies.length ? `<small class="run-dependencies">← ${escapeHtml(dependencies.join(", "))}</small>` : "";
             const title = [stage.id, details, stage.elapsed, dependencies.length && `Depends on ${dependencies.join(", ")}`].filter(Boolean).join(" · ");
             const placement = this.graph ? ` style="grid-column:${levels.get(stage.id) ?? 1}"` : "";
-            const context = this.stageContext?.(stage.id);
+            const context = this.observingShared ? undefined : this.stageContext?.(stage.id);
             const menu = context ? ` data-vscode-context="${escapeHtml(JSON.stringify(context))}"` : "";
             return `<button${menu} data-action="step:${index}" aria-pressed="${stage === chosen}" class="run-node${marker}"${placement}
 title="${escapeHtml(title)}"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(details)}</small>${chain}</button>`;
@@ -234,4 +265,12 @@ function graphLevels(graph?: PipelineGraph): ReadonlyMap<string, number> {
         }
     }
     return levels;
+}
+
+function sharedPhase(state: string | undefined): OperationPhase {
+    switch (state?.toLowerCase()) {
+        case "succeeded": return OperationPhase.Completed;
+        case "blocked": return OperationPhase.Skipped;
+        default: return pipelinePhase(state) ?? OperationPhase.Queued;
+    }
 }

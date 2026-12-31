@@ -22,18 +22,11 @@ internal class SargaWorkflowAction : AnAction() {
         val requests = project.service<IntellijRequests>()
         requests.action {
             val run by lazy { project.service<IntellijRunDebugViews>() }
-            val creative by lazy { project.service<IntellijCreativeViews>() }
             when (action) {
-                "Sarga.BuildAndRun" -> run.buildAndRun(file, false)
-                "Sarga.LaunchSaved" -> run.launchSaved(file)
-                "Sarga.Debug" -> run.buildAndRun(file, true)
+                "Sarga.Debug" -> run.debugGame(file)
                 "Sarga.Attach" -> run.attach()
                 "Sarga.Stop" -> run.stop()
                 "Sarga.Rerun" -> run.rerun()
-                "Sarga.Artefact" -> creative.artefact(file)
-                "Sarga.Results" -> creative.results(file)
-                "Sarga.Pipeline" -> creative.pipeline(file, false)
-                "Sarga.RunPipeline" -> creative.pipeline(file, true)
                 "Sarga.Storyboard" -> project.service<IntellijStoryboards>().gallery(file)
             }
         }

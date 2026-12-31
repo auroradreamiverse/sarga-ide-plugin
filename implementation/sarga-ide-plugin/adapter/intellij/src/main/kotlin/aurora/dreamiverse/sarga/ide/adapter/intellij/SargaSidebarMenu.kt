@@ -515,12 +515,7 @@ private class IntellijSidebarActions(
             }
             val request = PipelineRequest(target, ref, placement?.stage?.id, emptyList(), null, null, registration)
             if (placement != null) {
-                runReviewedPipelineStage(
-                    request.copy(itemReview = review),
-                    requests,
-                    project.service<IntellijEvidenceViews>(),
-                    observe,
-                )
+                runReviewedPipelineStage(request.copy(itemReview = review), requests, observe)
             } else {
                 val workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(request, null))
                 val subject = IntellijActionSubject(workflow = workflow)

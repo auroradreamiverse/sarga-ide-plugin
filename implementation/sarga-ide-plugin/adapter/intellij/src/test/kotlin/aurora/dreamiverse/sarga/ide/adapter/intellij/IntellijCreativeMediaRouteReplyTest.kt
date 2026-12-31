@@ -14,9 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
@@ -26,7 +24,6 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.VfsUtil
 import java.net.URI
 import java.nio.file.Files
-import java.nio.file.Path
 
 internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijCreativeViews>()
@@ -120,7 +117,6 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
 
     fun testReconstructedArtefactKeepsItsOwnSourceAndInputProvenanceWithoutInspectingANonreceipt() =
         withEvidenceWindow { window ->
-            selectProject()
             val reconstructed = asset.copy(receiptId = null, uri = URI("urn:sarga:construction:beacon"))
             val current =
                 ArtefactView(
@@ -133,13 +129,6 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
                     emptyList(),
                 )
             val before = workspace.root.resolve("materials/Beacon.sarga")
-            nativeReply("artefacts", Page(listOf(current), null, "saved-r9")) {
-                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
-            }
-            select("Saved Artefact") { labels ->
-                assertEquals(listOf("unreal.asset · import"), labels)
-                labels.single()
-            }
             nativeReply(
                 "artefact",
                 current.copy(
@@ -149,7 +138,7 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
                     representation = "Generated Beacon metadata",
                 ),
             ) { assertEquals(reconstructed, decode<ArtefactRef>(it)) }
-            interact { controls.artefact(null) }
+            inspectResult(reconstructed)
             val report = evidenceText(window, "Reconstructed Artefact")
             for (expected in listOf(
                 reconstructed.identity,
@@ -161,9 +150,8 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
             }
         }
 
-    fun testArtefactBrowserCanInspectAReportedNativeReceiptByItsOwnRevision() =
+    fun testScopedResultInspectionKeepsTheExactNativeReceipt() =
         withEvidenceWindow { window ->
-            selectProject()
             val current =
                 ArtefactView(
                     asset,
@@ -178,62 +166,40 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
                 current.copy(
                     ref = asset.copy(uri = workspace.root.resolve("Content/Alternate.uasset"), receiptId = "alternate"),
                 )
+            nativeReply("artefact", current) { assertEquals(asset, decode<ArtefactRef>(it)) }
             nativeReply("artefacts", Page(listOf(other, current), null, "saved-r9")) {
                 assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
             }
-            select("Saved Artefact") { labels ->
-                assertEquals(
-                    listOf(
-                        "Alternate.uasset · unreal.asset · current · alternate",
-                        "Beacon.uasset · unreal.asset · current · beacon-asset",
-                    ),
-                    labels,
-                )
-                labels.last()
-            }
-            nativeReply("artefact", current) { assertEquals(asset, decode<ArtefactRef>(it)) }
             select("Inspect Saved SDK Receipt", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
                 assertEquals(listOf("Native inventory", "Preview capabilities"), labels)
                 labels.last()
             }
-            interact { controls.artefact(null) }
+            inspectResult(asset)
             val report = evidenceText(window, "Unreal Blueprint")
             assertTrue(report.contains(asset.identity))
             assertTrue(report.contains(asset.uri.toString()))
             assertFalse(report.contains(other.ref.uri.toString()))
         }
 
-    fun testArtefactPickerCanCancelBeforeAnySavedProjectionIsReopened() =
-        withEvidenceWindow { window ->
-            val initial = window.contentManager.selectedContent
-            val row =
-                ArtefactView(
-                    asset,
-                    mapOf("availability" to "stale"),
-                    emptyList(),
-                    emptyList(),
-                    null,
-                    false,
-                    emptyList(),
-                )
-            selectProject()
-            nativeReply("artefacts", Page(listOf(row), null, "saved-r9")) {
-                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
-            }
-            select("Saved Artefact", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("Beacon.uasset · unreal.asset · stale · beacon-asset"), labels)
-                labels.single()
-            }
-            interact { controls.artefact(null) }
-            assertSame(initial, window.contentManager.selectedContent)
-        }
-
-    private fun selectProject(active: Boolean = true) {
-        val model = TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), capabilities)
-        val snapshot = ProjectSnapshot(workspace, target.dialect, listOf(model), target.takeIf { active }, emptyList())
-        nativeRead("openProject", snapshot) {
-            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
-        }
+    private fun inspectResult(ref: ArtefactRef) {
+        val scope = IntellijActionScope(workspace, null, null, target.module, target)
+        val choice =
+            IntellijActionCandidate(
+                "Inspect",
+                target,
+                null,
+                null,
+                null,
+                null,
+                null,
+                false,
+                null,
+                null,
+                IntellijEvidenceChoice(ref, null, null, null, null, null, null, null, null, null),
+                null,
+                null,
+            )
+        interact { project.service<IntellijScopedResults>().contextual("results.inspect", scope, choice) }
     }
 
     private fun choose(

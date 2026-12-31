@@ -2,7 +2,6 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
@@ -26,21 +25,17 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VirtualFile
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.nio.file.Path
 import java.time.Duration
-import java.util.concurrent.atomic.AtomicReference
 
 @Service(Service.Level.PROJECT)
 internal class IntellijCreativeViews(
     private val project: Project,
 ) {
     private val requests get() = project.service<IntellijRequests>()
-    private val projects get() = project.service<IntellijProjectActions>()
     private val views get() = project.service<IntellijEvidenceViews>()
     private val scoped get() = project.service<IntellijScopedResults>()
 
@@ -69,16 +64,10 @@ internal class IntellijCreativeViews(
             IntellijCreativeAction.PIPELINE_STAGE,
             -> {
                 val target = checkNotNull(choice.target) { "Select the Sarga pipeline target." }
-                val selection = choice.workflow?.pipeline
-                if (selection == null) {
-                    check(action != IntellijCreativeAction.PIPELINE_STAGE) {
-                        "Select a stage in the resolved pipeline graph."
-                    }
-                    project.service<IntellijPipelinesView>().open(target, action == IntellijCreativeAction.PIPELINE_RUN)
-                } else {
-                    check(selection.target == target) { "The pipeline belongs to a different target." }
-                    openSelectedPipeline(selection, action)
-                }
+                val selection =
+                    checkNotNull(choice.workflow?.pipeline) { "Select the exact registered Sarga pipeline." }
+                check(selection.target == target) { "The pipeline belongs to a different target." }
+                openSelectedPipeline(selection, action)
             }
 
             IntellijCreativeAction.PIPELINE_SOURCE_USES -> sourcePipelines(
@@ -87,48 +76,6 @@ internal class IntellijCreativeViews(
 
             else -> contextualAsset(action, choice)
         }
-    }
-
-    suspend fun results(file: VirtualFile?) {
-        val project = projects.currentProject(file)
-        this.project.service<IntellijScopedResults>().workspace(project.workspace, null)
-    }
-
-    suspend fun artefact(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        val inventory = readSavedArtefacts(requests, target)
-        val selected =
-            requests.choose("Saved Artefact", inventory) { view ->
-                listOfNotNull(
-                    view.ref.uri.path
-                        ?.trimEnd('/')
-                        ?.substringAfterLast('/'),
-                    view.ref.format,
-                    view.metadata["availability"],
-                    view.metadata["stageId"],
-                    view.ref.receiptId,
-                    view.metadata["pipelineRef"],
-                ).joinToString(" · ")
-            } ?: return
-        val artefact = requests.query<ArtefactView>(selected.ref, SargaWorkflowServer::artefact)
-        val defaultTitle = if (artefact.reconstructed) "Reconstructed Artefact" else "Saved Artefact"
-        val title = artefact.metadata["nativeKind"] ?: defaultTitle
-        val summary =
-            IntellijEvidenceViews.describe(artefact.ref, artefact.metadata, artefact.diagnostics, artefact.entries)
-        val provenance =
-            artefact.sources.map { "Source · $it" } + artefact.dependencyReceiptIds.map { "Input receipt · $it" }
-        views.show(title, (listOf(summary) + provenance + artefact.representation.orEmpty()).joinToString("\n"))
-        if (artefact.ref.receiptId != null) {
-            IntellijArtefactProjection(requests, views).open(artefact, inventory.map { it.ref })
-        }
-    }
-
-    suspend fun pipeline(
-        file: VirtualFile?,
-        run: Boolean,
-    ) {
-        val target = projects.activeTarget(file) ?: return
-        project.service<IntellijPipelinesView>().open(target, run)
     }
 
     private suspend fun openLinkedPipeline(
@@ -159,9 +106,10 @@ internal class IntellijCreativeViews(
         check(selection.stageId == null || graph.nodes.any { it.id == selection.stageId }) {
             "The selected stage is no longer in the pipeline graph."
         }
-        presentPipeline(selection, graph)
-        if (action != IntellijCreativeAction.PIPELINE_VIEW) {
-            runPipeline(selection, graph, requests, views, pinned = true)
+        if (action == IntellijCreativeAction.PIPELINE_VIEW) {
+            presentPipeline(selection, graph)
+        } else {
+            openScopedPipelineRun(project, selection, graph)
         }
     }
 
@@ -376,20 +324,18 @@ internal suspend fun runPipeline(
     selection: PipelineRequest,
     graph: PipelineGraph,
     requests: IntellijRequests,
-    views: IntellijEvidenceViews,
-    asset: AssetView? = null,
-    pinned: Boolean = false,
-    observe: ((SargaProgress) -> Unit)? = null,
-) {
+    observe: (SargaProgress) -> Unit,
+): PipelineRun? {
     val entry = checkNotNull(selection.registration)
     check(entry.runnable) { "The selected SDK registration has no runnable pipeline." }
-    val picked = choosePipelineStage(selection, graph, requests, asset, pinned) ?: return
-    val (stageId, label, anchorSlot) = picked
+    val stageId = selection.stageId
     val target = selection.target
-    val fixed = asset?.let { view -> anchorSlot?.let { it to view.asset } }
-    val inputs = pipelineInputs(requests, target, entry.id, graph, stageId, fixed, selection.inputBindings) ?: return
-    val action = if (stageId == null) "pipeline.run" else "pipeline.stage"
     val node = graph.nodes.singleOrNull { it.id == stageId }
+    val resolvedStage = graph.resolved && graph.inputRevision != null && node?.sdkStage != null
+    check(stageId == null || resolvedStage) { "Resolve the exact stage and its declared inputs before running it." }
+    val label = node?.label ?: "Whole pipeline"
+    val inputs = pipelineInputs(requests, target, entry.id, graph, stageId, selection.inputBindings) ?: return null
+    val action = if (stageId == null) "pipeline.run" else "pipeline.stage"
     val review =
         listOfNotNull(
             "Run $label at ${graph.revision}?",
@@ -401,7 +347,7 @@ internal suspend fun runPipeline(
             selection.itemReview?.measurements.orEmpty().map { input ->
                 "${input.query.input} · ${input.variant} · ${input.digest.digest}"
             } + inputs.map { (slot, receipt) -> "$slot · ${receipt.receiptId} · ${receipt.identity}" }
-    requests.review(target.workspace, action, target.graphFingerprint, review.joinToString("\n"))?.let { grant ->
+    return requests.review(target.workspace, action, target.graphFingerprint, review.joinToString("\n"))?.let { grant ->
         val reviewed =
             selection.copy(
                 stageId = stageId,
@@ -409,87 +355,7 @@ internal suspend fun runPipeline(
                 inputBindings = inputs,
                 grant = grant,
             )
-        if (observe == null) {
-            showPipelineEvidence(reviewed, entry.name, requests, views)
-        } else {
-            requests.run<PipelineRun>("Run ${entry.name}", reviewed, observe, SargaWorkflowServer::runPipeline)
-        }
-    }
-}
-
-private suspend fun choosePipelineStage(
-    selection: PipelineRequest,
-    graph: PipelineGraph,
-    requests: IntellijRequests,
-    asset: AssetView?,
-    pinned: Boolean,
-): IntellijAssetPipeline.StageChoice? {
-    val stages =
-        if (asset == null) {
-            listOf(IntellijAssetPipeline.StageChoice(null, "Whole pipeline")) +
-                graph.nodes.filter { it.sdkStage != null }.map { IntellijAssetPipeline.StageChoice(it.id, it.label) }
-        } else {
-            IntellijAssetPipeline.nativeAssetStages(asset, graph).also {
-                check(it.isNotEmpty()) { "The selected receipt has no current Unreal import or reimport stage." }
-            }
-        }
-    val title = if (asset == null) "Pipeline Execution Scope" else "Unreal Asset Stage"
-    val selectedNode = graph.nodes.singleOrNull { it.id == selection.stageId }
-    return if (pinned) {
-        val resolved = graph.resolved && graph.inputRevision != null && selectedNode?.sdkStage != null
-        check(selection.stageId == null || resolved) {
-            "Resolve the exact stage and its declared inputs before running it."
-        }
-        IntellijAssetPipeline.StageChoice(selection.stageId, selectedNode?.label ?: "Whole pipeline")
-    } else {
-        requests.choose(title, stages) { it.label }
-    }
-}
-
-private suspend fun showPipelineEvidence(
-    selection: PipelineRequest,
-    name: String,
-    requests: IntellijRequests,
-    views: IntellijEvidenceViews,
-) {
-    val last = AtomicReference<PipelineRun>()
-    try {
-        last.set(
-            requests.run<PipelineRun>(
-                "Run $name",
-                selection,
-                observe = { update -> update.snapshot?.let { last.set(decode<PipelineRun>(it)) } },
-                send = SargaWorkflowServer::runPipeline,
-            ),
-        )
-    } finally {
-        last.get()?.takeIf { it.states.isNotEmpty() || it.evidence.isNotEmpty() || it.diagnostics.isNotEmpty() }?.let {
-            val receipts =
-                (
-                    it.evidence +
-                        it.stageReceipts
-                            .orEmpty()
-                            .values
-                            .flatten()
-                ).distinctBy { receipt -> receipt.receiptId ?: receipt.uri.toString() }
-            val evidence =
-                IntellijEvidenceViews.describe(
-                    selection.pipeline,
-                    it.states.mapValues { state -> state.value.name },
-                    it.diagnostics,
-                    receipts,
-                )
-            val lineage = it.receiptLineage.orEmpty()
-            val links =
-                lineage.flatMap { item ->
-                    listOf("${item.stageId} · ${item.outputId} · ${item.receipt.receiptId}") +
-                        item.dependencyReceiptIds.map { id -> "  Input receipt · $id" }
-                }
-            withContext(NonCancellable) {
-                views.show("Pipeline Evidence", (listOf(evidence) + links).joinToString("\n"))
-            }
-            IntellijArtefactProjection(requests, views).openPipelineReceipt(lineage)
-        }
+        requests.run<PipelineRun>("Run ${entry.name}", reviewed, observe, SargaWorkflowServer::runPipeline)
     }
 }
 
@@ -499,7 +365,6 @@ private suspend fun pipelineInputs(
     pipeline: String,
     graph: PipelineGraph,
     stageId: String?,
-    fixed: Pair<String, ArtefactRef>? = null,
     pinned: Map<String, ArtefactRef>,
 ): Map<String, ArtefactRef>? {
     val required =
@@ -529,7 +394,7 @@ private suspend fun pipelineInputs(
                         expected.all { (key, value) -> metadata[key] == value }
                 }.map { it.ref }
         check(matching.isNotEmpty()) { "Run ${producer.identity} to save a matching receipt for ${port.id}." }
-        val existing = fixed?.takeIf { it.first == port.id }?.second ?: pinned[port.id]
+        val existing = pinned[port.id]
         selected[port.id] =
             if (existing != null) {
                 checkNotNull(

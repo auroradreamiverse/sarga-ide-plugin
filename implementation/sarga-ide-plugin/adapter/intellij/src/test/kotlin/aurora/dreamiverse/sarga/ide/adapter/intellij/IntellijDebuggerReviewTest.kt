@@ -37,14 +37,14 @@ internal class IntellijDebuggerReviewTest : IntellijSdkPlatformTestCase() {
             assertEquals(listOf("Stop before game starts", "Attach after startup"), labels)
             labels.first()
         }
-        interact { debugger.buildAndRun(file, debug = true) }
+        interact { debugger.debugGame(file) }
         assertNull(debuggerManager.currentSession)
 
         select("Sarga Debugger Startup") { "Stop before game starts" }
         select("Sarga Build Action", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
             labels.single { it.startsWith("unreal-package-course ·") }
         }
-        interact { debugger.buildAndRun(file, debug = true) }
+        interact { debugger.debugGame(file) }
         assertNull(debuggerManager.currentSession)
 
         select("Sarga Debugger Startup") { "Attach after startup" }
@@ -52,7 +52,7 @@ internal class IntellijDebuggerReviewTest : IntellijSdkPlatformTestCase() {
             assertTrue(labels.none { it.startsWith("local-desktop ·") })
             labels.single { it.startsWith("desktop-packaged ·") }
         }
-        interact { debugger.buildAndRun(file, debug = true) }
+        interact { debugger.debugGame(file) }
         assertNull(debuggerManager.currentSession)
 
         val after = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()

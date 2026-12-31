@@ -126,7 +126,6 @@ internal class IntellijSavedRunTest : IntellijSdkPlatformTestCase() {
         answer: Int,
     ) {
         val launch = checkNotNull(archive.launch)
-        select("Exact Saved Build") { labels -> labels.single { it.endsWith(archive.uri.toString()) } }
         select("Sarga Run Destination") { labels -> labels.single { it.startsWith("local-desktop ·") } }
         withReview(answer, { message ->
             assertTrue(message.startsWith("Run this Sarga selection?"))
@@ -136,7 +135,31 @@ internal class IntellijSavedRunTest : IntellijSdkPlatformTestCase() {
                 ),
             )
         }) {
-            interact(120_000) { run.launchSaved(file) }
+            val target = checkNotNull(archive.target)
+            val candidate =
+                IntellijActionCandidate(
+                    "Run saved",
+                    target,
+                    null,
+                    null,
+                    launch.entries.single(),
+                    null,
+                    launch.roles.single(),
+                    false,
+                    null,
+                    null,
+                    IntellijEvidenceChoice(archive, null, null, null, null, null, null, null, null, null),
+                    null,
+                    null,
+                )
+            interact(120_000) {
+                run.contextual(
+                    IntellijExecutionAction.RUN_SOURCE_BUILD,
+                    IntellijActionScope(target.workspace, null, null, target.module, target),
+                    candidate,
+                    IntellijActionAnchor(file, null, target.workspace),
+                )
+            }
         }
     }
 

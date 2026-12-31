@@ -2,7 +2,6 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -261,28 +260,15 @@ internal class IntellijRunDebugViews(private val project: Project) {
         links.forEach { views.location(console, it) }
     }
 
-    suspend fun buildAndRun(
-        file: VirtualFile?,
-        debug: Boolean,
-    ) {
+    suspend fun debugGame(file: VirtualFile?) {
         val target = projects.activeTarget(file) ?: return
-        val mode =
-            if (debug) {
-                requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label) ?: return
-            } else {
-                null
-            }
+        val mode = requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label) ?: return
         val selection =
             when (mode) {
                 DebugStartup.STOP_BEFORE_START -> runInputs.buildForDebug(target, ::buildOutput)
                 DebugStartup.ATTACH_AFTER_START -> runInputs.buildAndLaunch(target, managedOnly = true)
-                null -> runInputs.buildAndLaunch(target)
-            } ?: return
-        if (mode == null) {
-            run("Build and run ${target.target}", target, selection, SargaWorkflowServer::buildAndRun)
-        } else {
-            debugEntry(selection, mode) {}
-        }
+            }
+        selection?.let { debugEntry(it, mode) {} }
     }
 
     suspend fun debugEntry(
@@ -356,11 +342,6 @@ internal class IntellijRunDebugViews(private val project: Project) {
             console,
             SargaWorkflowServer::buildAndRun,
         ).phase == OperationPhase.COMPLETED
-
-    suspend fun launchSaved(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        launchSaved(target)
-    }
 
     suspend fun attach() {
         val run = chooseRun() ?: return
@@ -446,22 +427,6 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 "Rerun ${run.build.identity} on ${runLabel(run)}?",
             ) ?: return
         run("Rerun ${target.target}", target, Confirmed(run, grant), SargaWorkflowServer::rerun)
-    }
-
-    private suspend fun launchSaved(target: TargetRef) {
-        val builds =
-            readSavedArtefacts(requests, target).filter(ArtefactView::isAvailable).map { it.ref }.filter {
-                it.launch != null || (it.receiptId == null && it.format in setOf("jar", "splan"))
-            }
-        check(builds.isNotEmpty()) { "Build a launchable Sarga archive first." }
-        val ref = requests.choose("Exact Saved Build", builds) { "${it.format} · ${it.identity} · ${it.uri}" } ?: return
-        val inputs = runInputs.launchInputs(ref) ?: return
-        val destination = runInputs.destination(target, build = ref, entry = inputs.entry, role = inputs.role)
-        if (destination != null) {
-            runInputs.launch(target, destination, ref, inputs = inputs)?.let { selection ->
-                run("Run saved ${target.target}", target, selection, SargaWorkflowServer::runExisting)
-            }
-        }
     }
 
     private suspend fun run(

@@ -379,9 +379,7 @@ async function verifyCancelledTargetSelection(target: TargetRef) {
     }, sdk.requests, views).bind();
     const existing = vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => tab.label);
     try {
-        for (const command of ["inspectArtefact", "viewPipeline", "runPipeline", "openStoryboard"]) {
-            await vscode.commands.executeCommand(`sarga.${command}`);
-        }
+        await vscode.commands.executeCommand("sarga.openStoryboard");
         sdk.verify();
         assert.deepEqual(vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => tab.label), existing);
     } finally {
@@ -405,16 +403,14 @@ async function verifyArtefactProjection(target: TargetRef, portFile: string, con
     const first = { ...projection, items: [{ ...projection.items[0], id: "Stale Beacon", digest: "stale-beacon" }], nextCursor: "projection-next" };
     const query = { ref: archive, kind: "jvmApi", version: 1 };
     await withReviews(target, [
-        artefacts(target, [{ ref: archive, metadata: artefact.metadata }, { ref: content, metadata: {} }]),
         { method: "sarga/artefacts/open", input: archive, result: artefact },
         { method: "sarga/artefacts/project", input: { ...query, cursor: undefined }, result: { ...artefact, projection: first } },
         { method: "sarga/artefacts/project", input: { ...query, cursor: first.nextCursor }, result: { ...artefact, projection } },
         { method: "sarga/artefacts/open", input: content, result: opened(content, "Resolved Beacon class evidence") },
-    ], async () => {
-        const command = vscode.commands.executeCommand("sarga.inspectArtefact");
+    ], async creative => {
+        const command = creative.inspectSaved(archive, [archive, content]);
         await Promise.race([
             (async () => {
-                await chooseQuickPickItem(portFile, "Saved Sarga artefact", "course.splan");
                 await chooseQuickPickItem(portFile, "Inspect saved SDK receipt", "Public JVM API");
             })(),
             Promise.resolve(command).then(() => { throw new Error("The artefact workflow ended before selecting its JVM API projection."); }),
@@ -426,44 +422,35 @@ async function verifyArtefactProjection(target: TargetRef, portFile: string, con
     });
 
     await withReviews(target, [
-        artefacts(target, [{ ref: archive, metadata: artefact.metadata }]),
         { method: "sarga/artefacts/open", input: archive, result: { ...artefact, reconstructed: true, representation: undefined } },
         { method: "sarga/artefacts/open", input: content, result: opened(content, "Related Beacon package") },
-        artefacts(target, [{ ref: content, metadata: {} }]),
         { method: "sarga/artefacts/open", input: content, result: { ...opened(content, ""), metadata: { nativeKind: "Unreal package" } } },
         { method: "sarga/artefacts/project", input: { ref: content, kind: "nativeInventory", version: 1, cursor: undefined },
             result: { ...opened(content, ""), diagnostics: [{ code: "NATIVE_INVENTORY_UNAVAILABLE", severity: "warning",
                 message: "Open the saved project to inspect its native inventory." }] } },
-    ], async () => {
-        const related = vscode.commands.executeCommand("sarga.inspectArtefact");
-        await chooseQuickPickItem(portFile, "Saved Sarga artefact", "course.splan");
+    ], async creative => {
+        const related = creative.inspectSaved(archive);
         await chooseQuickPickItem(portFile, "Inspect saved SDK receipt", "Open related package output");
         await chooseQuickPickItem(portFile, "Related package output", "beacon-content.json");
         await related;
         await expectEvidence("Related Beacon package", content.identity);
 
-        const native = vscode.commands.executeCommand("sarga.inspectArtefact");
-        await chooseQuickPickItem(portFile, "Saved Sarga artefact", "beacon-content.json");
+        const native = creative.inspectSaved(content);
         await chooseQuickPickItem(portFile, "Inspect saved SDK receipt", "Native inventory");
         await native;
         await expectEvidence("NATIVE_INVENTORY_UNAVAILABLE", content.identity);
     });
 
     await withReviews(target, [
-        artefacts(target, [{ ref: archive, metadata: {} }]),
-        artefacts(target, [{ ref: archive, metadata: {} }]),
         { method: "sarga/artefacts/open", input: archive, result: artefact },
-    ], async () => {
-        const cancel = vscode.commands.executeCommand("sarga.inspectArtefact");
-        await dismissQuickInput(portFile, "Saved Sarga artefact");
-        await cancel;
-        const inspect = vscode.commands.executeCommand("sarga.inspectArtefact");
-        await chooseQuickPickItem(portFile, "Saved Sarga artefact", "course.splan");
+    ], async creative => {
+        const inspect = creative.inspectSaved(archive);
         await dismissQuickInput(portFile, "Inspect saved SDK receipt");
         await inspect;
         await expectEvidence("Course plan");
     });
 }
+
 
 async function verifyPipeline(target: TargetRef, portFile: string, mesh: ArtefactRef, content: ArtefactRef) {
     const pipeline = receipt(target, "course-content.splan", "sarga-plan-archive", "course-content");
@@ -503,7 +490,6 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         inspectStage,
         artefacts(target, [staleInput, currentInput]),
         { method: "sarga/pipelines/run", input: { ...pinnedStage, inputBindings: { asset: mesh } }, grantAction: "pipeline.stage", result: run },
-        { method: "sarga/artefacts/open", input: content, result: opened(content, "Saved Unreal asset") },
     ], async creative => {
         let picked: ActionContextSelection | undefined;
         const handlers = new Map(creative.contextualHandlers(async () => {}, async selection => { picked = selection; }));
@@ -527,12 +513,16 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
 
         const exact = invoke("pipeline.run-stage", pinnedStage);
         await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
+        await exact;
+        await clickRunView(portFile, "run");
         await chooseQuickPickItem(portFile, "Saved input for asset", mesh.format);
         await assertDialog(portFile, "Run this pipeline selection?", mesh.receiptId!);
         await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
-        await chooseQuickPickItem(portFile, "Open pipeline stage receipt", "import-beacon · content");
-        await exact;
-        await expectEvidence("Saved Unreal asset");
+        await assertWebview(portFile, "Sarga Run",
+            `document.querySelector('[data-action="result:0"]')?.title === ${JSON.stringify(content.uri)}`);
+        await clickRunView(portFile, "step:1");
+        await assertWebview(portFile, "Sarga Run",
+            'document.querySelector(".run-step h3")?.textContent === "import-beacon"');
     });
     const runReviewed = (creative: VsCodeCreativeViews, selection: typeof graphSelection) =>
         new Map(creative.contextualHandlers(async () => {})).get("pipeline.run")!({
@@ -545,29 +535,12 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
     const preview = { ...graph, diagnostics: [{ code: "MISSING_UPSTREAM_RECEIPT", severity: "warning",
         message: "Export Beacon for this graph revision before importing it." }] };
     await withReviews(target, [{ ...inspectStage, result: preview }, artefacts(target, [changed])], async creative => {
-        const run = assert.rejects(runReviewed(creative, pinnedStage),
-            /Run export-mesh to save a matching receipt for asset/u);
+        const open = runReviewed(creative, pinnedStage);
         await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-        await run;
-    });
-
-    const authored: PipelineGraph = {
-        pipeline, revision: pipeline.identity, resolved: false, diagnostics: [], dependencies: {},
-        nodes: [{ id: "export-mesh", label: "Export Beacon", inputTypes: {}, outputTypes: { mesh: mesh.format },
-            destination: "blender", parameterTypes: { collection: "text" } }],
-        handoffs: [],
-    };
-    const browseYaml = { method: "sarga/pipelines/list", input: { target, cursor: undefined, savedYamlOnly: true }, result: page([entry]) };
-    const inspectYaml = { method: "sarga/pipelines/graph", input: { ...graphSelection, authoredPreview: true },
-        grantAction: "pipeline.inspect", result: authored };
-    await withReviews(target, [browseYaml, inspectYaml, { ...browseYaml, result: page([]) }], async () => {
-        const view = vscode.commands.executeCommand("sarga.viewPipeline");
-        await chooseQuickPickItem(portFile, "Sarga Pipelines", entry.name);
-        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-        await view;
-        await expectTab("Sarga Pipelines");
-
-        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runPipeline")), /no runnable saved YAML/u);
+        await open;
+        await clickRunView(portFile, "run");
+        await assertWebview(portFile, "Sarga Run",
+            'document.querySelector("[role=status]")?.textContent.includes("Run export-mesh to save a matching receipt for asset")');
     });
 
     const openGraph = { method: "sarga/pipelines/graph", input: graphSelection, grantAction: "pipeline.inspect", result: graph };
@@ -589,19 +562,35 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         await beforeInspect;
         const withoutInput = runReviewed(creative, pinnedStage);
         await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-        await dismissQuickInput(portFile, "Saved input for asset");
         await withoutInput;
+        await clickRunView(portFile, "run");
+        await dismissQuickInput(portFile, "Saved input for asset");
         const whole = runReviewed(creative, graphSelection);
         await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-        await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
         await whole;
-        await expectEvidence(content.uri, "export-mesh: reused");
-        const stopped = assert.rejects(runReviewed(creative, graphSelection), /stopped after the export/u);
-        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
+        await clickRunView(portFile, "run");
         await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
+        await assertWebview(portFile, "Sarga Run",
+            `document.querySelector('[data-action="result:0"]')?.title === ${JSON.stringify(content.uri)} &&
+            document.querySelector('[data-action="step:0"]')?.textContent.includes("Reused")`);
+        const stopped = runReviewed(creative, graphSelection);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
         await stopped;
-        await expectEvidence(mesh.uri, "import-beacon: unexecuted", "PIPELINE_TOOL_STOPPED");
+        await clickRunView(portFile, "run");
+        await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
+        await assertWebview(portFile, "Sarga Run",
+            `document.querySelector('[data-action="result:0"]')?.title === ${JSON.stringify(mesh.uri)} &&
+            document.querySelector("[role=status]")?.textContent.includes("stopped after the export")`);
     });
+}
+
+async function clickRunView(portFile: string, action: string): Promise<void> {
+    await assertWebview(portFile, "Sarga Run", `(() => {
+        const button = document.querySelector(${JSON.stringify(`[data-action="${action}"]`)});
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+    })()`);
 }
 
 async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRef, content: ArtefactRef) {

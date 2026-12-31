@@ -93,7 +93,41 @@ test("opens the exact standalone Presentation board through the project tree", (
     const sdk = target("lotus-ring");
     return verifyPresentationWorkbench(root, local, project({ ...sdk, workspace: { ...sdk.workspace, root: root.toString() } }));
 });
+test("exposes Run through scoped project actions after removing the legacy launchers", () => {
+    const manifest = require("../../package.json") as {
+        contributes: { commands: readonly { command: string }[]; menus: Record<string, readonly { command: string }[]> };
+    };
+    const commands = manifest.contributes.commands.map(command => command.command);
+    for (const id of ["buildAndRun", "runExisting", "runEntry", "runPipeline", "viewPipeline", "inspectArtefact"]) {
+        assert.ok(!commands.includes(`sarga.${id}`), id);
+    }
+    assert.ok(commands.includes("sarga.projectItem.run"));
+    for (const scope of ["editor/title", "explorer/context"]) {
+        assert.ok(!manifest.contributes.menus[scope].some(item => item.command === "sarga.projectItem.run"));
+    }
+});
+
 test("pins destination-bound native builds and launches the exact primary receipt", () => verifyDestinationBuild(context, root, local));
+test("projects exact shared Run stages and clears a removed stage selection", async () => {
+    const { VsCodeRunProgress } = require("../src/VsCodeRunProgress") as typeof import("../src/VsCodeRunProgress");
+    const panel = new VsCodeRunProgress(undefined, "Run");
+    const scope = { root: root.toString(), sdkRevision: "sdk-r9" };
+    const prepare = { id: "prepare", label: "Prepare materials", owner: "sarga", dependencies: [], aggregate: false };
+    const render = { id: "render", label: "Render ring", owner: "blender", dependencies: [prepare.id], aggregate: false };
+    const graph = { scope, runId: "139cb9d1-d466-460c-b1aa-da4d978e9a1f", lastSequence: 4, stages: [
+        { declaration: prepare, update: { state: "completed", elapsedMillis: 125 } },
+        { declaration: render, update: { state: "blocked", elapsedMillis: 0, detail: "Waiting for review",
+            progress: { completed: 0, total: 3, unit: "frames" } } },
+    ] };
+    panel.showShared(graph);
+    await panel.select("step:1", () => {});
+    assert.match(panel.render(), /<h3>render<\/h3>[\s\S]*Waiting for review\n0 of 3 frames/u);
+    assert.match(panel.render(), /Blocked/u);
+    panel.showShared({ ...graph, lastSequence: 5, stages: [graph.stages[0]] });
+    assert.doesNotMatch(panel.render(), /Render ring|Waiting for review|<h3>render/u);
+    assert.match(panel.render(), /Prepare materials/u);
+});
+
 test("keeps live SDK status with the Run operation that reported it", () => {
     const { VsCodeRunProgress } = require("../src/VsCodeRunProgress") as typeof import("../src/VsCodeRunProgress");
     const panel = new VsCodeRunProgress(undefined, "Run");
@@ -839,8 +873,7 @@ test("keeps native Run and Debug entries scoped and rechecks saved launch settin
         sourceAvailable = true;
         catalogue = [];
         await reopen(/could not identify the same eligible entry/u);
-        await execute("sarga.runEntry");
-        await assertWorkbenchNotification(local, "Select a runnable Sarga entry or an eligible game target");
+        assert.equal(editor.registeredCommand("sarga.runEntry"), false);
         catalogue = [
             { id: "game.run", label: "Run Game", candidates: [entry] },
             { id: "game.debug", label: "Debug Game", candidates: [entry] },
@@ -873,7 +906,7 @@ test("keeps native Run and Debug entries scoped and rechecks saved launch settin
         await until(() => launches.length === 3 ? true : undefined, "bare native Run configuration");
         assert.deepEqual(launches[2], { debug: false, destination: destination.id, args: [], startup: undefined });
         editor.setFolders([other, URI.file(directory)]);
-        await execute("sarga.runEntry");
+        assert.equal(editor.registeredCommand("sarga.runEntry"), false);
         assert.equal(launches.length, 3);
         editor.setFolders([other]);
         const [otherFolder] = editor.workspace.workspaceFolders as unknown as vscode.WorkspaceFolder[];

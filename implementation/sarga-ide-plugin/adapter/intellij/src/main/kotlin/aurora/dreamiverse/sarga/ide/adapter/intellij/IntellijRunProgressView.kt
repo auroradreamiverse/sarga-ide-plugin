@@ -6,6 +6,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunState
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
@@ -49,9 +51,10 @@ internal class IntellijRunProgressView(
     private var outputs = emptyList<ArtefactRef>()
     private var primary: ArtefactRef? = null
     private var generation = 0
-    private var pipeline: PipelineGraph? = null
+    private var pipeline: RunGraphLayout? = null
     var stageMenu: ((String) -> JPopupMenu?)? = null
     private var viewingLogs = false
+    private var observingShared = false
 
     init {
         isVisible = false
@@ -108,6 +111,7 @@ internal class IntellijRunProgressView(
         operation = null
         pipeline = null
         viewingLogs = false
+        observingShared = false
         render()
         return { event ->
             ApplicationManager.getApplication().invokeLater {
@@ -159,13 +163,47 @@ internal class IntellijRunProgressView(
         val current = pipeline
         val next = snapshot.graph
         if (current != null && next != null && current.revision != next.revision) return
-        pipeline = next ?: current
-        pipeline?.nodes.orEmpty().forEach { node ->
-            val stage = stages.getOrPut(node.id) { Stage() }
-            stage.phase = snapshot.states[node.id] ?: stage.phase ?: OperationPhase.QUEUED
-            snapshot.stageReceipts[node.id].orEmpty().forEach { stage.receipts[it.identity to it.uri] = it }
+        pipeline = next?.layout() ?: current
+        pipeline?.labels.orEmpty().keys.forEach { id ->
+            val stage = stages.getOrPut(id) { Stage() }
+            stage.phase = snapshot.states[id] ?: stage.phase ?: OperationPhase.QUEUED
+            snapshot.stageReceipts[id].orEmpty().forEach { stage.receipts[it.identity to it.uri] = it }
         }
         outputs = (snapshot.stageReceipts.values.flatten() + snapshot.evidence).distinctBy { it.identity to it.uri }
+    }
+
+    fun showShared(snapshot: SharedRunGraph) {
+        observingShared = true
+        val known = snapshot.stages.map { it.declaration.id }.toSet()
+        stages.keys.retainAll(known)
+        active = active?.takeIf(known::contains)
+        pipeline =
+            RunGraphLayout(
+                snapshot.runId.toString(),
+                snapshot.stages.associate { it.declaration.id to it.declaration.label },
+                snapshot.stages.associate { it.declaration.id to it.declaration.dependencies },
+            )
+        snapshot.stages.forEach { entry ->
+            val state = entry.update?.state ?: SharedRunState.WAITING
+            val stage = stages.getOrPut(entry.declaration.id) { Stage() }
+            stage.reportedState = state.name
+            stage.phase = state.phase()
+            stage.status.clear()
+            entry.update?.detail?.let(stage::recordStatus)
+            entry.update?.let { stage.elapsed = Duration.ofMillis(it.elapsedMillis) }
+            val counts = entry.update?.progress
+            val completed = counts?.completed
+            val total = counts?.total
+            stage.percent = percent(completed, total)
+            if (completed !=
+                null
+            ) {
+                stage.recordStatus(
+                    listOfNotNull(completed, total?.let { "of $it" }, counts?.unit).joinToString(" "),
+                )
+            }
+        }
+        render()
     }
 
     private fun renderGraph() {
@@ -179,7 +217,7 @@ internal class IntellijRunProgressView(
         graph.layout = GridBagLayout()
         val levels = pipelineColumns(declared)
         val rows = mutableMapOf<Int, Int>()
-        val ordered = (declared.nodes.map { it.id } + stages.keys).distinct()
+        val ordered = (declared.labels.keys + stages.keys).distinct()
         ordered.forEach { id ->
             val stage = stages[id] ?: return@forEach
             val level = levels[id] ?: (levels.values.maxOrNull() ?: 0) + 1
@@ -235,12 +273,11 @@ internal class IntellijRunProgressView(
         stage: Stage,
     ) = JPanel(BorderLayout()).apply {
         val state =
-            stage.phase
-                ?.name
+            (stage.reportedState ?: stage.phase?.name)
                 ?.lowercase()
                 ?.replaceFirstChar(Char::uppercase)
                 .orEmpty()
-        val label = pipeline?.nodes?.firstOrNull { it.id == id }?.label ?: id.substringAfterLast('/')
+        val label = pipeline?.labels?.get(id) ?: id.substringAfterLast('/')
         val parents = pipeline?.dependencies?.get(id).orEmpty()
         add(
             JButton("$label · $state").apply {
@@ -250,7 +287,7 @@ internal class IntellijRunProgressView(
                         parents.takeIf { it.isNotEmpty() }?.joinToString(", "),
                     ).joinToString(" · ")
                 isSelected = active == id
-                componentPopupMenu = stageMenu?.invoke(id)
+                componentPopupMenu = if (observingShared) null else stageMenu?.invoke(id)
                 addActionListener {
                     active = id
                     selected = null
@@ -321,6 +358,7 @@ internal class IntellijRunProgressView(
         var phase: OperationPhase? = null,
         var percent: Int? = null,
         var elapsed: Duration? = null,
+        var reportedState: String? = null,
         val receipts: MutableMap<Pair<String, java.net.URI>, ArtefactRef> = linkedMapOf(),
         val diagnostics: MutableSet<Diagnostic> = linkedSetOf(),
         val status: ArrayDeque<String> = ArrayDeque(),
@@ -341,9 +379,9 @@ internal class IntellijRunProgressView(
     }
 }
 
-private fun pipelineColumns(graph: PipelineGraph): Map<String, Int> {
+private fun pipelineColumns(graph: RunGraphLayout): Map<String, Int> {
     val columns = mutableMapOf<String, Int>()
-    val pending = graph.nodes.map { it.id }.toMutableSet()
+    val pending = graph.labels.keys.toMutableSet()
     while (pending.isNotEmpty()) {
         val ready = pending.filter { id -> graph.dependencies[id].orEmpty().none(pending::contains) }
         if (ready.isEmpty()) break
@@ -359,3 +397,34 @@ private fun pipelineColumns(graph: PipelineGraph): Map<String, Int> {
     }
     return columns
 }
+
+private data class RunGraphLayout(
+    val revision: String,
+    val labels: Map<String, String>,
+    val dependencies: Map<String, List<String>>,
+)
+
+private fun PipelineGraph.layout() = RunGraphLayout(revision, nodes.associate { it.id to it.label }, dependencies)
+
+private fun SharedRunState.phase(): OperationPhase =
+    when (this) {
+        SharedRunState.WAITING -> OperationPhase.QUEUED
+        SharedRunState.RUNNING -> OperationPhase.RUNNING
+        SharedRunState.REUSED -> OperationPhase.REUSED
+        SharedRunState.SUCCEEDED -> OperationPhase.COMPLETED
+        SharedRunState.FAILED -> OperationPhase.FAILED
+        SharedRunState.BLOCKED -> OperationPhase.SKIPPED
+        SharedRunState.CANCELLED -> OperationPhase.CANCELLED
+    }
+
+private const val FULL_PROGRESS_PERCENT = 100
+
+private fun percent(
+    completed: Long?,
+    total: Long?,
+): Int? =
+    if (completed != null && total != null && total > 0) {
+        ((completed.toDouble() / total) * FULL_PROGRESS_PERCENT).toInt().coerceIn(0, FULL_PROGRESS_PERCENT)
+    } else {
+        null
+    }

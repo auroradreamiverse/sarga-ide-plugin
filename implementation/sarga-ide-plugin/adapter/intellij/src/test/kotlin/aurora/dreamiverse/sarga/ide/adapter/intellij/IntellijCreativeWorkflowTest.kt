@@ -4,25 +4,23 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.openapi.components.service
-import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
-import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Path
 
 internal class IntellijCreativeWorkflowTest : IntellijSdkPlatformTestCase() {
-    fun testPipelineGraphShowsTheAuthoredStagesAndDeclinesNativeExecution() =
-        lotusTarget(":lotus-ring", "main") { target, file, window ->
+    fun testScopedPipelineGraphShowsTheAuthoredStagesWithoutExecution() =
+        lotusTarget(":lotus-ring", "main") { target, _, window ->
             val registration =
                 interact {
                     val grant =
@@ -36,22 +34,11 @@ internal class IntellijCreativeWorkflowTest : IntellijSdkPlatformTestCase() {
                     val query = PipelineQuery(target, ":lotus-m1-studio-assets", null, grant)
                     requests.query<Page<PipelineEntry>>(query, SargaWorkflowServer::pipelines).items.single()
                 }
-            var reviewedRun = false
             val previous =
                 TestDialogManager.setTestDialog { message ->
                     when {
-                        message.startsWith("Discover the SDK pipelines") -> {
-                            Messages.YES
-                        }
-
                         message.startsWith("Open ${registration.name} at ") -> {
                             Messages.YES
-                        }
-
-                        message.startsWith("Run Whole pipeline at ") -> {
-                            assertTrue(message.substringAfter(" at ").removeSuffix("?").isNotBlank())
-                            reviewedRun = true
-                            Messages.NO
                         }
 
                         else -> {
@@ -61,13 +48,21 @@ internal class IntellijCreativeWorkflowTest : IntellijSdkPlatformTestCase() {
                 }
             val before = interact { readSavedArtefacts(requests, target) }.map { it.ref }.toSet()
             try {
-                select("Sarga Pipeline") { labels -> labels.single { it.startsWith(registration.name + " ·") } }
-                select("Pipeline Execution Scope") { labels ->
-                    assertTrue(labels.size > 1)
-                    "Whole pipeline"
+                val selection =
+                    PipelineRequest(target, checkNotNull(registration.ref), null, emptyList(), null, null, registration)
+                val context =
+                    IntellijActionSubject(
+                        workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(selection, null)),
+                    )
+                interact {
+                    val offered = requests.actionContext(IntellijActionSelection(context, target.workspace))
+                    val candidate =
+                        offered.actions
+                            .single { it.id == "pipeline.view" }
+                            .candidates
+                            .single()
+                    project.service<IntellijCreativeViews>().contextual(IntellijCreativeAction.PIPELINE_VIEW, candidate)
                 }
-                interact(180_000) { project.service<IntellijCreativeViews>().pipeline(file, run = true) }
-                assertTrue(reviewedRun)
                 val graph = selectedText(window)
                 assertTrue("Stage dependencies" in graph.text)
                 assertTrue("Typed handoffs" in graph.text)

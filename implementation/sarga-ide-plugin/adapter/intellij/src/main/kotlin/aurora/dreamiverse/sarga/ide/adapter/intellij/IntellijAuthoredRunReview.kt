@@ -3,13 +3,16 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunOutcome
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -21,6 +24,7 @@ import com.intellij.ui.components.JBTextArea
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import javax.swing.BoxLayout
@@ -93,12 +97,17 @@ private class IntellijAuthoredRunReview(
     private var review = original
     private var choices = initialChoices
     private var job: Job? = null
+    private var observer: Job? = null
+    private var observation: SharedRunGraph? = null
+    private var observationVisible = false
+    private var observationOwner: Any? = null
     private var message = ""
     private var result: AuthoredRunOutcome? = null
     private var cold = false
     private val summary = JBTextArea().apply { isEditable = false }
     private val fields = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
     private val runButton = JButton("Run")
+    private val observeButton = JButton("Observe Run")
     private val subjectLabel = JBLabel()
 
     init {
@@ -106,7 +115,13 @@ private class IntellijAuthoredRunReview(
         add(
             JPanel(BorderLayout()).apply {
                 add(subjectLabel, BorderLayout.CENTER)
-                add(runButton, BorderLayout.EAST)
+                add(
+                    JPanel().apply {
+                        add(observeButton)
+                        add(runButton)
+                    },
+                    BorderLayout.EAST,
+                )
             },
             BorderLayout.NORTH,
         )
@@ -119,6 +134,10 @@ private class IntellijAuthoredRunReview(
             },
             BorderLayout.CENTER,
         )
+        observeButton.addActionListener {
+            val current = observer
+            if (current == null) attach() else current.cancel()
+        }
         runButton.addActionListener {
             if (review.diagnostics.isEmpty()) update(review.query, executing = true)
         }
@@ -127,19 +146,25 @@ private class IntellijAuthoredRunReview(
 
     override fun dispose() {
         job?.cancel()
+        observer?.cancel()
+        observationOwner = null
         progress.close()
     }
 
     private fun render(running: Boolean = false) {
         val placement = review.placement
         subjectLabel.text = placement?.let { "${it.pipeline.selector} › ${it.stage.id}" } ?: review.item.selector
-        runButton.isEnabled = !running && review.diagnostics.isEmpty()
+        val observing = observer != null
+        runButton.isEnabled = !observing && !running && review.diagnostics.isEmpty()
+        observeButton.isVisible = placement != null || review.item.kind == BuildHierarchyKind.PIPELINE
+        observeButton.isEnabled = !running
+        observeButton.text = if (observing) "Detach" else "Observe Run"
         fields.removeAll()
         if (review.measurements.isNotEmpty()) fields.add(JBLabel("Measurement inputs"))
         review.measurements.zip(choices).forEachIndexed { index, (binding, set) ->
             val options = ComboBox(set.variants.map { it.label }.toTypedArray())
             options.selectedIndex = set.variants.indexOfFirst { it.binding == binding }
-            options.isEnabled = !running
+            options.isEnabled = !running && !observing
             options.addActionListener {
                 val selected = set.variants.getOrNull(options.selectedIndex)?.binding ?: return@addActionListener
                 val inputs = review.measurements.toMutableList().apply { set(index, selected) }
@@ -151,35 +176,85 @@ private class IntellijAuthoredRunReview(
         val choices = listOf(WARM_BUILD_CACHE) + listOfNotNull("Cold · Refresh".takeIf { review.refreshScope != null })
         val cache = ComboBox(choices.toTypedArray())
         cache.selectedIndex = if (cold) 1 else 0
-        cache.isEnabled = !running && review.refreshScope != null
+        cache.isEnabled = !running && !observing && review.refreshScope != null
         cache.addActionListener {
             cold = cache.selectedIndex == 1
             render()
         }
         fields.add(moduleField("Cache", cache))
-        summary.text =
-            buildList {
-                add("Target · ${review.query.target.module} · ${review.query.target.target}")
-                add("Source · ${review.source.uri} · ${review.source.contentDigest}")
-                placement?.let {
-                    add("Pipeline source · ${it.source.uri} · ${it.source.contentDigest}")
-                    if (it.stage.dependencies.isNotEmpty()) {
-                        add(
-                            "Predecessor stages · ${it.stage.dependencies.joinToString()}",
-                        )
-                    }
-                }
-                add(cacheSummary(review.refreshScope.takeIf { cold }))
-                if (review.refreshScope == null) add("This SDK route supports Warm execution.")
-                result?.let {
-                    add(cacheSummary(it.refreshScope))
-                    addAll(it.outputPaths.map(Uri::toString))
-                }
-                addAll(review.diagnostics.map { it.description() })
-                if (message.isNotBlank()) add(message)
-            }.joinToString("\n")
+        summary.text = runSummary()
         revalidate()
         repaint()
+    }
+
+    private fun runSummary(): String =
+        buildList {
+            add("Target · ${review.query.target.module} · ${review.query.target.target}")
+            add("Source · ${review.source.uri} · ${review.source.contentDigest}")
+            review.placement?.let {
+                add("Pipeline source · ${it.source.uri} · ${it.source.contentDigest}")
+                if (it.stage.dependencies.isNotEmpty()) {
+                    add(
+                        "Predecessor stages · ${it.stage.dependencies.joinToString()}",
+                    )
+                }
+            }
+            add(cacheSummary(review.refreshScope.takeIf { cold }))
+            if (review.refreshScope == null) add("This SDK route supports Warm execution.")
+            result?.let {
+                add(cacheSummary(it.refreshScope))
+                addAll(it.outputPaths.map(Uri::toString))
+            }
+            addAll(review.diagnostics.map { it.description() })
+            if (observationVisible) {
+                observation?.exit?.let {
+                    add(
+                        "Observed exit ${it.exitCode} · ${it.elapsedMillis} ms",
+                    )
+                }
+            }
+            if (message.isNotBlank()) add(message)
+        }.joinToString("\n")
+
+    private fun attach() {
+        if (observer != null || job?.isActive == true) return
+        val owner = Any()
+        val previous = observation
+        val selected = review
+        observationOwner = owner
+        observer =
+            requests.launchOperation {
+                try {
+                    observeReviewedRun(requests, selected, previous) { next ->
+                        ApplicationManager.getApplication().invokeLater {
+                            if (observationOwner === owner && observer?.isActive == true) {
+                                acceptObservation(next)
+                            }
+                        }
+                    }?.let { latest -> withContext(Dispatchers.EDT) { acceptObservation(latest) } }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: IllegalStateException) {
+                    withContext(Dispatchers.EDT) { message = failure.message.orEmpty() }
+                } finally {
+                    withContext(Dispatchers.EDT + NonCancellable) {
+                        observer = null
+                        observationOwner = null
+                        render()
+                    }
+                }
+            }
+        render()
+    }
+
+    private fun acceptObservation(next: SharedRunGraph) {
+        val previous = observation
+        if (next.runId == previous?.runId && next.lastSequence < previous.lastSequence) return
+        if (!observationVisible || previous?.runId != next.runId) progress.begin()
+        observation = next
+        observationVisible = true
+        progress.showShared(next)
+        render()
     }
 
     private fun update(
@@ -208,7 +283,11 @@ private class IntellijAuthoredRunReview(
                     }
                     if (executing && !changed && current.diagnostics.isEmpty()) {
                         val scope = withContext(Dispatchers.EDT) { current.refreshScope.takeIf { cold } }
-                        val observe = withContext(Dispatchers.EDT) { progress.begin(current.placement != null) }
+                        val observe =
+                            withContext(Dispatchers.EDT) {
+                                observationVisible = false
+                                progress.begin(current.placement != null)
+                            }
                         val output = run(current, scope, observe)
                         withContext(Dispatchers.EDT) {
                             result = output
@@ -229,7 +308,6 @@ private class IntellijAuthoredRunReview(
 internal suspend fun runReviewedPipelineStage(
     selection: PipelineRequest,
     requests: IntellijRequests,
-    views: IntellijEvidenceViews,
     observe: (SargaProgress) -> Unit,
 ) {
     val target = selection.target
@@ -251,8 +329,6 @@ internal suspend fun runReviewedPipelineStage(
         selection.copy(graphRevision = graph.revision),
         graph,
         requests,
-        views,
-        pinned = true,
         observe = observe,
     )
 }

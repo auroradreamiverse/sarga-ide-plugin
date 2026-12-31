@@ -1,6 +1,5 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { Script } from "node:vm";
 import { CancellationToken } from "vscode-jsonrpc/node";
 import type { ActionContextResult, ActionContextSelection, ContextualActionCandidate } from "../src/ActionContextProtocol";
 import { isCurrentActionSource } from "../src/ActionSourceSelection";
@@ -8,7 +7,6 @@ import { linkedUnrealAssetPipeline, nativeAssetStages } from "../src/AssetPipeli
 import type { AssetRecipe, AssetView, PipelineEntry, PipelineGraph, PipelineSlot } from "../src/CreativeProtocol";
 import { presentationResource } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
-import { pipelineDocument } from "../src/PipelineViewDocument";
 import { OperationPhase } from "../src/SargaProtocol";
 import type { ArtefactSummary, BuildAction, Page, RunDestination, TargetRef, TestCaseRef, TestCaseResult } from "../src/SargaProtocol";
 import { readSavedArtefacts } from "../src/SavedArtefacts";
@@ -41,20 +39,6 @@ const directReimport: AssetRecipe = {
         packagePath: beacon.asset.identity, settingsSchema: "sarga.unreal.asset-import",
     },
 };
-
-test("renders the Pipelines stage legend with keyboard focus and the active theme's colors", () => {
-    const markup = pipelineDocument("run-panel-test");
-    for (const role of ["waiting", "running", "succeeded", "reused", "failed", "blocked", "cancelled"]) {
-        assert.ok(markup.includes(`.${role}{color:`));
-        assert.ok(markup.includes(`${role}:[`));
-    }
-    assert.ok(markup.includes("forced-colors:active"));
-    assert.ok(markup.includes("--vscode-focusBorder"));
-    assert.ok(markup.includes('aria-label="Stage status legend"'));
-    const inline = markup.match(/<script nonce="run-panel-test">([\s\S]+)<\/script>/u)?.[1];
-    assert.ok(inline);
-    assert.doesNotThrow(() => new Script(inline));
-});
 
 test("admits only literal loopback Presentation view grants with an allocated port", () => {
     const arrival = presentationResource("http://127.0.0.1:49162/presentation/playback/arrival-lease");

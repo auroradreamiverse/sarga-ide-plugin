@@ -2,31 +2,21 @@ import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
-import { chooseDialogButton, chooseQuickPickItem } from "./WorkbenchSelection";
-import { verifyBlenderRun } from "./verifyBlenderRun";
+import { chooseQuickPickItem } from "./WorkbenchSelection";
+import { verifySavedBandConfiguration } from "./verifySavedBandConfiguration";
 import { verifyDeliveryRoundTrip } from "./verifyDeliveryRoundTrip";
 
 export async function verifyCreativeWorkflow(root: vscode.Uri, portFile: string): Promise<void> {
-    await selectTarget(root, portFile, ":lotus-ring · main");
-    await verifyPipeline(root, portFile);
     await selectTarget(root, portFile, ":lotus-ring-production · storyboards");
     await verifyStoryboard(root, portFile);
     await selectTarget(root, portFile, ":lotus-ring · component-band");
-    await verifyBlenderRun(root, portFile);
+    await verifySavedBandConfiguration(root, portFile);
     await verifyDeliveryRoundTrip(root, join(root.fsPath, "lotus-ring"), portFile);
 }
 
 async function selectTarget(root: vscode.Uri, portFile: string, target: string): Promise<void> {
     const select = chooseQuickPickItem(portFile, "Sarga target", target);
     await Promise.all([select, vscode.commands.executeCommand("sarga.selectTarget", root)]);
-}
-
-async function verifyPipeline(root: vscode.Uri, portFile: string): Promise<void> {
-    const review = vscode.commands.executeCommand("sarga.viewPipeline", root);
-    await chooseQuickPickItem(portFile, "Sarga Pipelines", ":lotus-m1-studio-assets");
-    await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-    await review;
-    await expectWebviews(labels => labels.some(title => /studio.assets/i.test(title)), "the LotusRing pipeline");
 }
 
 async function verifyStoryboard(root: vscode.Uri, portFile: string): Promise<void> {

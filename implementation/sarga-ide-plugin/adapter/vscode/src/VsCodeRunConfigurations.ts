@@ -48,7 +48,6 @@ export class VsCodeRunConfigurations implements vscode.DebugConfigurationProvide
                     if (!this.belongsToFolder(entry.reference)) this.temporary.delete(id);
                 }
             }),
-            this.requests.command("sarga.runEntry", () => this.chooseAndLaunch("run")),
             this.requests.command("sarga.debugEntry", () => this.chooseAndLaunch("debug")),
             this.requests.command("sarga.saveRunConfiguration", () => this.save()),
             this.requests.command("sarga.runSavedConfiguration", () => this.openSaved()),

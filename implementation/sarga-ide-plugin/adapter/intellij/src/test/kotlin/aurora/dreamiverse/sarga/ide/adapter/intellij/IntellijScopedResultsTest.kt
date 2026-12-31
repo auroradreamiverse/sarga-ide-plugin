@@ -14,7 +14,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineReceiptLineage
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
@@ -913,48 +912,6 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
                 interact { scoped.contextual("results.inspect", scope, resultCandidate(receipt.ref)) }
                 assertEquals("Preview capabilities", window.contentManager.selectedContent?.displayName)
                 assertEquals(wireJson.toJson(projected), selectedText(window))
-            }
-        }
-
-    fun testPipelineLineageCanOpenItsExactPreviouslyPublishedChildReceipt() =
-        withSavedCourseImport { _, receipt ->
-            val id = checkNotNull(receipt.ref.receiptId)
-            val lineage = PipelineReceiptLineage("blender-import", "content", receipt.ref, receipt.dependencyReceiptIds)
-            val full = interact { requests.query<ArtefactView>(receipt.ref, SargaWorkflowServer::artefact) }
-            withResultsWindow { window ->
-                select("Open Pipeline Stage Receipt") { labels ->
-                    assertEquals(1, labels.size)
-                    labels.single().also { label ->
-                        assertTrue(label.contains(id))
-                        assertTrue(label.contains(receipt.ref.identity))
-                    }
-                }
-                interact {
-                    IntellijArtefactProjection(
-                        requests,
-                        project.service(),
-                    ).openPipelineReceipt(listOf(lineage))
-                }
-                assertEquals("content", window.contentManager.selectedContent?.displayName)
-                assertEquals(IntellijEvidenceViews.describeReceipt(full), selectedText(window))
-            }
-        }
-
-    fun testDecliningThePipelineChildReceiptKeepsTheOriginalResultsSelected() =
-        withSavedCourseImport { _, receipt ->
-            val lineage = PipelineReceiptLineage("blender-import", "content", receipt.ref, receipt.dependencyReceiptIds)
-            withResultsWindow { window ->
-                interact { scoped.present("Retained Course assets", listOf(receipt)) }
-                val original = checkNotNull(window.contentManager.selectedContent)
-                select("Open Pipeline Stage Receipt", exit = DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
-                interact {
-                    IntellijArtefactProjection(
-                        requests,
-                        project.service(),
-                    ).openPipelineReceipt(listOf(lineage))
-                }
-                assertSame(original, window.contentManager.selectedContent)
-                assertEquals(listOf(receipt.ref), displayedRefs(window))
             }
         }
 

@@ -136,15 +136,17 @@ internal class IntellijScopedResults(
         val title =
             view.metadata["nativeKind"] ?: if (view.reconstructed) "Reconstructed Artefact" else "Saved Artefact"
         views.show(title, IntellijEvidenceViews.describeReceipt(view))
-        val refs =
-            if (inventory.isEmpty()) {
-                view.ref.target
-                    ?.let { readSavedArtefacts(requests, it).map(ArtefactView::ref) }
-                    .orEmpty()
-            } else {
-                inventory.map(ArtefactView::ref)
-            }
-        if (view.ref.receiptId != null) projection.open(view, refs)
+        if (view.ref.receiptId != null) {
+            val refs =
+                if (inventory.isEmpty()) {
+                    view.ref.target
+                        ?.let { readSavedArtefacts(requests, it).map(ArtefactView::ref) }
+                        .orEmpty()
+                } else {
+                    inventory.map(ArtefactView::ref)
+                }
+            projection.open(view, refs)
+        }
     }
 
     private suspend fun resultContext(ref: ArtefactRef): IntellijActionContext =

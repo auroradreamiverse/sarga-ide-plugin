@@ -1,6 +1,7 @@
-import type { PipelineRun } from "./CreativeProtocol";
+import type { PipelineRun, SharedRunGraph } from "./CreativeProtocol";
+import * as vscode from "vscode";
 import { isDeepStrictEqual } from "node:util";
-import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
+import { BuildHierarchyKind, buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
 import type { ArtefactRef, OperationProgress } from "./SargaProtocol";
 import { VsCodeRunProgress, isRunProgressAction, type BuildResultActions } from "./VsCodeRunProgress";
 import { cacheSummary, warmCache } from "./VsCodeBuildItemReviewView";
@@ -23,12 +24,17 @@ export interface AuthoredStageMenu {
     readonly dispose: () => void;
 }
 
+export type RunObserver = (
+    review: BuildItemReview, previous: SharedRunGraph | undefined, receive: (snapshot: SharedRunGraph) => void,
+    token: vscode.CancellationToken,
+) => Promise<void>;
+
 export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildItemReviewQuery,
     load: (query: BuildItemReviewQuery) => Promise<BuildItemReview>,
     measurements: (binding: BuildItemReview["measurements"][number]) => Promise<BuildMeasurementSet>,
     run: (review: BuildItemReview, scope: string | undefined, observe: AuthoredRunUpdates) => Promise<AuthoredRunOutcome | void>,
     resultActions?: BuildResultActions,
-    stageMenu?: AuthoredStageMenu): Promise<void> {
+    stageMenu?: AuthoredStageMenu, observeRun?: RunObserver): Promise<void> {
     let review = await load(query);
     let choices = await Promise.all(review.measurements.map(measurements));
     let message = "";
@@ -37,6 +43,9 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
     const progress = new VsCodeRunProgress(resultActions, "Run", stage => stageMenu?.context(stage, review));
     let busy = false;
     let closed = false;
+    let observation: SharedRunGraph | undefined;
+    let observer: vscode.CancellationTokenSource | undefined;
+    let observationVisible = false;
     const script = `document.addEventListener("change", event => {
         if (event.target.matches("select[data-input]")) {
             host.postMessage({ action: "input:" + event.target.dataset.input + ":" + event.target.value });
@@ -46,12 +55,43 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
     });`;
     const panel = views.presentationPanel("Sarga Run", render(), [], true, event => {
         if (isRunProgressAction(event)) void progress.select(event, update);
-        else if (!busy) void select(event);
+        else if (event === "detach-run") observer?.cancel();
+        else if (event === "observe-run" && !busy) void attach();
+        else if (!busy && !observer) void select(event);
     }, script);
-    panel.onDidDispose(() => { closed = true; stageMenu?.dispose(); });
+    panel.onDidDispose(() => { closed = true; observer?.cancel(); stageMenu?.dispose(); });
     const update = () => {
         if (!closed) views.updatePresentationPanel(panel, "Sarga Run", render(), [], true, script);
     };
+
+    function canObserve(): boolean {
+        return !!observeRun && !!(review.placement || review.item.kind === BuildHierarchyKind.Pipeline);
+    }
+
+    async function attach(): Promise<void> {
+        if (!observeRun || !canObserve() || observer) return;
+        const lifetime = new vscode.CancellationTokenSource();
+        observer = lifetime;
+        message = "";
+        update();
+        try {
+            await observeRun(review, observation, snapshot => {
+                if (closed || observer !== lifetime || lifetime.token.isCancellationRequested) return;
+                if (observation?.runId === snapshot.runId && observation.lastSequence > snapshot.lastSequence) return;
+                if (!observationVisible || observation?.runId !== snapshot.runId) progress.reset();
+                observation = snapshot;
+                observationVisible = true;
+                progress.showShared(snapshot);
+                update();
+            }, lifetime.token);
+        } catch (failure) {
+            if (!(failure instanceof vscode.CancellationError)) message = failure instanceof Error ? failure.message : String(failure);
+        } finally {
+            observer = undefined;
+            lifetime.dispose();
+            update();
+        }
+    }
 
     async function select(event: string): Promise<void> {
         if (event === "cache:warm" || (event === "cache:cold" && review.refreshScope)) {
@@ -80,6 +120,7 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
                     cold = cold && !!review.refreshScope;
                     message = "The authored inputs changed. Review the current selection.";
                 } else if (!closed) {
+                    observationVisible = false;
                     progress.reset();
                     result = await run(current, cold ? current.refreshScope : undefined, {
                         authored: event => { progress.report(event); update(); },
@@ -124,7 +165,9 @@ label{display:block;margin:.7rem 0}label small{display:block;margin-bottom:.6rem
 select{font:inherit;margin-inline:.5rem;padding:.35rem;color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background);
 border:1px solid var(--vscode-dropdown-border)}button:disabled{opacity:.55}[role=status]{color:var(--vscode-errorForeground)}
 </style><header><div><small>${escapeHtml(buildItemLabels[review.item.kind] + " · " + identity)}</small><h1>Run</h1></div>
-<button data-action="run"${busy || review.diagnostics.length ? " disabled" : ""}>Run</button></header>
+<div>${canObserve() ? observer ? '<button data-action="detach-run">Detach</button>'
+    : '<button data-action="observe-run">Observe Run</button>' : ""}
+<button data-action="run"${busy || observer || review.diagnostics.length ? " disabled" : ""}>Run</button></div></header>
 <label>Cache<select data-cache${busy || !review.refreshScope ? " disabled" : ""}>
 <option value="warm"${cold ? "" : " selected"}>${warmCache}</option>
 <option value="cold"${cold ? " selected" : ""}${review.refreshScope ? "" : " disabled"}>Cold · Refresh</option>
@@ -132,6 +175,7 @@ border:1px solid var(--vscode-dropdown-border)}button:disabled{opacity:.55}[role
 ${fields ? `<section><h2>Measurement inputs</h2>${fields}</section>` : ""}
 <article aria-label="Run inputs">${detail.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</article>
 ${progress.render()}
+${observationVisible && observation?.exit ? `<p>Observed exit ${observation.exit.exitCode} · ${observation.exit.elapsedMillis} ms</p>` : ""}
 ${results ? `<section aria-label="CLI-reported outputs">${results.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}
 ${problems.length ? `<section role="status">${problems.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}`;
     }

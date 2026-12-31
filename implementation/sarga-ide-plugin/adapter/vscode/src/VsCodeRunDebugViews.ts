@@ -1,4 +1,4 @@
-import type { PipelineRun } from "./CreativeProtocol";
+import type { PipelineRun, SharedRunCatalogue, SharedRunGraph, SharedRunRecord } from "./CreativeProtocol";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
@@ -87,9 +87,7 @@ export class VsCodeRunDebugViews {
 
     bind(): vscode.Disposable[] {
         return [
-            this.requests.command("sarga.buildAndRun", location => this.buildAndRun(location, false)),
-            this.requests.command("sarga.runExisting", location => this.runExisting(location)),
-            this.requests.command("sarga.debugGame", location => this.buildAndRun(location, true)),
+            this.requests.command("sarga.debugGame", location => this.debugGame(location)),
             this.requests.command("sarga.attachRuntime", () => this.attach()),
             this.requests.command("sarga.stopRun", () => this.stop()),
             this.requests.command("sarga.rerun", () => this.rerun()),
@@ -399,11 +397,35 @@ export class VsCodeRunDebugViews {
             binding => this.requests.read<BuildMeasurementSet>("sarga/project/measurements", binding.query),
             (review, scope, observe) => review.publicRun
                 ? this.startAuthoredRun(review, scope, observe.authored) : invoke(review, observe.pipeline),
-            this.buildResults, menu);
+            this.buildResults, menu,
+            (review, previous, receive, token) => this.observePipelineRun(review, previous, receive, token));
         } catch (failure) {
             menu?.dispose();
             throw failure;
         }
+    }
+
+    private async observePipelineRun(review: BuildItemReview, previous: SharedRunGraph | undefined,
+        receive: (snapshot: SharedRunGraph) => void, token: vscode.CancellationToken): Promise<void> {
+        const target = review.query.target;
+        const selector = review.placement?.pipeline.selector ?? review.item.selector;
+        const catalogue = await this.requests.read<SharedRunCatalogue>("sarga/pipelines/listRuns", target);
+        const choices = catalogue.items.filter(item => item.target === selector);
+        if (!choices.length) throw new Error("Sarga reports no live Run for this pipeline.");
+        const chosen = (await vscode.window.showQuickPick(choices.map(run => ({
+            label: run.target, description: run.runId, detail: run.startedAt, run,
+        })), { title: "Observe Sarga Run" }, token))?.run;
+        if (!chosen || token.isCancellationRequested) return;
+        const carried = previous?.runId === chosen.runId && isDeepStrictEqual(previous.scope, catalogue.scope) ? previous : undefined;
+        const read = (record?: SharedRunRecord) => {
+            const graph = record?.graph;
+            if (graph && graph.runId === chosen.runId && isDeepStrictEqual(graph.scope, catalogue.scope) &&
+                !token.isCancellationRequested) receive(graph);
+        };
+        const result = await this.requests.run<SharedRunRecord>("sarga/pipelines/observeRun", {
+            target, scope: catalogue.scope, runId: chosen.runId, afterSequence: carried?.lastSequence ?? 0, previousGraph: carried,
+        }, "Observe Sarga Run", update => read(update.snapshot), token);
+        read(result);
     }
 
     private async startAuthoredRun(review: BuildItemReview, refreshScope: string | undefined,
@@ -546,16 +568,16 @@ export class VsCodeRunDebugViews {
         return Object.fromEntries(inputs);
     }
 
-    private async buildAndRun(location: unknown, debug: boolean): Promise<void> {
+    private async debugGame(location: unknown): Promise<void> {
         const target = await this.projects.activeTarget(location);
         if (!target) return;
-        const mode = debug ? await this.pickDebugStartup() : undefined;
-        if (debug && !mode) return;
+        const mode = await this.pickDebugStartup();
+        if (!mode) return;
         if (mode?.action === "debug.launch") {
             await this.buildForDebug(target);
             return;
         }
-        const destination = await this.destination(target, undefined, debug);
+        const destination = await this.destination(target, undefined, true);
         if (!destination) return;
         const build = nativeBuildDestination(destination) || destination.launchFormats.length
             ? await this.chooseBuild(target, destination)
@@ -567,19 +589,11 @@ export class VsCodeRunDebugViews {
         if (!inputs) return;
         const launch = await this.launchRequest(target, destination, inputs, undefined, build.declaredAction);
         if (!launch) return;
-        if (debug) {
-            const role = launch.roles[0];
-            if (!role) return;
-            const debugGrant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
-                "Attach after startup", `${target.target} · ${destination.id} · ${role}`);
-            if (!debugGrant) return;
-            await this.attachAfterStartup({ build, launch, debugGrant }, role);
-        } else {
-            const selection: BuildRunRequest = { build, launch };
-            const session = await this.requests.run<RunSession>("sarga/run/buildAndRun", selection, "Building and running Sarga",
-                update => this.observe(update));
-            this.record(session);
-        }
+        const role = launch.roles[0];
+        if (!role) return;
+        const debugGrant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
+            "Attach after startup", `${target.target} · ${destination.id} · ${role}`);
+        if (debugGrant) await this.attachAfterStartup({ build, launch, debugGrant }, role);
     }
 
     pickDebugStartup() {
@@ -664,12 +678,6 @@ export class VsCodeRunDebugViews {
                 }
             });
         });
-    }
-
-    private async runExisting(location: unknown): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        if (!target) return;
-        await this.launchSaved(target);
     }
 
     private async launchSaved(target: TargetRef, invocation?: ContextualActionInvocation): Promise<void> {

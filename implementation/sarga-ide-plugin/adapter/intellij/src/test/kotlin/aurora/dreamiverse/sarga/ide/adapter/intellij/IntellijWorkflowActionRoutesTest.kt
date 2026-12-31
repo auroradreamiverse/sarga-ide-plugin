@@ -36,11 +36,13 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
         assertNotNull(actions.getAction("Sarga.SidebarActions"))
     }
 
-    fun testRunFromActionRegistryOpensTheDefaultDesktopDestination() =
-        withCourse(useRunFixture = true) { course, _ ->
-            val destinations = dismissPicker("Sarga.BuildAndRun", course.file, "Sarga Run Destination") { it.first() }
-            assertTrue(destinations.first().startsWith("desktop-packaged ·"))
+    fun testOnlyScopedRunAndPipelineActionsRemainRegistered() {
+        val actions = ActionManager.getInstance()
+        for (id in listOf("BuildAndRun", "LaunchSaved", "Results", "Artefact", "Pipeline", "RunPipeline")) {
+            assertNull(actions.getAction("Sarga.$id"))
         }
+        assertNotNull(actions.getAction("Sarga.SidebarActions"))
+    }
 
     fun testDebugFromActionRegistryReviewsStartupModeBeforeAnyBuildOrLaunch() =
         withCourse { course, _ ->
@@ -48,42 +50,10 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
             assertEquals(listOf("Stop before game starts", "Attach after startup"), modes)
         }
 
-    fun testLaunchSavedDoesNotTreatAProjectDescriptorAsALaunchableBuild() =
-        withCourse { course, _ ->
-            val outputs = interact { readSavedArtefacts(requests, course.target) }
-            assertTrue(outputs.isNotEmpty())
-            assertTrue(
-                outputs.none {
-                    it.ref.launch != null ||
-                        (it.ref.receiptId == null && it.ref.format in setOf("jar", "splan"))
-                },
-            )
-            val error = declineDialog("Sarga.LaunchSaved", course.file)
-            assertEquals("Build a launchable Sarga archive first.", error)
-        }
-
     fun testAttachStopRerunAndCaptureWithNoManagedRoleStayInTheRolePicker() =
         withCourse { course, _ ->
             for (id in listOf("Sarga.Attach", "Sarga.Stop", "Sarga.Rerun")) {
                 assertEquals(id, "Sarga returned no eligible selections.", declineDialog(id, course.file))
-            }
-        }
-
-    fun testSavedArtefactsFromRegistryPreserveTheSelectedReceiptIdAndDigest() =
-        withCourse { course, _ ->
-            val descriptor = course.descriptor()
-            val saved =
-                dismissPicker("Sarga.Artefact", course.file, "Saved Artefact") { rows ->
-                    rows.single { it.contains(checkNotNull(descriptor.receiptId)) }
-                }
-            assertTrue(saved.any { it.contains(checkNotNull(descriptor.receiptId)) })
-        }
-
-    fun testPipelineExaminationAndExecutionAskForDiscoveryBeforeResolvingAnyStages() =
-        withCourse { course, _ ->
-            for (id in listOf("Sarga.Pipeline", "Sarga.RunPipeline")) {
-                val prompt = declineDialog(id, course.file)
-                assertEquals("Discover the SDK pipelines for ${course.target.target}?", prompt)
             }
         }
 

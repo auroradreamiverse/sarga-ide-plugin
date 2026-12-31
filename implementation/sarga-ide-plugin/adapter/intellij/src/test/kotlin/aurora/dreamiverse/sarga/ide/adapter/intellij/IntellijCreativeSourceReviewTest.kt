@@ -189,31 +189,37 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
             assertEquals(setOf(expected), visible(window))
         }
 
-    fun testSavedArtefactPickerReopensTheExactReceiptAndShowsRecordedInputDigests() =
+    fun testScopedResultInspectionReopensTheExactReceiptAndShowsRecordedInputDigests() =
         withCourse { course, window ->
             val asset = course.asset()
-            select("Saved Artefact") { labels -> labels.single { it.contains(checkNotNull(asset.ref.receiptId)) } }
             select("Inspect Saved SDK Receipt", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
                 labels.single { it == "Native inventory" }
             }
-            interact { creative.artefact(course.file) }
+            interact {
+                val target = checkNotNull(asset.ref.target)
+                val scope = IntellijActionScope(target.workspace, null, null, target.module, target)
+                val choice =
+                    IntellijActionCandidate(
+                        "Inspect",
+                        target,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        false,
+                        null,
+                        null,
+                        IntellijEvidenceChoice(asset.ref, null, null, null, null, null, null, null, null, null),
+                        null,
+                        null,
+                    )
+                project.service<IntellijScopedResults>().contextual("results.inspect", scope, choice)
+            }
             val selected = checkNotNull(window.contentManager.selectedContent)
             val text = detail(window, selected.displayName)
             assertTrue(text.contains(asset.ref.identity))
             for (id in asset.dependencyReceiptIds) assertTrue(text.contains(id))
-        }
-
-    fun testCancellingSavedArtefactPickerPreservesTheCurrentResultsView() =
-        withCourse { course, window ->
-            val asset = course.asset()
-            val old = window.contentManager.selectedContent
-            select("Saved Artefact", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                labels.single {
-                    it.contains(checkNotNull(asset.ref.receiptId))
-                }
-            }
-            interact { creative.artefact(course.file) }
-            assertSame(old, window.contentManager.selectedContent)
         }
 
     fun testSavedPipelineResultOpensTheExplicitlySelectedProducingSource() =
@@ -278,13 +284,13 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
             assertEquals(Files.readString(definition), checkNotNull(editor.selectedTextEditor).document.text)
         }
 
-    fun testStandaloneResultsReadsTheWholeSelectedProject() =
+    fun testScopedResultsReadsTheSelectedWorkspace() =
         withCourse { course, window ->
             val owner = course.target.workspace
             val results = project.service<IntellijScopedResults>()
             val expected = interact { results.projectReceipts(owner) }.items.map { it.ref }.toSet()
             assertTrue(expected.isNotEmpty())
-            interact { project.service<IntellijCreativeViews>().results(course.file) }
+            interact { results.workspace(owner, null) }
             assertEquals("Sarga Project Results", window.contentManager.selectedContent?.displayName)
             assertEquals(expected, visible(window))
         }
