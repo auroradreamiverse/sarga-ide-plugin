@@ -187,6 +187,39 @@ test("validates and reads back the user Java home without writing project settin
     }
 });
 
+test("reviews multiple module formatting changes together and refuses a stale buffer", async () => {
+    const { VsCodeModuleFormatting } = require("../src/VsCodeModuleFormatting") as typeof import("../src/VsCodeModuleFormatting");
+    const active = project(target("lotus-ring"));
+    const edit = { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 2 } }, newText: "" };
+    const fixtures = ["Band.sarga", "Studio.sarga"].map(name => Utils.joinPath(root, name));
+    const contents = ["  val band = 2", "  val studio = 2"];
+    const folders = ["ring", "studio"].map(name => Utils.joinPath(root, name));
+    const formatting = new VsCodeModuleFormatting({ projectFor: async () => ({
+        root: active.workspace.root, project: active, diagnostics: [], needsImport: false,
+    }) }, {
+        command: editor.commands.registerCommand,
+        async read<T>(method: string, input: unknown): Promise<T> {
+            assert.equal(method, "sarga/authoring/formatModules");
+            assert.deepEqual(input, { workspace: active.workspace, all: false, folders: folders.map(folder => folder.toString()) });
+            return { workspace: active.workspace, issues: [], files: fixtures.map((uri, index) => ({
+                uri: uri.toString(), digest: createHash("sha256").update(contents[index]).digest("hex"), edits: [edit],
+            })) } as T;
+        },
+    });
+    try {
+        for (const [index, uri] of fixtures.entries()) await editor.workspace.fs.writeFile(uri, Buffer.from(contents[index]));
+        const pending = formatting.format(folders, false, "Format Selected Modules");
+        await chooseDialogButton(local, "Review Format Selected Modules", "Apply");
+        await pending;
+        for (const [index, uri] of fixtures.entries()) {
+            assert.equal((await editor.workspace.openTextDocument(uri)).getText(), contents[index].trimStart());
+        }
+        await assert.rejects(formatting.format(folders, false, "Format Selected Modules"), /selected Sarga source changed/u);
+    } finally {
+        for (const uri of fixtures) await editor.workspace.fs.delete(uri);
+    }
+});
+
 test("exposes Run through scoped project actions after removing the legacy launchers", () => {
     const manifest = require("../../package.json") as {
         contributes: { commands: readonly { command: string }[]; menus: Record<string, readonly { command: string }[]> };

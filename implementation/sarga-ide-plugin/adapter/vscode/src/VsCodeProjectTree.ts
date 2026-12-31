@@ -222,6 +222,14 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         return this.activeProject?.workspace;
     }
 
+    get declaredFolderPaths(): { roots: string[]; modules: string[] } {
+        const snapshots = [...this.projects.values()].flatMap(({ change }) => change.project ? [change.project] : []);
+        return {
+            roots: snapshots.map(project => normalizedFolderPath(project.workspace.root)),
+            modules: snapshots.flatMap(project => Object.values(project.declaredModules ?? {}).map(normalizedFolderPath)),
+        };
+    }
+
     choices(): readonly { root: string; label: string; path: string }[] {
         return [...this.projects].map(([root, { item }]) => ({
             root, label: typeof item.label === "string" ? item.label : item.label?.label ?? root,
@@ -725,4 +733,8 @@ export function sameTreeTarget(left: TargetRef, right: TargetRef): boolean {
 
 function storyboardLabel(value: string): string {
     return value.split(/[-_]/u).map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+}
+
+function normalizedFolderPath(uri: string): string {
+    return vscode.Uri.parse(uri).path.replace(/\/$/u, "");
 }

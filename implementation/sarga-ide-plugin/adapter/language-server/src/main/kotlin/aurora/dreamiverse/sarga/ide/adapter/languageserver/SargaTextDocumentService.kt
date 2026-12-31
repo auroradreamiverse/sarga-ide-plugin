@@ -343,6 +343,12 @@ internal class SargaTextDocumentService(
             )?.let { mapping.workspaceEdit(it.changes, document) }
         }
 
+    fun formatModules(request: FormatModulesRequest) =
+        CompletableFutures.computeAsync(executor) { cancelled ->
+            val formatter = WorkspaceModuleFormatting(workspaces, documents, authoring)
+            formatter.preview(request, cancelled::checkCanceled)
+        }
+
     override fun formatting(params: DocumentFormattingParams): CompletableFuture<List<TextEdit>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val options = gson.toJson(params.options)

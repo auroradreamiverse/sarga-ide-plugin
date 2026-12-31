@@ -40,6 +40,9 @@ internal class SargaAuthoringRequests(
             }
         }
 
+    @JsonRequest("authoring/formatModules")
+    fun formatModules(request: FormatModulesRequest) = documents.formatModules(request)
+
     private fun <T> missing(): WorkflowReply<T> =
         reply(workspaceFailure("authoring.edit-stale", "Open the current document and review the edit again."))
 

@@ -18,6 +18,7 @@ import { VsCodeActionPreparation } from "./VsCodeActionPreparation";
 import { VsCodeRunConfigurations } from "./VsCodeRunConfigurations";
 import { VsCodeTesting } from "./VsCodeTesting";
 import { VsCodeSettings } from "./VsCodeSettings";
+import { VsCodeModuleFormatting } from "./VsCodeModuleFormatting";
 import { VsCodePresentationActivation } from "./VsCodePresentationActivation";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import type { ActionContextResult, ContextualActionCandidate } from "./ActionContextProtocol";
@@ -41,6 +42,7 @@ export class VsCodeAdapter {
     private readonly presentation: VsCodePresentationActivation;
     private readonly views = new ReadOnlyViews();
     private readonly settings: VsCodeSettings;
+    private readonly moduleFormatting: VsCodeModuleFormatting;
     private readonly bindings: vscode.Disposable[] = [];
     private stopping?: Promise<void>;
 
@@ -50,6 +52,7 @@ export class VsCodeAdapter {
         const requests = new SargaRequests(this.source.client, this.output);
         this.projects = new VsCodeProjectActions(this.source, requests);
         this.settings = new VsCodeSettings(this.views, requests);
+        this.moduleFormatting = new VsCodeModuleFormatting(this.source, requests);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
         const resultActions = this.buildResultActions(requests);
         this.execution = new VsCodeRunDebugViews(context, requests, this.output, this.views, undefined, resultActions);
@@ -75,6 +78,7 @@ export class VsCodeAdapter {
         this.bindings.push(
             this.tree, this.testing, this.newProject, this.newProject.bind(), this.newModule,
             vscode.commands.registerCommand("sarga.settings", () => this.settings.open(this.tree.activeProject)),
+            ...this.moduleFormatting.bind(this.tree),
             this.tree.onDidChangeTreeData(item => {
                 if (!item || item.kind === "project") this.settings.select(this.tree.activeProject);
             }),

@@ -30,6 +30,15 @@
 
     <actions>
         <group id="Sarga.SidebarActions" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaSidebarMenu" popup="false"/>
+        <action id="Sarga.FormatModule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaModuleFormatAction" text="Format Module">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+        <action id="Sarga.FormatSelectedModules" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaModuleFormatAction" text="Format Selected Modules">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+        <action id="Sarga.FormatAllModules" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaModuleFormatAction" text="Format All Modules">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
         <action id="Sarga.Attach" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Attach to Sarga Run"/>
         <action id="Sarga.Stop" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Stop Sarga Run"/>
         <action id="Sarga.Rerun" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Rerun Sarga Role"/>

@@ -127,6 +127,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/actions/context")
     fun actionContext(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/authoring/formatModules")
+    fun formatModules(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/authoring/editContext")
     fun authoringEditContext(request: JsonElement): CompletableFuture<JsonObject>
 
