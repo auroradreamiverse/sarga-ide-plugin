@@ -225,25 +225,6 @@ internal class IntellijRunAdmissionTest : IntellijSdkPlatformTestCase() {
         }
     }
 
-    fun testBeforeStartDebugPlanningRejectsABuildThatOnlyPublishesADescriptor() {
-        val course = course()
-        val descriptor = descriptor(course.target)
-        select("Sarga Build Action") { labels -> labels.single { it.startsWith("unreal-generate-course ·") } }
-        var executed = false
-        val reviews =
-            review({ Messages.YES }) {
-                failure("The selected build did not publish a launchable Sarga receipt.") {
-                    selection.buildForDebug(course.target) { request ->
-                        assertEquals("unreal-generate-course", request.action)
-                        executed = true
-                        BuildOutput(request, descriptor, listOf(descriptor), true, emptyList())
-                    }
-                }
-            }
-        assertTrue(executed)
-        assertTrue(reviews.single().contains("unreal-generate-course"))
-    }
-
     fun testConfiguredPreparedEntryUsesTheCurrentSdkActionAndSelectedInputs() {
         val course = course()
         val actionId = checkNotNull(course.candidate.buildAction).id
@@ -265,22 +246,6 @@ internal class IntellijRunAdmissionTest : IntellijSdkPlatformTestCase() {
         assertEquals(course.candidate.entryId, prepared.inputs.entry)
         assertEquals(course.candidate.role, prepared.inputs.role)
         assertEquals(course.target, prepared.target)
-    }
-
-    fun testCancellingBeforeStartBuildSelectionDoesNotCallTheBuildExecutor() {
-        val course = course()
-        select("Sarga Build Action", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            labels.single { it.startsWith("unreal-generate-course ·") }
-        }
-        rejectApprovals {
-            val result =
-                interact {
-                    selection.buildForDebug(course.target) {
-                        error("A dismissed build selection must not execute a build.")
-                    }
-                }
-            assertNull(result)
-        }
     }
 
     fun testCancellingInitialLaunchArgumentsLeavesTheNativeOperationUnsubmitted() {

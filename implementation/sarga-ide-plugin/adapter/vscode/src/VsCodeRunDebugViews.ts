@@ -16,7 +16,6 @@ import {
     LaunchRequest, OperationPhase, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
-import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { openGameBuildView } from "./VsCodeGameBuildView";
 import { showGameRunView } from "./VsCodeGameRunView";
@@ -78,7 +77,6 @@ export class VsCodeRunDebugViews {
     constructor(
         private readonly context: vscode.ExtensionContext,
         private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
-        private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
         private readonly output: vscode.LogOutputChannel,
         private readonly views: ReadOnlyViews,
         private readonly onRunsChanged: (target: TargetRef) => void = () => {},
@@ -89,7 +87,6 @@ export class VsCodeRunDebugViews {
 
     bind(): vscode.Disposable[] {
         return [
-            this.requests.command("sarga.debugGame", location => this.debugGame(location)),
             this.requests.command("sarga.attachRuntime", () => this.attach()),
             this.requests.command("sarga.stopRun", () => this.stop()),
             this.requests.command("sarga.rerun", () => this.rerun()),
@@ -533,23 +530,6 @@ export class VsCodeRunDebugViews {
         return result;
     }
 
-    private async chooseBuild(target: TargetRef, destination?: RunDestination): Promise<BuildRequest | undefined> {
-        const destinationId = destination && nativeBuildDestination(destination) ? destination.id : undefined;
-        const native = await this.buildCatalogue(target, destination);
-        if (destination && !native.length) throw new Error("The selected target has no SDK build action for this launch format.");
-        if (!native.length) return this.buildRequest(target);
-        const options: Array<vscode.QuickPickItem & { action?: BuildAction }> = native.map(buildOption);
-        if (!destination) options.push({ label: "SDK compile command or Gradle task" });
-        const chosen = await vscode.window.showQuickPick(options, { title: "Sarga build action" });
-        if (!chosen) return undefined;
-        const action = chosen.action;
-        if (!action) return this.buildRequest(target);
-        if (!action.roles.length) throw new Error("The SDK did not return a role for this build.");
-        const role = await this.selectLaunchValue(action.roles, "Sarga build role");
-        if (!role) return undefined;
-        return this.reviewDeclaredBuild(target, action, role, destinationId);
-    }
-
     private async buildCatalogue(target: TargetRef, destination?: RunDestination): Promise<readonly BuildAction[]> {
         const destinationId = destination && nativeBuildDestination(destination) ? destination.id : undefined;
         const catalogue = destinationId
@@ -608,52 +588,8 @@ export class VsCodeRunDebugViews {
         return Object.fromEntries(inputs);
     }
 
-    private async debugGame(location: unknown): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        if (!target) return;
-        const mode = await this.pickDebugStartup();
-        if (!mode) return;
-        if (mode?.action === "debug.launch") {
-            await this.buildForDebug(target);
-            return;
-        }
-        const destination = await this.destination(target, undefined, true);
-        if (!destination) return;
-        const build = nativeBuildDestination(destination) || destination.launchFormats.length
-            ? await this.chooseBuild(target, destination)
-            : await this.buildRequest(target, destination);
-        if (!build) return;
-        const inputs = await this.launchInputs(undefined, build.declaredAction, build.declaredAction && {
-            label: build.declaredAction.id, role: build.role, requiresGradlePreparation: false,
-        });
-        if (!inputs) return;
-        const launch = await this.launchRequest(target, destination, inputs, undefined, build.declaredAction);
-        if (!launch) return;
-        const role = launch.roles[0];
-        if (!role) return;
-        const debugGrant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
-            "Attach after startup", `${target.target} · ${destination.id} · ${role}`);
-        if (debugGrant) await this.attachAfterStartup({ build, launch, debugGrant }, role);
-    }
-
     pickDebugStartup() {
         return vscode.window.showQuickPick(debugStartups, { title: "Sarga debugger startup" });
-    }
-
-    private async buildForDebug(target: TargetRef): Promise<void> {
-        const build = await this.chooseBuild(target);
-        if (!build) return;
-        const { primary } = await this.executeBuild(build);
-        if (!primary?.launch) throw new Error("The selected build did not publish a launchable Sarga receipt.");
-        const inputs = await this.launchInputs(primary);
-        const destination = inputs && await this.destination(target, primary, true, inputs);
-        if (!inputs || !destination) return;
-        const launch = await this.launchRequest(target, destination, inputs, primary);
-        if (!launch) return;
-        const detail = `${target.target} · ${destination.id} · ${inputs.role}\n${primary.identity}`;
-        const debugGrant = await reviewGrant(target.workspace, "debug.launch", target.graphFingerprint,
-            "Stop before game starts", detail);
-        if (debugGrant) await this.startConfigurationStop({ build, launch, debugGrant }, inputs.role);
     }
 
     private async startConfigurationStop(request: BuildRunRequest, role: string,

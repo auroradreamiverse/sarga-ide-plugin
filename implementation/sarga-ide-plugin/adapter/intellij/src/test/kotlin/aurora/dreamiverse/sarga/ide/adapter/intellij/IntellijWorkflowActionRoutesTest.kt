@@ -38,17 +38,11 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
 
     fun testOnlyScopedRunAndPipelineActionsRemainRegistered() {
         val actions = ActionManager.getInstance()
-        for (id in listOf("BuildAndRun", "LaunchSaved", "Results", "Artefact", "Pipeline", "RunPipeline")) {
+        for (id in listOf("BuildAndRun", "LaunchSaved", "Results", "Artefact", "Pipeline", "RunPipeline", "Debug")) {
             assertNull(actions.getAction("Sarga.$id"))
         }
         assertNotNull(actions.getAction("Sarga.SidebarActions"))
     }
-
-    fun testDebugFromActionRegistryReviewsStartupModeBeforeAnyBuildOrLaunch() =
-        withCourse { course, _ ->
-            val modes = dismissPicker("Sarga.Debug", course.file, "Sarga Debugger Startup") { it.first() }
-            assertEquals(listOf("Stop before game starts", "Attach after startup"), modes)
-        }
 
     fun testAttachStopRerunAndCaptureWithNoManagedRoleStayInTheRolePicker() =
         withCourse { course, _ ->
@@ -122,20 +116,6 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
         } finally {
             TestDialogManager.setTestDialog(prior)
         }
-    }
-
-    private fun dismissPicker(
-        id: String,
-        file: VirtualFile,
-        title: String,
-        pick: (List<String>) -> String,
-    ): List<String> {
-        val options = CompletableDeferred<List<String>>()
-        select(title, exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            pick(labels).also { options.complete(labels) }
-        }
-        fire(id, file)
-        return interact(20_000) { options.await() }
     }
 
     private fun fire(

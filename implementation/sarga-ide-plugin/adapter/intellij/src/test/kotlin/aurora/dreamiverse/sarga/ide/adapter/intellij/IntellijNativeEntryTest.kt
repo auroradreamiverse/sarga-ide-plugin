@@ -4,16 +4,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
-import com.intellij.codeInsight.daemon.LineMarkerInfo
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.Location
 import com.intellij.execution.PsiLocation
 import com.intellij.execution.RunManager
-import com.intellij.execution.actions.ConfigurationContext
 import com.intellij.execution.executors.DefaultDebugExecutor
 import com.intellij.execution.executors.DefaultRunExecutor
 import com.intellij.execution.runners.ProgramRunner
-import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
@@ -29,125 +26,22 @@ import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
-import com.intellij.psi.PsiManager
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.jdom.Element
 import java.awt.GraphicsEnvironment
-import java.awt.event.MouseEvent
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
 internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
-    fun testGutterAndNativeRunnerBindTheSdkAuthoredCourseEntry() =
-        withCourse { _, file, editor ->
-            val entries = awaitEntries(file, editor)
-            val offered = entries.single { !it.debug && it.entry.entry == ":course-play" }
-            assertTrue(
-                entries.any { it.debug && it.entry.entry == ":course-play" && it.entry.role == offered.entry.role },
-            )
-            assertNotNull(offered.entry.role)
-            val offset = checkNotNull(offered.entry.source).range.start
-            editor.caretModel.moveToOffset(offset)
-            val psi = checkNotNull(PsiManager.getInstance(project).findFile(file))
-            val provider = IntellijRunLineMarkers()
-            val icons = ArrayList<LineMarkerInfo<*>>()
-            provider.collectSlowLineMarkers(listOf(psi), icons)
-            assertTrue(icons.any { it.startOffset == offset && it.lineMarkerTooltip == "Run or Debug Sarga Entry" })
-            val context =
-                ConfigurationContext.getFromContext(
-                    SimpleDataContext
-                        .builder()
-                        .add(CommonDataKeys.PROJECT, project)
-                        .add(CommonDataKeys.PSI_ELEMENT, checkNotNull(psi.findElementAt(offset)))
-                        .add(CommonDataKeys.VIRTUAL_FILE, file)
-                        .add(CommonDataKeys.EDITOR, editor)
-                        .build(),
-                )
-            val result = checkNotNull(SargaRunConfigurationProducer().createConfigurationFromContext(context))
-            val configuration = result.configurationSettings.configuration as SargaRunConfiguration
-            assertEquals(
-                offered.entry.source,
-                configuration.options
-                    .selection()
-                    .binding
-                    ?.source,
-            )
-            assertEquals(offered.entry.role, configuration.options.role)
-            assertTrue(ProgramRunner.getRunner(DefaultRunExecutor.EXECUTOR_ID, configuration) is SargaProgramRunner)
-            assertTrue(ProgramRunner.getRunner(DefaultDebugExecutor.EXECUTOR_ID, configuration) is SargaProgramRunner)
-        }
-
-    fun testRunGutterPickerKeepsBothSdkActionsAndCancelsBeforeConfiguringEither() =
-        withCourse { _, file, editor ->
-            val entries = awaitEntries(file, editor)
-            val owner = entries.first { it.entry.entry == ":course-play" }
-            val label = "Run or Debug Sarga Entry"
-            val marker = courseMarker(file, checkNotNull(owner.entry.source).range.start)
-            val observed = CompletableDeferred<List<String>>()
-            select(label, exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                observed.complete(labels)
-                labels.first()
-            }
-            val settingsBefore = RunManager.getInstance(project).allSettings.toSet()
-            clickMarker(marker, editor)
-            val labels = interact { observed.await() }
-            for (entry in entries.filter { it.entry.source?.range == owner.entry.source?.range }) {
-                assertTrue(labels.contains(entry.label))
-            }
-            assertEquals(settingsBefore, RunManager.getInstance(project).allSettings.toSet())
-        }
-
-    fun testRunGutterReportsAnEditedSourceBeforeOfferingAStoredNativeEntry() =
-        withCourse { _, file, editor ->
-            val entry = awaitEntries(file, editor).first { it.entry.entry == ":course-play" }
-            val marker = courseMarker(file, checkNotNull(entry.entry.source).range.start)
-            WriteCommandAction.runWriteCommandAction(
-                project,
-            ) { editor.document.insertString(0, "// Unsaved entry move\n") }
-            val warning = CompletableDeferred<String>()
-            val previous =
-                TestDialogManager.setTestDialog { detail ->
-                    warning.complete(detail)
-                    0
-                }
-            try {
-                clickMarker(marker, editor)
-                assertEquals("Select the current Sarga entry in the editor.", interact { warning.await() })
-            } finally {
-                TestDialogManager.setTestDialog(previous)
-            }
-        }
-
-    fun testNativeGutterNeverReportsAnImmediateFastMarkerOrOneWithoutAnEditorElement() =
-        withCourse { _, file, _ ->
-            val provider = IntellijRunLineMarkers()
-            val source = checkNotNull(PsiManager.getInstance(project).findFile(file))
-            val result = ArrayList<LineMarkerInfo<*>>()
-            assertNull(provider.getLineMarkerInfo(source))
-            provider.collectSlowLineMarkers(emptyList(), result)
-            assertEmpty(result)
-        }
-
-    fun testClickingTheRunGutterCreatesAnExactNativeConfigurationAndCanDismissItsDestination() =
-        withCourse { snapshot, file, editor ->
-            exerciseGutterRun(snapshot, file, editor, debug = false)
-        }
-
-    fun testClickingTheDebugGutterUsesTheNativeDebugRunnerAndCanDismissItsDestination() =
-        withCourse { snapshot, file, editor ->
-            exerciseGutterRun(snapshot, file, editor, debug = true)
-        }
-
     fun testSourceMenuCreatesAnExactNativeConfigurationBeforeItOffersAnyBuild() =
         withCourse { snapshot, file, editor ->
             val owner = snapshot.targets.single { it.ref.target == "course" }.ref
-            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
+            val offered = selectedEntry(file, editor, snapshot.workspace, debug = false)
             val pin = checkNotNull(offered.source)
             val source = IntellijActionSource(editor.document, editor.document.modificationStamp, pin.range)
             val anchor = IntellijActionAnchor(file, null, owner.workspace, source)
@@ -277,24 +171,6 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             assertEquals(before, RunManager.getInstance(project).allSettings.toSet())
         }
 
-    private fun exerciseGutterRun(
-        snapshot: ProjectSnapshot,
-        file: VirtualFile,
-        editor: Editor,
-        debug: Boolean,
-    ) {
-        val offered = awaitEntries(file, editor).single { it.debug == debug && it.entry.entry == ":course-play" }
-        val owner = snapshot.targets.single { it.ref.target == offered.entry.target }.ref
-        val label = "Run or Debug Sarga Entry"
-        val marker = courseMarker(file, checkNotNull(offered.entry.source).range.start)
-        select(label) { labels -> labels.single { it == offered.label } }
-        observeDestinationCancellation(snapshot, owner) { clickMarker(marker, editor) }
-        val saved = nativeSelectedRun()
-        assertEquals(offered.entry, saved.binding)
-        assertEquals(offered.entry.role, saved.role)
-        assertEquals("", saved.destination)
-    }
-
     private fun observeDestinationCancellation(
         snapshot: ProjectSnapshot,
         owner: TargetRef,
@@ -326,33 +202,9 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             .options
             .selection()
 
-    private fun courseMarker(
-        file: VirtualFile,
-        offset: Int,
-    ): LineMarkerInfo<*> {
-        val source = checkNotNull(PsiManager.getInstance(project).findFile(file))
-        val markers = ArrayList<LineMarkerInfo<*>>()
-        IntellijRunLineMarkers().collectSlowLineMarkers(listOf(source), markers)
-        return markers.single { it.startOffset == offset }
-    }
-
-    private fun clickMarker(
-        marker: LineMarkerInfo<*>,
-        editor: Editor,
-    ) {
-        val element = checkNotNull(marker.element)
-        val menu = checkNotNull(marker.navigationHandler)
-        val event = MouseEvent(editor.contentComponent, MouseEvent.MOUSE_CLICKED, 1, 0, 0, 0, 1, false)
-        @Suppress("UNCHECKED_CAST")
-        (menu as com.intellij.codeInsight.daemon.GutterIconNavigationHandler<com.intellij.psi.PsiElement>).navigate(
-            event,
-            element,
-        )
-    }
-
     fun testNamedCourseConfigurationReopensExactSettingsAndReviewsAMovedEntryBeforeBuild() =
         withCourse { studio, file, editor ->
-            val offered = awaitEntries(file, editor).single { it.debug && it.entry.entry == ":course-play" }.entry
+            val offered = selectedEntry(file, editor, studio.workspace, debug = true)
             val pin = checkNotNull(offered.source)
             val target = studio.targets.single { it.ref.target == offered.target }.ref
             val prepared =
@@ -559,97 +411,6 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             }
         }
 
-    fun testAlreadyConfiguredCourseEntryMatchesOnlyItsPinnedSourceAndRole() =
-        withCourse { _, file, editor ->
-            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
-            val offset = checkNotNull(offered.source).range.start
-            editor.caretModel.moveToOffset(offset)
-            val context = sourceContext(file, offset, editor)
-            val producer = SargaRunConfigurationProducer()
-            val result = checkNotNull(producer.createConfigurationFromContext(context))
-            val configuration = result.configurationSettings.configuration as SargaRunConfiguration
-            val binding = checkNotNull(configuration.options.selection().binding)
-            for (entry in listOf(
-                binding,
-                binding.copy(target = "retired-course"),
-                binding.copy(module = ":other-project"),
-                binding.copy(entry = ":alternate-entry"),
-                binding.copy(family = IntellijEntryFamily.PLAN),
-                binding.copy(root = URI("file:///other-sarga-workspace/")),
-                binding.copy(source = null),
-                binding.copy(source = offered.source.copy(uri = URI("file:///different/Course.sarga"))),
-                binding.copy(source = offered.source.copy(range = Range(offset + 1, offset + 1))),
-            )) {
-                configuration.options.bind(entry)
-                assertEquals(entry.label, entry == binding, producer.isConfigurationFromContext(configuration, context))
-            }
-            configuration.options.bind(binding)
-            configuration.options.role = "retired-test-role"
-            assertFalse(producer.isConfigurationFromContext(configuration, context))
-            configuration.options.role = ""
-            assertEquals("client", configuration.options.selection().role)
-            assertFalse(producer.isConfigurationFromContext(configuration, context))
-            configuration.options.entryBinding = null
-            assertFalse(producer.isConfigurationFromContext(configuration, context))
-        }
-
-    fun testProjectViewCanReuseTheOneAuthoredEntryWithoutAnEditorDataKey() =
-        withCourse { _, file, editor ->
-            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
-            val pin = checkNotNull(offered.source)
-            val producer = SargaRunConfigurationProducer()
-            val context = sourceContext(file, pin.range.start)
-            val result = checkNotNull(producer.createConfigurationFromContext(context))
-            val configuration = result.configurationSettings.configuration as SargaRunConfiguration
-            assertEquals(
-                pin,
-                configuration.options
-                    .selection()
-                    .binding
-                    ?.source,
-            )
-            assertTrue(producer.isConfigurationFromContext(configuration, context))
-            val unrelatedPsi = myFixture.addFileToProject("Notes.txt", "Course planning notes")
-            val unrelated =
-                ConfigurationContext.getFromContext(
-                    SimpleDataContext
-                        .builder()
-                        .add(CommonDataKeys.PROJECT, project)
-                        .add(CommonDataKeys.PSI_ELEMENT, unrelatedPsi)
-                        .build(),
-                )
-            assertNull(producer.createConfigurationFromContext(unrelated))
-            assertFalse(producer.isConfigurationFromContext(configuration, unrelated))
-            val absent =
-                ConfigurationContext.getFromContext(
-                    SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).build(),
-                )
-            assertFalse(producer.isConfigurationFromContext(configuration, absent))
-        }
-
-    fun testAnUnrelatedEditorAndAnOffEntryCaretKeepOnlyTheSameSingleSdkChoice() =
-        withCourse { _, file, editor ->
-            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
-            val pin = checkNotNull(offered.source)
-            val producer = SargaRunConfigurationProducer()
-            val factory = EditorFactory.getInstance()
-            val unrelated = factory.createEditor(factory.createDocument("Unrelated project file"), project)
-            try {
-                for (activeEditor in listOf(unrelated, editor)) {
-                    editor.caretModel.moveToOffset(0)
-                    val context = sourceContext(file, pin.range.start, activeEditor)
-                    val result = checkNotNull(producer.createConfigurationFromContext(context))
-                    val configuration = result.configurationSettings.configuration as SargaRunConfiguration
-                    val selected = configuration.options.selection()
-                    assertEquals(pin, selected.binding?.source)
-                    assertEquals(offered.entry, selected.entry)
-                    assertTrue(producer.isConfigurationFromContext(configuration, context))
-                }
-            } finally {
-                factory.releaseEditor(unrelated)
-            }
-        }
-
     fun testContextualRunRejectsAnEditedAnchorBeforeFormingATemporaryConfiguration() =
         withCourse { snapshot, file, editor ->
             val owner = snapshot.targets.single { it.ref.target == "course" }.ref
@@ -734,7 +495,7 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
 
     fun testUnsavedSourceEditAtLaunchApprovalStopsTheAuthoredRunBeforeSdkExecution() =
         withCourse(publishedReceipts = true) { studio, file, editor ->
-            val offered = awaitEntries(file, editor).single { !it.debug && it.entry.entry == ":course-play" }.entry
+            val offered = selectedEntry(file, editor, studio.workspace, debug = false)
             val pin = checkNotNull(offered.source)
             val target = studio.targets.single { it.ref.target == offered.target }.ref
             val prepared =
@@ -801,22 +562,6 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             }
         }
 
-    private fun sourceContext(
-        file: VirtualFile,
-        offset: Int,
-        editor: Editor? = null,
-    ): ConfigurationContext {
-        val psi = checkNotNull(PsiManager.getInstance(project).findFile(file))
-        val data =
-            SimpleDataContext
-                .builder()
-                .add(CommonDataKeys.PROJECT, project)
-                .add(CommonDataKeys.PSI_ELEMENT, checkNotNull(psi.findElementAt(offset)))
-                .add(CommonDataKeys.VIRTUAL_FILE, file)
-        if (editor != null) data.add(CommonDataKeys.EDITOR, editor)
-        return ConfigurationContext.getFromContext(data.build())
-    }
-
     private fun nativeFailure(
         message: String,
         configuration: SargaRunConfiguration,
@@ -859,21 +604,26 @@ internal class IntellijNativeEntryTest : IntellijSdkPlatformTestCase() {
             null,
         )
 
-    private fun awaitEntries(
+    private fun selectedEntry(
         file: VirtualFile,
         editor: Editor,
-    ): List<IntellijGutterEntry> =
-        interact {
-            withTimeout(30_000) {
-                val service = project.service<IntellijEntryGutter>()
-                var entries = emptyList<IntellijGutterEntry>()
-                while (entries.none { it.entry.entry == ":course-play" && it.debug }) {
-                    entries = withContext(Dispatchers.EDT) { service.entries(file, editor.document) }
-                    if (entries.none { it.entry.entry == ":course-play" && it.debug }) delay(70)
-                }
-                entries
-            }
-        }
+        workspace: WorkspaceRef,
+        debug: Boolean,
+    ): IntellijRunEntry {
+        val uri = file.toNioPath().toUri()
+        val subject = IntellijActionSubject(resource = uri)
+        val context = interact { requests.actionContext(IntellijActionSelection(subject, workspace)) }
+        val action = if (debug) "game.debug" else "game.run"
+        val choice =
+            context.actions
+                .single { it.id == action }
+                .candidates
+                .single { it.entryId == ":course-play" && it.diagnostic == null }
+        val span = checkNotNull(choice.nativeEntryLocation)
+        assertEquals(uri, span.uri)
+        val pin = IntellijRunSourcePin.from(uri, editor.document.text, span.range)
+        return checkNotNull(IntellijRunEntry.from(choice, action, pin))
+    }
 
     private fun withCourse(
         publishedReceipts: Boolean = false,

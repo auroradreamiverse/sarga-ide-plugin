@@ -276,17 +276,6 @@ internal class IntellijRunDebugViews(private val project: Project) {
         links.forEach { views.location(console, it) }
     }
 
-    suspend fun debugGame(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        val mode = requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label) ?: return
-        val selection =
-            when (mode) {
-                DebugStartup.STOP_BEFORE_START -> runInputs.buildForDebug(target, ::buildOutput)
-                DebugStartup.ATTACH_AFTER_START -> runInputs.buildAndLaunch(target, managedOnly = true)
-            }
-        selection?.let { debugEntry(it, mode) {} }
-    }
-
     suspend fun debugEntry(
         selection: BuildRunRequest,
         mode: DebugStartup,

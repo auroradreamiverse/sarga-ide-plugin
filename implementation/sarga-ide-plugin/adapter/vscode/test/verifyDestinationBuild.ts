@@ -119,7 +119,7 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
     };
     const output = vscode.window.createOutputChannel("Sarga destination fixture", { log: true });
     const views = new ReadOnlyViews();
-    const execution = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => target }, output, views);
+    const execution = new VsCodeRunDebugViews(context, sdk, output, views);
     const bindings = execution.bind();
     try {
         const game = execution.contextualHandlers().find(([id]) => id === "game.run")?.[1];

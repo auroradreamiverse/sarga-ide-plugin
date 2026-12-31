@@ -3,7 +3,6 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
@@ -57,26 +56,9 @@ internal class IntellijRunSelection(
         return selected
     }
 
-    suspend fun buildForDebug(
-        target: TargetRef,
-        execute: suspend (BuildRequest) -> BuildOutput,
-    ): BuildRunRequest? {
-        val build = IntellijBuildChoices(requests).choose(target) { null } ?: return null
-        val receipt =
-            checkNotNull(execute(build).primary?.takeIf { it.launch != null }) {
-                "The selected build did not publish a launchable Sarga receipt."
-            }
-        return launchInputs(receipt)?.let { inputs ->
-            destination(target, build = receipt, managedOnly = true, entry = inputs.entry, role = inputs.role)?.let {
-                launch(target, it, receipt, inputs = inputs)?.let { request -> BuildRunRequest(build, request) }
-            }
-        }
-    }
-
     suspend fun buildAndLaunch(
         target: TargetRef,
         configured: ConfiguredRun? = null,
-        managedOnly: Boolean = false,
     ): BuildRunRequest? {
         val role = configured?.role?.takeUnless(String::isBlank)
         val entry = configured?.entry?.takeUnless(String::isBlank)
@@ -84,7 +66,6 @@ internal class IntellijRunSelection(
             destination(
                 target,
                 configured?.destination.orEmpty(),
-                managedOnly = managedOnly,
                 entry = entry,
                 role = role,
             )

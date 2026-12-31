@@ -98,12 +98,12 @@ test("exposes Run through scoped project actions after removing the legacy launc
         contributes: { commands: readonly { command: string }[]; menus: Record<string, readonly { command: string }[]> };
     };
     const commands = manifest.contributes.commands.map(command => command.command);
-    for (const id of ["buildAndRun", "runExisting", "runEntry", "runPipeline", "viewPipeline", "inspectArtefact"]) {
+    for (const id of ["buildAndRun", "runExisting", "runEntry", "runPipeline", "viewPipeline", "inspectArtefact", "debugGame", "debugEntry"]) {
         assert.ok(!commands.includes(`sarga.${id}`), id);
     }
     assert.ok(commands.includes("sarga.projectItem.run"));
     for (const scope of ["editor/title", "explorer/context"]) {
-        assert.ok(!manifest.contributes.menus[scope].some(item => item.command === "sarga.projectItem.run"));
+        assert.ok(!(manifest.contributes.menus[scope] ?? []).some(item => /sarga\.projectItem\.(run|debug)/u.test(item.command)));
     }
 });
 
@@ -339,7 +339,7 @@ test("reviews the exact SDK package in Build and requires fresh approval after a
             const output: BuildOutput = { request, primary: { ...packageReceipt }, produced: [packageReceipt], reused: false };
             return output as T;
         },
-    }, { activeTarget: async () => undefined }, log, views, undefined, async (ref, action) => {
+    }, log, views, undefined, async (ref, action) => {
         assert.deepEqual(ref, packageReceipt);
         if (action) resultActions.push(action);
         return [{ id: "run.saved-build", title: "Run Saved Build" }];
@@ -902,7 +902,7 @@ test("keeps native Run and Debug entries scoped and rechecks saved launch settin
         editor.workspace.isTrusted = false;
         assert.deepEqual(await settings.provideDebugConfigurations(studio), []);
         assert.equal(settings.resolveDebugConfiguration(studio, base), undefined);
-        await assert.rejects(execute("sarga.debugEntry"), /Trust the workspace/u);
+        assert.equal(editor.registeredCommand("sarga.debugEntry"), false);
         editor.workspace.isTrusted = true;
         assert.equal(settings.resolveDebugConfiguration(studio, approvedNative), approvedNative);
         assert.equal(settings.resolveDebugConfiguration(studio, { ...approvedNative }), undefined);
@@ -987,7 +987,7 @@ test("keeps native Run and Debug entries scoped and rechecks saved launch settin
             { id: "game.debug", label: "Debug Game", candidates: [entry] },
         ];
         prepared = false;
-        await execute("sarga.debugEntry");
+        assert.equal(editor.registeredCommand("sarga.debugEntry"), false);
         const unprepared = execute("sarga.runSavedConfiguration");
         await chooseQuickPickItem(local, "Saved Sarga Run Configurations", "Evening Beacon");
         await unprepared;
@@ -1011,7 +1011,10 @@ test("keeps native Run and Debug entries scoped and rechecks saved launch settin
         assert.deepEqual(requests.at(-1)?.subject, { target: ref });
         selectedDestination = { ...destination, acceptsArguments: false };
         assert.equal(settings.resolveDebugConfiguration(studio, { ...base, noDebug: true }), undefined);
-        await until(() => launches.length === 3 ? true : undefined, "bare native Run configuration");
+        await assertWorkbenchNotification(local, "Select a build item in the Sarga view to run or debug.");
+        assert.equal(launches.length, 2);
+        assert.equal(settings.resolveDebugConfiguration(studio, { ...targetEntry, noDebug: true }), undefined);
+        await until(() => launches.length === 3 ? true : undefined, "explicit native Run configuration");
         assert.deepEqual(launches[2], { debug: false, destination: destination.id, args: [], startup: undefined });
         editor.setFolders([other, URI.file(directory)]);
         assert.equal(editor.registeredCommand("sarga.runEntry"), false);
@@ -1289,7 +1292,7 @@ test("pins the reviewed destination and retains process, log and cancellation id
             }
             return activeSession as T;
         },
-    }, { activeTarget: async () => ref }, output, views, target => { updates.push(target); });
+    }, output, views, target => { updates.push(target); });
     const bindings = execution.bind();
     const handlers = new Map(execution.contextualHandlers());
     const invoke = async (id: string, value?: ContextualActionCandidate) => handlers.get(id)!(choose(id, value));

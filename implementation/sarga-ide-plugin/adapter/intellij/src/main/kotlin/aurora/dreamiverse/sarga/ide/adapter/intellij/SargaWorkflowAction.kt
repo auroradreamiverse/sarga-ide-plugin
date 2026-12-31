@@ -23,7 +23,6 @@ internal class SargaWorkflowAction : AnAction() {
         requests.action {
             val run by lazy { project.service<IntellijRunDebugViews>() }
             when (action) {
-                "Sarga.Debug" -> run.debugGame(file)
                 "Sarga.Attach" -> run.attach()
                 "Sarga.Stop" -> run.stop()
                 "Sarga.Rerun" -> run.rerun()

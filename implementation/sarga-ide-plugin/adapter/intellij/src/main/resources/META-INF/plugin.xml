@@ -15,9 +15,6 @@
         <lang.parserDefinition language="Sarga"
                                implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaParserDefinition"/>
         <configurationType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaRunConfigurationType"/>
-        <runConfigurationProducer implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaRunConfigurationProducer"/>
-        <codeInsight.lineMarkerProvider language="Sarga"
-                                       implementationClass="aurora.dreamiverse.sarga.ide.adapter.intellij.IntellijRunLineMarkers"/>
         <programRunner implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaProgramRunner"/>
         <xdebugger.breakpointType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaBreakpointType"/>
         <toolWindow id="Sarga" anchor="left" icon="/icons/sargaToolWindow.png" canCloseContents="true"
@@ -32,7 +29,6 @@
 
     <actions>
         <group id="Sarga.SidebarActions" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaSidebarMenu" popup="false"/>
-        <action id="Sarga.Debug" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Debug Sarga Target"/>
         <action id="Sarga.Attach" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Attach to Sarga Run"/>
         <action id="Sarga.Stop" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Stop Sarga Run"/>
         <action id="Sarga.Rerun" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Rerun Sarga Role"/>

@@ -4,7 +4,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
@@ -157,128 +156,6 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
         interact { selection.contextualSavedLaunch(target, savedChoice, "") }
     }
 
-    fun testDebuggerBuildRequiresTheNewlyPublishedPrimaryToContainALaunchEntry() {
-        val alternatives = listOf(null, archive.copy(launch = null), archive.copy(receiptId = null, launch = null))
-        for (receipt in alternatives) {
-            declared()
-            val error =
-                withReview({ Messages.YES }) {
-                    failure {
-                        selection.buildForDebug(target) { selected ->
-                            assertEquals(action, selected.declaredAction)
-                            assertTrue(selected.grant.trusted)
-                            BuildOutput(selected, receipt, listOfNotNull(receipt), false, emptyList())
-                        }
-                    }
-                }
-            assertEquals("The selected build did not publish a launchable Sarga receipt.", error)
-        }
-    }
-
-    fun testDebugBuildUsesTheNewArchiveAndFiltersTheLegacyDestinationBeforeLaunchReview() {
-        declared()
-        destinations(listOf(compatibility, desktop), archive)
-        select("Sarga Run Destination") { options -> options.single().also { assertTrue(it.startsWith(desktop.id)) } }
-        var reviewed: BuildRequest? = null
-        val prompts = mutableListOf<String>()
-        val result =
-            withReview({ prompt ->
-                prompts += prompt
-                Messages.YES
-            }) {
-                interact {
-                    selection.buildForDebug(target) { selected ->
-                        reviewed = selected
-                        BuildOutput(selected, archive, listOf(archive), false, emptyList())
-                    }
-                }
-            }
-        val bound = checkNotNull(result)
-        assertEquals(reviewed, bound.build)
-        assertEquals(archive, bound.launch.build)
-        assertEquals(":course-play", bound.launch.entry)
-        assertEquals(listOf("client"), bound.launch.roles)
-        assertEquals(desktop.id, bound.launch.destinationId)
-        assertEquals(2, prompts.size)
-        assertTrue(prompts.last().contains(archive.identity))
-    }
-
-    fun testDebugBuildReviewAndLaunchReviewAreSeparateAndMayEachBeDeclined() {
-        declared()
-        var built = false
-        val noBuild =
-            withReview({ Messages.NO }) {
-                interact {
-                    selection.buildForDebug(target) { selected ->
-                        built = true
-                        BuildOutput(selected, archive, listOf(archive), false, emptyList())
-                    }
-                }
-            }
-        assertFalse(built)
-        assertNull(noBuild)
-        declared()
-        destinations(listOf(desktop), archive)
-        select("Sarga Run Destination") { it.single() }
-        val noRun: BuildRunRequest? =
-            withReview({ prompt ->
-                if (prompt.startsWith("Run this Sarga selection?")) Messages.NO else Messages.YES
-            }) {
-                interact {
-                    selection.buildForDebug(target) { selected ->
-                        built = true
-                        BuildOutput(selected, archive, listOf(archive), false, emptyList())
-                    }
-                }
-            }
-        assertTrue(built)
-        assertNull(noRun)
-    }
-
-    fun testDebugBuildDestinationPrerequisiteStopsBeforeReviewingAReplacement() {
-        declared()
-        destinations(listOf(desktop.copy(prerequisites = listOf(issue)), compatibility), archive)
-        select("Sarga Run Destination") { options -> options.single().also { assertTrue(it.contains(issue.message)) } }
-        val error =
-            withReview({ prompt ->
-                assertFalse(prompt.startsWith("Run this Sarga selection?"))
-                Messages.YES
-            }) {
-                failure {
-                    selection.buildForDebug(
-                        target,
-                    ) { request -> BuildOutput(request, archive, listOf(archive), false, emptyList()) }
-                }
-            }
-        assertEquals(issue.message, error)
-    }
-
-    fun testApprovedDebugBuildCanDismissAnAmbiguousRoleBeforeDestinationDiscovery() {
-        declared()
-        val multiple = archive.copy(launch = checkNotNull(archive.launch).copy(roles = listOf("client", "server")))
-        select("Runtime Role", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertEquals(listOf("client", "server"), labels)
-            labels.last()
-        }
-        val prompts = mutableListOf<String>()
-        val result =
-            withReview({ note ->
-                prompts.add(note)
-                Messages.YES
-            }) {
-                interact {
-                    selection.buildForDebug(target) { built ->
-                        assertEquals(action, built.declaredAction)
-                        BuildOutput(built, multiple, listOf(multiple), false, emptyList())
-                    }
-                }
-            }
-        assertNull(result)
-        assertEquals(1, prompts.size)
-        assertTrue(prompts.single().contains("${target.module} · ${target.target}"))
-        assertTrue(prompts.single().contains(action.id))
-    }
-
     fun testConfiguredNativeBuildWithNoExportedEntryStopsAfterBuildReview() {
         val noEntries = action.copy(native = checkNotNull(action.native).copy(entryIds = emptyList()))
         nativeRead("destinationOptions", listOf(desktop)) {
@@ -300,11 +177,6 @@ internal class IntellijSavedLaunchDiscoveryReplyTest : IntellijNativeReplyTestCa
         assertNull(result)
         assertTrue(prompts.last().contains("Sarga returned no eligible selections."))
         assertFalse(prompts.any { it.startsWith("Run this Sarga selection?") })
-    }
-
-    private fun declared() {
-        nativeRead("buildActions", listOf(action)) { assertEquals(target, decode<TargetRef>(it)) }
-        select("Sarga Build Action") { labels -> labels.single { it.startsWith(action.id) } }
     }
 
     private fun destinations(

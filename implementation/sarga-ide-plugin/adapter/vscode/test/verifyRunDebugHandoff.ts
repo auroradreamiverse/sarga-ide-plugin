@@ -46,15 +46,11 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
     const launches: LaunchRequest[] = [];
     let built: BuildRequest | undefined;
     let combined: BuildRunRequest | undefined;
-    let launchable = true;
-    let offerDebugDestination = false;
     let keepBuildCurrent = false;
-    let activeTarget: TargetRef | undefined = target;
     const legacy = { ...build, uri: vscode.Uri.joinPath(root, "legacy-course.jar").toString(),
         identity: "legacy-course-sha256", format: "jar", receiptId: undefined, launch: undefined };
     const standalone = { ...destination, id: "local", kind: "local", launchFormats: [] };
     let savedBuild = build;
-    const managed = { ...destination, id: "desktop-editor-play", kind: "unreal-editor" };
     const archive: BuildAction = {
         id: "plan-archive", variant: "development", roles: ["main"], platform: "linux", architecture: "x64",
         profile: "desktop", toolchain: "local-jvm", inputRevision: "course-archive-input", stages: ["compile", "package"],
@@ -84,7 +80,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
                 } else {
                     assert.deepEqual(input, { target, build: undefined, role: "main", entry: ":course-play" });
                 }
-                return (offerDebugDestination ? [destination, managed] : [destination]) as T;
+                return [destination] as T;
             }
             if (method === "sarga/runtime/inspect") {
                 assert.deepEqual(input, { run: server, topics: ["boundary", "process", "source"], recordedReceiptId: undefined });
@@ -107,7 +103,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
                     assert.deepEqual(built.inputReceipts, {});
                     assertGrant(built.grant, target, archive.id, archive.selectionFingerprint);
                 }
-                const output: BuildOutput = { request: built, primary: launchable ? build : undefined, produced: [build], reused: false };
+                const output: BuildOutput = { request: built, primary: build, produced: [build], reused: false };
                 observe?.({ operationId: "course-archive", sequence: 1, stage: "package", phase: OperationPhase.Running,
                     diagnostics: [], outputs: [build] });
                 return output as T;
@@ -119,7 +115,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
     };
     const output = vscode.window.createOutputChannel("Sarga run fixture", { log: true });
     const views = new ReadOnlyViews();
-    const execution = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => activeTarget }, output, views);
+    const execution = new VsCodeRunDebugViews(context, sdk, output, views);
     const bindings = execution.bind();
     const handlers = new Map(execution.contextualHandlers());
     const route = (id: string, candidate: import("../src/ActionContextProtocol").ContextualActionCandidate) => {
@@ -143,31 +139,6 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         await dismissQuickInput(portFile, "Runtime role");
         await cancelRole;
         assert.equal(launches.length, 0);
-        const cancel = vscode.commands.executeCommand("sarga.debugGame", root);
-        await dismissQuickInput(portFile, "Sarga debugger startup");
-        await cancel;
-
-        launchable = false;
-        const stoppedBuild = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.debugGame", root)),
-            /did not publish a launchable Sarga receipt/u);
-        await chooseQuickPickItem(portFile, "Sarga debugger startup", "Stop before game starts");
-        await chooseQuickPickItem(portFile, "Sarga build action", archive.id);
-        await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
-        await stoppedBuild;
-
-        launchable = true;
-        offerDebugDestination = true;
-        const stoppedReview = vscode.commands.executeCommand("sarga.debugGame", root);
-        await chooseQuickPickItem(portFile, "Sarga debugger startup", "Stop before game starts");
-        await chooseQuickPickItem(portFile, "Sarga build action", archive.id);
-        await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
-        await chooseQuickPickItem(portFile, "Runtime role", main.role);
-        await chooseQuickPickItem(portFile, "Sarga run destination", managed.id);
-        await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
-        await chooseDialogButton(portFile, "Stop before game starts", "Cancel");
-        await stoppedReview;
-        offerDebugDestination = false;
-
         const gradle = execution.buildContext({ target, label: "Build", requiresGradlePreparation: false });
         await fillInputBox(portFile, "Sarga build action", "unregistered shell command");
         await assertInputValidation(portFile, "Sarga build action", "Enter compile or a Gradle task path.");
@@ -235,8 +206,6 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
             variant: target.target, entry: undefined, arguments: [], roles: ["client"], debug: false });
 
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.build", root)), /command .*sarga\.build/u);
-        activeTarget = undefined;
-        await vscode.commands.executeCommand("sarga.debugGame", root);
         assert.equal(launches.length, 2);
     } finally {
         for (const binding of bindings) binding.dispose();

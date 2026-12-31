@@ -51,7 +51,7 @@ class IntellijEditorTest : BasePlatformTestCase() {
         System.getProperty("sarga.intellij.zip")?.let(::assertInstalledReleaseArchive)
         val menu = ActionManager.getInstance()
         for (id in listOf(
-            "Sarga.Debug",
+            "Sarga.SidebarActions",
             "Sarga.Storyboard",
         )) {
             assertNotNull(id, menu.getAction(id))
@@ -176,32 +176,21 @@ class IntellijEditorTest : BasePlatformTestCase() {
         }
     }
 
-    fun testNativeGameActionsRemainAvailableForReviewWithoutManualRefresh() {
+    fun testSourceFilesHaveNoGlobalDebugAction() {
         val folder = Files.createTempDirectory("sarga-intellij-course-menu-").toRealPath()
         try {
             val source = Files.writeString(folder.resolve("Course.sarga"), "val course = \"Course\"")
-            val course = checkNotNull(VfsUtil.findFile(source, true))
+            checkNotNull(VfsUtil.findFile(source, true))
             val root = folder.toUri()
             val workspace = WorkspaceRef("course", root, 1)
             val snapshot = ProjectSnapshot(workspace, SourceDialect.KOTLIN, emptyList(), null, emptyList())
             val adapter = project.service<IntellijAdapter>()
             adapter.projectChanged(ProjectChange(root, snapshot, true))
             UIUtil.dispatchAllInvocationEvents()
-            val data =
-                SimpleDataContext
-                    .builder()
-                    .add(CommonDataKeys.PROJECT, project)
-                    .add(CommonDataKeys.VIRTUAL_FILE, course)
-                    .build()
             val menu = ActionManager.getInstance()
             assertNull(menu.getAction("Sarga.Refresh"))
-            val debug = checkNotNull(menu.getAction("Sarga.Debug"))
-            val nativeActions = listOf(debug)
-            for (action in nativeActions) {
-                val event = TestActionEvent.createTestEvent(action, data)
-                action.update(event)
-                assertTrue(event.presentation.isEnabled)
-            }
+            assertNull(menu.getAction("Sarga.Debug"))
+            assertNotNull(menu.getAction("Sarga.SidebarActions"))
         } finally {
             folder.toFile().deleteRecursively()
         }

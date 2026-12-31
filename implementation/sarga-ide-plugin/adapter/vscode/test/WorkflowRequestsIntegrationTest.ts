@@ -1130,7 +1130,7 @@ test("binds the production extension to the live language server and clears deta
             assert.equal(editor.registeredCommand(removed), false);
         }
         assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), false);
-        assert.equal(editor.registeredCommand("sarga.debugGame"), true);
+        assert.equal(editor.registeredCommand("sarga.debugGame"), false);
         await open(studio);
         await open(tools);
         await until(() => kotlinDoc.languageId === "sarga-kotlin" ? true : undefined, "Kotlin project recognition");

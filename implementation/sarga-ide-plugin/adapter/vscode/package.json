@@ -58,10 +58,8 @@
       { "command": "sarga.newProjectForm", "title": "New Project", "category": "Sarga", "icon": "$(new-folder)" },
       { "command": "sarga.selectTarget", "title": "Select Target", "category": "Sarga" },
       { "command": "sarga.inspectTarget", "title": "Inspect Target", "category": "Sarga" },
-      { "command": "sarga.debugEntry", "title": "Debug Entry", "category": "Sarga", "icon": "$(debug-alt)" },
       { "command": "sarga.saveRunConfiguration", "title": "Save Run Configuration", "category": "Sarga" },
       { "command": "sarga.runSavedConfiguration", "title": "Run Saved Configuration", "category": "Sarga" },
-      { "command": "sarga.debugGame", "title": "Debug Game", "category": "Sarga" },
       { "command": "sarga.attachRuntime", "title": "Attach to Runtime", "category": "Sarga" },
       { "command": "sarga.stopRun", "title": "Stop Run", "category": "Sarga" },
       { "command": "sarga.rerun", "title": "Rerun", "category": "Sarga" },
@@ -118,9 +116,6 @@
       ],
       "editor/context": [
         { "command": "sarga.openStoryboardSource", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|json)$/i && resourcePath =~ /\\bstoryboards\\b/i", "group": "sarga@3" }
-      ],
-      "editor/title": [
-        { "command": "sarga.debugEntry", "when": "resourceScheme == file && resourceExtname =~ /^\\.sarga$/i", "group": "navigation@2" }
       ]
     },
     "languages": [

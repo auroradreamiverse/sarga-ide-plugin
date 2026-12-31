@@ -239,64 +239,6 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         assertEquals(listOf("Sarga logs · client · desktop-packaged"), consoles.map { it.displayName })
     }
 
-    fun testStandaloneDebugBeforeStartOnlyReviewsAnExactLaunchableProduct() {
-        val consoles = capture()
-        currentProject()
-        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.STOP_BEFORE_START.label } }
-        nativeRead("buildActions", listOf(build)) { assertEquals(target, decode<TargetRef>(it)) }
-        select("Sarga Build Action") { labels -> labels.first() }
-        val playable =
-            receipt.copy(
-                launch = LaunchArtefact(listOf(":course-play"), listOf("client"), build.variant, build.profile),
-            )
-        nativeExchange("build") {
-            val request = decode<WorkflowInput<BuildRequest>>(it).input
-            assertEquals(target, request.target)
-            assertEquals(build, request.declaredAction)
-            assertNull(request.destinationId)
-            CompletableFuture.completedFuture(
-                reply(BuildOutput(request, playable, listOf(playable), false, emptyList())),
-            )
-        }
-        nativeRead("destinationOptions", listOf(destination)) {
-            assertEquals(
-                RunDestinationQuery(target, playable, entry = ":course-play", role = "client"),
-                decode<RunDestinationQuery>(it),
-            )
-        }
-        select("Sarga Run Destination") { labels -> labels.single().also { assertTrue(it.startsWith(destination.id)) } }
-        val approvals = mutableListOf<String>()
-        withReview({ note ->
-            approvals += note
-            if (note.startsWith("Stop before game starts?")) Messages.NO else Messages.YES
-        }) { interact { controls.debugGame(null) } }
-        assertEquals(3, approvals.size)
-        assertTrue(approvals.last().contains(playable.identity))
-        assertTrue(approvals.last().contains(":course-play"))
-        assertTrue(controls.activeRuns(target).isEmpty())
-        assertEquals(listOf("Build course"), consoles.map { it.displayName })
-    }
-
-    fun testStandaloneDebugAfterStartupPreservesTheExactAdmissionFailureWithoutAttaching() {
-        val consoles = capture()
-        currentProject()
-        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.ATTACH_AFTER_START.label } }
-        standaloneOptions()
-        val failure = Diagnostic("RUN_NOT_ADMITTED", "error", "Review the prepared desktop target.", null, null, null)
-        nativeReject("buildAndRun", failure) {
-            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
-            checkRun(request)
-            assertEquals(DebugStartup.ATTACH_AFTER_START.id, request.debugGrant?.action)
-        }
-        val error =
-            withReview({ Messages.YES }) {
-                interact { runCatching { controls.debugGame(null) }.exceptionOrNull() }
-            }
-        assertEquals(failure.description(), error?.message)
-        assertEquals(listOf("Start Sarga Game for Debugging"), consoles.map { it.displayName })
-        assertTrue(controls.activeRuns(target).isEmpty())
-    }
-
     fun testArchivedLaunchBindsTheExactSavedPackageAndDiscoveredDestinationBeforeAnyRuntimeAction() {
         val consoles = capture()
         val saved =
@@ -451,59 +393,6 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         assertEmpty(controls.activeRuns(target))
     }
 
-    fun testDebugBeforeStartDoesNotOfferLaunchOptionsForANonlaunchableBuild() {
-        val consoles = capture()
-        currentProject()
-        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.STOP_BEFORE_START.label } }
-        nativeRead("buildActions", listOf(build))
-        select("Sarga Build Action") { labels -> labels.first() }
-        nativeExchange("build") {
-            val request = decode<WorkflowInput<BuildRequest>>(it).input
-            assertEquals(build, request.declaredAction)
-            CompletableFuture.completedFuture(reply(BuildOutput(request, receipt, listOf(receipt), false, emptyList())))
-        }
-        val problem =
-            withReview({ Messages.YES }) {
-                interact { runCatching { controls.debugGame(null) }.exceptionOrNull()?.message }
-            }
-        assertEquals("The selected build did not publish a launchable Sarga receipt.", problem)
-        assertEquals(listOf("Build course"), consoles.map { it.displayName })
-        assertEmpty(controls.activeRuns(target))
-    }
-
-    fun testDebugBeforeStartRejectsAnUnmanagedDestinationBeforeTheDebuggerReview() {
-        val consoles = capture()
-        currentProject()
-        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.STOP_BEFORE_START.label } }
-        nativeRead("buildActions", listOf(build))
-        select("Sarga Build Action") { labels -> labels.first() }
-        val playable =
-            receipt.copy(
-                launch = LaunchArtefact(listOf(":course-play"), listOf("client"), build.variant, build.profile),
-            )
-        nativeExchange("build") {
-            val request = decode<WorkflowInput<BuildRequest>>(it).input
-            CompletableFuture.completedFuture(
-                reply(BuildOutput(request, playable, listOf(playable), false, emptyList())),
-            )
-        }
-        nativeRead("destinationOptions", listOf(destination.copy(id = "local-desktop", launchFormats = emptyList()))) {
-            assertEquals(
-                RunDestinationQuery(target, playable, entry = ":course-play", role = "client"),
-                decode<RunDestinationQuery>(it),
-            )
-        }
-        val prompts = mutableListOf<String>()
-        withReview({ note ->
-            prompts += note
-            Messages.YES
-        }) { interact { controls.debugGame(null) } }
-        assertEquals(2, prompts.size)
-        assertEquals("Sarga returned no eligible selections.", prompts.last())
-        assertEquals(listOf("Build course"), consoles.map { it.displayName })
-        assertEmpty(controls.activeRuns(target))
-    }
-
     fun testAttachAndRestartCanDeclineOnlyTheSelectedSiblingWithoutChangingEitherRun() {
         capture()
         recordTwoRoles()
@@ -558,58 +447,54 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         assertEmpty(controls.activeRuns(target))
     }
 
-    fun testDebuggerWaitStopsWhenTheApprovedRunCompletesBeforeItsRoleIsReady() {
-        val consoles = capture()
-        currentProject()
-        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.ATTACH_AFTER_START.label } }
-        standaloneOptions()
-        nativeExchange("buildAndRun") {
-            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
-            checkRun(request)
-            assertEquals(DebugStartup.ATTACH_AFTER_START.id, request.debugGrant?.action)
-            CompletableFuture.completedFuture(
-                reply(session(request, emptyList()).copy(phase = OperationPhase.COMPLETED)),
-            )
-        }
-        val error =
-            withReview({ Messages.YES }) {
-                interact { runCatching { controls.debugGame(null) }.exceptionOrNull()?.message }
+    fun testDebuggerWaitStopsWhenTheApprovedRunCompletesBeforeItsRoleIsReady() =
+        withLocalDebugRequest { request, localRun ->
+            nativeExchange("buildAndRun") {
+                val reviewed = decode<WorkflowInput<BuildRunRequest>>(it).input
+                assertEquals(request.launch, reviewed.launch)
+                assertEquals(DebugStartup.ATTACH_AFTER_START.id, reviewed.debugGrant?.action)
+                CompletableFuture.completedFuture(
+                    reply(session(reviewed, emptyList()).copy(phase = OperationPhase.COMPLETED)),
+                )
             }
-        assertEquals("The SDK did not start the reviewed debugger role.", error)
-        assertEquals(listOf("Start Sarga Game for Debugging"), consoles.map { it.displayName })
-        assertEmpty(controls.activeRuns(target))
-    }
-
-    fun testCancellingDebuggerAdmissionCancelsThePendingSdkRunWithoutAttaching() {
-        val consoles = capture()
-        currentProject()
-        select("Sarga Debugger Startup") { labels -> labels.single { it == DebugStartup.ATTACH_AFTER_START.label } }
-        standaloneOptions()
-        val dispatched = CompletableDeferred<Unit>()
-        val pending = CompletableFuture<com.google.gson.JsonObject>()
-        nativeExchange("buildAndRun") {
-            val request = decode<WorkflowInput<BuildRunRequest>>(it).input
-            checkRun(request)
-            assertEquals(DebugStartup.ATTACH_AFTER_START.id, request.debugGrant?.action)
-            dispatched.complete(Unit)
-            pending
+            val error =
+                withReview({ Messages.YES }) {
+                    interact {
+                        runCatching { controls.debugEntry(request, DebugStartup.ATTACH_AFTER_START) {} }
+                            .exceptionOrNull()
+                            ?.message
+                    }
+                }
+            assertEquals("The SDK did not start the reviewed debugger role.", error)
+            assertEmpty(controls.activeRuns(checkNotNull(localRun.build.target)))
         }
-        withReview({ Messages.YES }) {
-            interact(15_000) {
-                withTimeout(12_000) {
-                    coroutineScope {
-                        val execution = async { controls.debugGame(null) }
-                        dispatched.await()
-                        execution.cancelAndJoin()
-                        while (!pending.isCancelled) kotlinx.coroutines.delay(15)
+
+    fun testCancellingDebuggerAdmissionCancelsThePendingSdkRunWithoutAttaching() =
+        withLocalDebugRequest { request, localRun ->
+            val dispatched = CompletableDeferred<Unit>()
+            val pending = CompletableFuture<com.google.gson.JsonObject>()
+            nativeExchange("buildAndRun") {
+                val reviewed = decode<WorkflowInput<BuildRunRequest>>(it).input
+                assertEquals(request.launch, reviewed.launch)
+                assertEquals(DebugStartup.ATTACH_AFTER_START.id, reviewed.debugGrant?.action)
+                dispatched.complete(Unit)
+                pending
+            }
+            withReview({ Messages.YES }) {
+                interact(15_000) {
+                    withTimeout(12_000) {
+                        coroutineScope {
+                            val execution = async { controls.debugEntry(request, DebugStartup.ATTACH_AFTER_START) {} }
+                            dispatched.await()
+                            execution.cancelAndJoin()
+                            while (!pending.isCancelled) kotlinx.coroutines.delay(15)
+                        }
                     }
                 }
             }
+            assertTrue(pending.isCancelled)
+            assertEmpty(controls.activeRuns(checkNotNull(localRun.build.target)))
         }
-        assertTrue(pending.isCancelled)
-        assertEquals(listOf("Start Sarga Game for Debugging"), consoles.map { it.displayName })
-        assertEmpty(controls.activeRuns(target))
-    }
 
     fun testConfiguredNativeBuildAndRunUsesItsOnlyMatchingTargetEvenWhenAnotherTargetIsActive() {
         val foreign = target.copy(module = ":tools", target = "review")
@@ -1073,17 +958,6 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         ) {
             assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
         }
-    }
-
-    private fun standaloneOptions() {
-        nativeRead("destinationOptions", listOf(destination)) {
-            assertEquals(RunDestinationQuery(target, null), decode<RunDestinationQuery>(it))
-        }
-        select("Sarga Run Destination") { labels -> labels.single().also { assertTrue(it.startsWith(destination.id)) } }
-        nativeRead("destinationBuildActions", listOf(build)) {
-            assertEquals(DestinationBuildQuery(target, destination.id), decode<DestinationBuildQuery>(it))
-        }
-        select("Sarga Build Action") { labels -> labels.single() }
     }
 
     private fun session(

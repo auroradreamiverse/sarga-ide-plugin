@@ -48,7 +48,7 @@ export class VsCodeAdapter {
         const requests = new SargaRequests(this.source.client, this.output);
         this.projects = new VsCodeProjectActions(this.source, requests);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
-        this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views,
+        this.execution = new VsCodeRunDebugViews(context, requests, this.output, this.views,
             undefined, this.buildResultActions(requests));
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests), {
             storyboards: (workspace, token) => this.creative.workspaceStoryboards(workspace, token),
