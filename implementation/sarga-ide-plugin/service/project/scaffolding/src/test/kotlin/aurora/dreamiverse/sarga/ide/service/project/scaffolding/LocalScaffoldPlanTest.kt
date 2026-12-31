@@ -22,7 +22,7 @@ internal class LocalScaffoldPlanTest {
     @Test
     fun appliesTheExactJavaProductPlanWithSourcesAndExecutableWrapper() {
         val plan = ScaffoldProjectReviewer(reader).prepare(select("animation", "product-animation", "java"))
-        ScaffoldWriter(ScaffoldValidator()).apply(plan)
+        ScaffoldWriter().apply(plan)
 
         for (change in plan.changes) {
             assertArrayEquals(
@@ -64,7 +64,7 @@ internal class LocalScaffoldPlanTest {
         val plan = ScaffoldProjectReviewer(reader).prepare(select("game", "game", "kotlin"))
         val destination = Files.createDirectory(Path.of(plan.review.destination))
         val work = Files.writeString(destination.resolve("concept.txt"), "Unreal scene notes")
-        assertThrows(IllegalArgumentException::class.java) { ScaffoldWriter(ScaffoldValidator()).apply(plan) }
+        assertThrows(IllegalArgumentException::class.java) { ScaffoldWriter().apply(plan) }
         assertEquals("Unreal scene notes", Files.readString(work))
         assertEquals(listOf(destination), Files.list(root.toRealPath()).use { it.toList() })
     }

@@ -8,7 +8,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleFile
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -53,13 +52,12 @@ internal class ScaffoldModulePlanner(
             files.map { (path, content) ->
                 FileChange(destination.resolve(path).toUri(), null, Bytes(content.encodeToByteArray()))
             } + ScaffoldModuleRegistrations(inputs).changes(module, target, project.targets.isNotEmpty())
-        val patch = ScaffoldPlan(project.workspace, destination.toUri(), "", changes, emptyList())
         val revision =
             reviewRevision(
                 selection.toString(),
                 directories.toString(),
                 module.toString(),
-                ScaffoldValidator.fingerprint(patch),
+                ScaffoldValidator.fingerprint(project.workspace, destination.toUri(), changes),
             )
         val review =
             ScaffoldModulePlan(

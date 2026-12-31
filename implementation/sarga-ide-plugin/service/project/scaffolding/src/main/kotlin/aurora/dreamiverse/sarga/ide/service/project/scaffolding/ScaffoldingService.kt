@@ -17,8 +17,7 @@ import java.nio.file.Path
 /** Reviews and creates projects from the local IDE catalogue. */
 class ScaffoldingService : ScaffoldingPort {
     private val catalogue by lazy(ScaffoldCatalogue::bundled)
-    private val validation = ScaffoldValidator()
-    private val writer = ScaffoldWriter(validation)
+    private val writer = ScaffoldWriter()
 
     override fun projectTypes(): Result<ScaffoldProjectCatalogue> =
         scaffoldResult("scaffold.catalogue") {

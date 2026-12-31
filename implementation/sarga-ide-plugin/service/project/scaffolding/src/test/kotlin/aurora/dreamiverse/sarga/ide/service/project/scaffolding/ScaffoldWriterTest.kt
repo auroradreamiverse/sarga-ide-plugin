@@ -2,7 +2,10 @@ package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Bytes
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.FileChange
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleParent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -30,7 +33,7 @@ class ScaffoldWriterTest {
             FileChange(settings.toUri(), ScaffoldValidator.hash(settings), Bytes(newSettings.encodeToByteArray())),
         ))
 
-        assertEquals(destination.toUri(), ScaffoldWriter(ScaffoldValidator()).apply(plan))
+        assertEquals(destination.toUri(), ScaffoldWriter().apply(root, plan) {})
         assertEquals(newSettings, Files.readString(settings))
         assertEquals("plugins { base }\n", Files.readString(moduleFile))
     }
@@ -46,7 +49,7 @@ class ScaffoldWriterTest {
             FileChange(neighbour.toUri(), ScaffoldValidator.hash(neighbour), Bytes(ByteArray(0))),
         ))
 
-        assertThrows(IllegalArgumentException::class.java) { ScaffoldWriter(ScaffoldValidator()).apply(plan) }
+        assertThrows(IllegalArgumentException::class.java) { ScaffoldWriter().apply(root, plan) {} }
         assertFalse(Files.exists(destination))
         assertEquals("reviewed artist work", Files.readString(neighbour))
     }
@@ -59,7 +62,7 @@ class ScaffoldWriterTest {
         val written = FileChange(model.toUri(), null, Bytes(Files.readAllBytes(model)))
         val staged = directory.resolve("staged")
 
-        ScaffoldWriter(ScaffoldValidator()).restore(destination, staged, listOf(written))
+        ScaffoldWriter().restore(destination, staged, listOf(written))
         assertFalse(Files.exists(destination))
         assertEquals("val name = \"lighting\"\n", Files.readString(staged.resolve("src/main/sarga/Scene.sarga")))
     }
@@ -72,7 +75,7 @@ class ScaffoldWriterTest {
         val staged = directory.resolve("staged")
         val notes = Files.writeString(destination.resolve("artist-notes.txt"), "lighting changes")
 
-        val writer = ScaffoldWriter(ScaffoldValidator())
+        val writer = ScaffoldWriter()
         assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
         assertEquals("lighting changes", Files.readString(notes))
         Files.delete(notes)
@@ -104,7 +107,7 @@ class ScaffoldWriterTest {
             ScaffoldRegistration.stage(projectDeclaration).use { graph ->
                 Files.writeString(declaration, """{"projects":["authored"]}""")
                 assertThrows(IllegalStateException::class.java) {
-                    ScaffoldWriter(ScaffoldValidator()).commit(
+                    ScaffoldWriter().commit(
                         destination,
                         moved,
                         listOf(change(build, Files.readString(build), exists = false)),
@@ -160,8 +163,12 @@ class ScaffoldWriterTest {
         root: Path,
         destination: Path,
         files: List<FileChange>,
-    ): ScaffoldPlan {
-        val draft = ScaffoldPlan(WorkspaceRef("review", root.toUri(), 1), destination.toUri(), "", files, emptyList())
-        return draft.copy(fingerprint = ScaffoldValidator.fingerprint(draft))
+    ): LocalModulePlan {
+        val workspace = WorkspaceRef("review", root.toUri(), 1)
+        val parent = ScaffoldModuleParent(":", root.toUri())
+        val layout = ScaffoldModuleSelection(workspace, "catalogue", "declaration", parent, "empty-module", "art")
+        val module = ScaffoldModuleReview(":art", "art", null, null, emptyList())
+        val preview = ScaffoldModulePlan(layout, module, destination.toUri(), listOf("art"), emptyList(), "review")
+        return LocalModulePlan(preview, files)
     }
 }

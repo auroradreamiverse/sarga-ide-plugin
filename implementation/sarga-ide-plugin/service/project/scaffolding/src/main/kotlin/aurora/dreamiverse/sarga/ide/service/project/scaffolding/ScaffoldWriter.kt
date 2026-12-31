@@ -1,19 +1,13 @@
 package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.FileChange
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.CREATE_NEW
 
-internal class ScaffoldWriter(
-    private val validation: ScaffoldValidator,
-) {
-    fun apply(plan: ScaffoldPlan): Uri =
-        apply(plan.destination, plan.changes, emptyList()) { validation.unchanged(plan) }
-
+internal class ScaffoldWriter {
     fun apply(plan: LocalScaffoldPlan): Uri =
         apply(plan.review.destination, plan.changes, plan.review.directories) {
             val destination = Path.of(plan.review.destination)
@@ -30,6 +24,7 @@ internal class ScaffoldWriter(
         unchanged: () -> Unit,
     ): Uri {
         val destination = Path.of(plan.review.destination)
+        ScaffoldValidator.modulePaths(root, destination, plan.changes)
         val directories = plan.review.directories.map { destination.relativize(root.resolve(it)).toString() }
         return apply(plan.review.destination, plan.changes, directories, unchanged)
     }
