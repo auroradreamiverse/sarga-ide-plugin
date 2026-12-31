@@ -139,6 +139,40 @@ test("keeps unavailable Debug beside the reviewed Band Run and prevents launch",
     }
 });
 
+test("keeps the native debugger state and stops in the exact Run tab", () => {
+    const { trackRunDebugger, renderRunDebugger } = require("../src/VsCodeRunDebugger") as typeof import("../src/VsCodeRunDebugger");
+    type State = import("../src/VsCodeRunDebugger").RunDebuggerState;
+    const owner = target("course");
+    const run: RunRef = { id: "course-client-run", build: {
+        uri: root.toString() + "BeaconCourse.app", format: "unreal.game.archive", identity: "course-package", target: owner,
+    }, destinationId: "desktop-packaged", role: "client", processId: "89124" };
+    const seen: State[] = [];
+    const tracker = trackRunDebugger(run, "reviewed-course-session", next => seen.push(next));
+    tracker.onWillStartSession?.();
+    tracker.onDidSendMessage?.({ type: "event", event: "stopped", body: { reason: "breakpoint" } });
+    tracker.onWillReceiveMessage?.({ type: "request", command: "stackTrace", seq: 4 });
+    tracker.onDidSendMessage?.({ type: "event", event: "continued" });
+    tracker.onDidSendMessage?.({ type: "response", command: "stackTrace", request_seq: 4, success: true,
+        body: { stackFrames: [{ name: "Old frame", line: 12 }] } });
+    assert.equal(seen.at(-1)?.frame, undefined);
+    tracker.onDidSendMessage?.({ type: "event", event: "stopped", body: { reason: "step" } });
+    tracker.onWillReceiveMessage?.({ type: "request", command: "stackTrace", seq: 5 });
+    tracker.onDidSendMessage?.({ type: "response", command: "stackTrace", request_seq: 5, success: true,
+        body: { stackFrames: [{ name: "moveBeacon", line: 16, source: { path: "Beacon.cpp", origin: "Native source" } }] } });
+    tracker.onDidSendMessage?.({ type: "event", event: "output", body: { output: "Review <Beacon>" } });
+    const output = renderRunDebugger(seen.at(-1));
+    assert.match(output, /Paused · step/u);
+    assert.match(output, /client · desktop-packaged · course-package/u);
+    assert.match(output, /Native source · moveBeacon · Beacon.cpp:16/u);
+    assert.match(output, /Review &lt;Beacon&gt;/u);
+    assert.match(output, /data-action="debug-detach"/u);
+    assert.deepEqual(seen.at(-1)?.run, run);
+    tracker.onExit?.(0, undefined);
+    tracker.onDidSendMessage?.({ type: "event", event: "stopped", body: { reason: "previous run" } });
+    assert.equal(seen.at(-1)?.state, "Disconnected");
+    assert.doesNotMatch(renderRunDebugger(seen.at(-1)), /debug-detach|previous run/u);
+});
+
 test("projects exact shared Run stages and clears a removed stage selection", async () => {
     const { VsCodeRunProgress } = require("../src/VsCodeRunProgress") as typeof import("../src/VsCodeRunProgress");
     const panel = new VsCodeRunProgress(undefined, "Run");

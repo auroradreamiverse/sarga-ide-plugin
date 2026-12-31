@@ -117,6 +117,10 @@ private class IntellijAuthoredRunReview(
     private val debugButton = JButton("Debug")
     private val observeButton = JButton("Observe Run")
     private val subjectLabel = JBLabel()
+    private val debugger =
+        IntellijRunDebugger(requests, actions?.stop, actions?.detach) {
+            renderControls(job?.isActive == true, observer != null)
+        }
 
     init {
         progress.stageMenu = stageMenu?.let { actions -> { stage -> actions(stage, review) } }
@@ -140,6 +144,7 @@ private class IntellijAuthoredRunReview(
                 layout = BoxLayout(this, BoxLayout.Y_AXIS)
                 add(fields)
                 add(progress)
+                add(debugger)
                 add(summary)
             },
             BorderLayout.CENTER,
@@ -177,6 +182,7 @@ private class IntellijAuthoredRunReview(
         job?.cancel()
         observer?.cancel()
         observationOwner = null
+        debugger.close()
         progress.close()
     }
 
@@ -221,7 +227,7 @@ private class IntellijAuthoredRunReview(
         running: Boolean,
         observing: Boolean,
     ) {
-        runButton.isEnabled = !observing && !running && review.diagnostics.isEmpty()
+        runButton.isEnabled = !observing && !running && review.diagnostics.isEmpty() && !debugger.acceptingControls
         more.isVisible = actions != null
         more.isEnabled = runButton.isEnabled
         debugButton.isVisible = actions?.showDebug == true
@@ -351,7 +357,8 @@ private class IntellijAuthoredRunReview(
 
             AuthoredAction.DEBUG -> {
                 withContext(Dispatchers.EDT) { debugProblem(current) }?.let { error(it) }
-                actions?.debug?.invoke(current)
+                val report = withContext(Dispatchers.EDT) { debugger.observe() }
+                actions?.debug?.invoke(current, report)
             }
 
             AuthoredAction.RUN -> {

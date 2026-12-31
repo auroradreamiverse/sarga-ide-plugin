@@ -5,6 +5,7 @@ import * as vscode from "vscode";
 import type { ActionContextResult, ContextualActionCandidate, SourceSpan } from "./ActionContextProtocol";
 import type { ContextualActionHandler, ContextualActionInvocation } from "./VsCodeContextualActions";
 import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
+import { trackRunDebugger, type RunDebuggerObserver } from "./VsCodeRunDebugger";
 import { showAuthoredRunReview, type AuthoredRunOutcome, type AuthoredStageMenu, type AuthoredRunActions } from "./VsCodeAuthoredRunView";
 import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
@@ -64,6 +65,7 @@ export class VsCodeRunDebugViews {
         selection: DebugSelection | DebugSessionAdoption;
         request: "launch" | "attach";
         source?: SourceSpan;
+        reportDebugger?: RunDebuggerObserver;
     }>();
     private readonly observed = new Map<string, RunRef>();
     private readonly debugRuns = new Map<string, { run: RunRef; session: vscode.DebugSession }>();
@@ -100,6 +102,22 @@ export class VsCodeRunDebugViews {
                     const run = "snapshot" in entered.selection ? entered.selection.snapshot.run : entered.selection.run;
                     this.debugRuns.set(session.id, { run, session });
                     return new vscode.DebugAdapterExecutable(executable.command, executable.args);
+                },
+            }),
+            vscode.debug.registerDebugAdapterTrackerFactory("sarga", {
+                createDebugAdapterTracker: session => {
+                    const approved = this.debugApproval(session.configuration);
+                    if (!approved?.reportDebugger) return undefined;
+                    const run = "snapshot" in approved.selection ? approved.selection.snapshot.run : approved.selection.run;
+                    const publish = approved.reportDebugger;
+                    return trackRunDebugger(run, session.id, state => {
+                        publish(state);
+                        const path = state.frame?.origin === "Authored Sarga source" ? state.frame.path : undefined;
+                        if (path && state.state === "Paused") {
+                            const uri = path.startsWith("file:") ? vscode.Uri.parse(path) : vscode.Uri.file(path);
+                            void Promise.resolve(vscode.commands.executeCommand("revealInExplorer", uri)).catch(() => undefined);
+                        }
+                    });
                 },
             }),
             vscode.debug.onDidTerminateDebugSession(session => { void this.debugTerminated(session); }),
@@ -203,9 +221,10 @@ export class VsCodeRunDebugViews {
                     const engine = choice.buildAction?.native?.engine;
                     return matchesLaunchBuild(action, destination, inputs) && (!engine || action.native?.engine === engine);
                 }),
-            start: (destination, action, args, observe) => {
+            start: (destination, action, args, observe, reportDebugger) => {
                 if (!action) throw new Error("Review a destination-bound build for this entry.");
-                return this.launchEntry({ invocation, target, inputs, destination, action }, debug, args, undefined, observe);
+                return this.launchEntry({ invocation: { ...invocation, reportDebugger }, target, inputs, destination, action },
+                    debug, args, undefined, observe);
             },
             ...this.gameRunControls(),
         }, this.buildResults);
@@ -226,7 +245,7 @@ export class VsCodeRunDebugViews {
                 target, role: inputs.role, entry: inputs.entry, build: saved,
             }),
             builds: async () => [],
-            debugSaved: async (destination, args) => {
+            debugSaved: async (destination, args, observe, reportDebugger) => {
                 await this.requireSavedGameBuild(target, choice, saved);
                 const launch = await this.launchRequest(target, destination, inputs, saved, undefined, args);
                 if (!launch) return;
@@ -235,8 +254,8 @@ export class VsCodeRunDebugViews {
                     "Debug the exact saved build?", `${saved.identity} · ${destination.id} · ${inputs.role}`);
                 if (!grant) return;
                 const snapshot = await this.requests.run<DebugSnapshot>("sarga/debug/launchSaved", { launch, grant },
-                    "Debugging saved Sarga build");
-                await this.adoptStopped(snapshot, target, grant);
+                    "Debugging saved Sarga build", update => observe({ ...update, snapshot: undefined }));
+                await this.adoptStopped(snapshot, target, grant, undefined, reportDebugger);
             },
             start: async (destination, _, args, observe) => {
                 await this.requireSavedGameBuild(target, choice, saved);
@@ -271,7 +290,8 @@ export class VsCodeRunDebugViews {
                 if (vscode.workspace.isTrusted) await this.requests.read<void>("sarga/operations/cancel", { id });
             },
             stop: (run: RunRef) => this.stopRun(run),
-            attach: (run: RunRef) => this.attachReviewedRun(run),
+            attach: (run: RunRef, report: RunDebuggerObserver) => this.attachReviewedRun(run, report),
+            detach: (run: RunRef) => this.detachRun(run),
             rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => this.rerunSelected(run, observe),
         };
     }
@@ -327,9 +347,9 @@ export class VsCodeRunDebugViews {
             const source = invocation.candidate?.sourceEntry?.declaration ??
                 invocation.candidate?.nativeEntryLocation ?? invocation.scope.source;
             if (startup.action === "debug.launch") {
-                await this.startConfigurationStop(selection, inputs.role, source);
+                await this.startConfigurationStop(selection, inputs.role, source, invocation.reportDebugger, observe);
             } else {
-                await this.attachAfterStartup(selection, inputs.role, source);
+                await this.attachAfterStartup(selection, inputs.role, source, invocation.reportDebugger, observe);
             }
             return;
         }
@@ -631,20 +651,24 @@ export class VsCodeRunDebugViews {
         if (debugGrant) await this.startConfigurationStop({ build, launch, debugGrant }, inputs.role);
     }
 
-    private async startConfigurationStop(request: BuildRunRequest, role: string, source?: SourceSpan): Promise<void> {
+    private async startConfigurationStop(request: BuildRunRequest, role: string,
+        source?: SourceSpan, report?: RunDebuggerObserver,
+        observe?: (event: OperationProgress<RunSession>) => void): Promise<void> {
         if (!request.debugGrant) throw new Error("Approve the configuration-stop debugger before launching it.");
-        const stopped = await this.requests.run<DebugSnapshot>("sarga/debug/launch", { request, role }, "Starting Sarga debugger");
-        await this.adoptStopped(stopped, request.launch.target, request.debugGrant, source);
+        const stopped = await this.requests.run<DebugSnapshot>("sarga/debug/launch", { request, role }, "Starting Sarga debugger",
+            update => observe?.({ ...update, snapshot: undefined }));
+        await this.adoptStopped(stopped, request.launch.target, request.debugGrant, source, report);
     }
 
-    private async adoptStopped(stopped: DebugSnapshot, target: TargetRef, grant: ActionGrant, source?: SourceSpan): Promise<void> {
+    private async adoptStopped(stopped: DebugSnapshot, target: TargetRef, grant: ActionGrant,
+        source?: SourceSpan, report?: RunDebuggerObserver): Promise<void> {
         const key = this.runKey(stopped.run);
         this.observed.set(key, stopped.run);
         this.managedDebugRuns.set(key, stopped.run);
         this.onRunsChanged(target);
         try {
             await this.startDebugger(target, { snapshot: stopped, grant },
-                "launch", `Sarga · ${target.target} · ${stopped.run.role}`, source);
+                "launch", `Sarga · ${target.target} · ${stopped.run.role}`, source, report);
         } catch (error) {
             try {
                 await this.requests.read<void>("sarga/run/stop", stopped.run);
@@ -658,10 +682,11 @@ export class VsCodeRunDebugViews {
     }
 
     private async attachAfterStartup(request: BuildRunRequest & { debugGrant: ActionGrant }, role: string,
-        source?: SourceSpan): Promise<void> {
-        const run = await this.startRunForDebugger(request, role);
+        source?: SourceSpan, report?: RunDebuggerObserver,
+        observe?: (event: OperationProgress<RunSession>) => void): Promise<void> {
+        const run = await this.startRunForDebugger(request, role, observe);
         try {
-            await this.debug(run, request.launch.target, request.debugGrant, source);
+            await this.debug(run, request.launch.target, request.debugGrant, source, report);
         } catch (error) {
             try {
                 await this.stopRun(run);
@@ -672,12 +697,14 @@ export class VsCodeRunDebugViews {
         }
     }
 
-    private startRunForDebugger(request: BuildRunRequest, role: string): Promise<RunRef> {
+    private startRunForDebugger(request: BuildRunRequest, role: string,
+        observe?: (event: OperationProgress<RunSession>) => void): Promise<RunRef> {
         return new Promise((ready, failed) => {
             let handedOff = false;
             const run = this.requests.run<RunSession>("sarga/run/buildAndRun", request, "Starting Sarga game for debugging",
                 update => {
                     this.observe(update);
+                    observe?.(update);
                     const snapshot = update.snapshot;
                     if (handedOff || snapshot?.phase !== OperationPhase.Running ||
                         (snapshot.readiness !== "ready" && snapshot.readiness !== "unavailable")) return;
@@ -735,7 +762,7 @@ export class VsCodeRunDebugViews {
         if (run) await this.attachRun(run);
     }
 
-    private async attachReviewedRun(run: RunRef): Promise<void> {
+    private async attachReviewedRun(run: RunRef, report: RunDebuggerObserver): Promise<void> {
         const target = run.build.target;
         if (!target) throw new Error("Select the running Sarga role.");
         const context = await this.requests.read<ActionContextResult>("sarga/actions/context", {
@@ -745,18 +772,18 @@ export class VsCodeRunDebugViews {
         const selected = action?.candidates.find(candidate => isDeepStrictEqual(candidate.workflow?.run, run));
         const diagnostic = action?.diagnostic ?? selected?.diagnostic;
         if (!selected || diagnostic) throw new Error(diagnostic?.message ?? "Sarga did not admit attaching to this running role.");
-        await this.attachRun(run);
+        await this.attachRun(run, report);
     }
 
-    private async attachRun(run: RunRef): Promise<void> {
+    private async attachRun(run: RunRef, report?: RunDebuggerObserver): Promise<void> {
         const target = run.build.target;
         if (!target) throw new Error("Select a Sarga run with a current target.");
         const grant = await reviewGrant(target.workspace, "debug.attach", target.graphFingerprint,
             "Attach to this Sarga process?", `${runLabel(run)} · ${runLocation(run)}`);
-        if (grant) await this.debug(run, target, grant);
+        if (grant) await this.debug(run, target, grant, undefined, report);
     }
 
-    private async detachRun(run: RunRef): Promise<void> {
+    async detachRun(run: RunRef): Promise<void> {
         if (!vscode.workspace.isTrusted) return;
         const local = [...this.debugRuns.values()].find(binding => isDeepStrictEqual(binding.run, run));
         if (local) {
@@ -771,7 +798,7 @@ export class VsCodeRunDebugViews {
         if (run) await this.stopRun(run);
     }
 
-    private async stopRun(run: RunRef): Promise<void> {
+    async stopRun(run: RunRef): Promise<void> {
         if (!vscode.workspace.isTrusted) return;
         await this.requests.read("sarga/run/stop", run);
         const session = this.running.get(run.id);
@@ -800,18 +827,19 @@ export class VsCodeRunDebugViews {
         return session;
     }
 
-    private async debug(run: RunRef, target: TargetRef, grant: ActionGrant, source?: SourceSpan): Promise<void> {
+    private async debug(run: RunRef, target: TargetRef, grant: ActionGrant,
+        source?: SourceSpan, report?: RunDebuggerObserver): Promise<void> {
         const selection: DebugSelection = { run, expectedBuild: run.build.identity, grant, world: run.nativeBinding?.worldId };
-        await this.startDebugger(target, selection, "attach", `Sarga · ${target.target} · ${runLabel(run)}`, source);
+        await this.startDebugger(target, selection, "attach", `Sarga · ${target.target} · ${runLabel(run)}`, source, report);
     }
 
     private async startDebugger(
         target: TargetRef, selection: DebugSelection | DebugSessionAdoption, request: "launch" | "attach", name: string,
-        source?: SourceSpan,
+        source?: SourceSpan, reportDebugger?: RunDebuggerObserver,
     ): Promise<void> {
         const token = randomUUID();
         const pinned = source?.contentDigest ? source : undefined;
-        this.approvals.set(token, { target, selection, request, source: pinned });
+        this.approvals.set(token, { target, selection, request, source: pinned, reportDebugger });
         try {
             const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(target.workspace.root));
             const started = await vscode.debug.startDebugging(folder, {

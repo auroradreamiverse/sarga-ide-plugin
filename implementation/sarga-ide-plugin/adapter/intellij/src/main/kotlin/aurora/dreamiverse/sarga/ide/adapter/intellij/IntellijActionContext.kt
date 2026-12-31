@@ -20,6 +20,7 @@ internal data class IntellijActionAnchor(
     val source: IntellijActionSource? = null,
     val pipelineDefinition: PipelineSourceSelection? = null,
     val sidebarSubject: IntellijActionSubject? = null,
+    val reportDebugger: IntellijDebuggerObserver? = null,
 ) {
     fun stillCurrent(): Boolean =
         file?.isValid != false && (source == null || source.document.modificationStamp == source.stamp) &&

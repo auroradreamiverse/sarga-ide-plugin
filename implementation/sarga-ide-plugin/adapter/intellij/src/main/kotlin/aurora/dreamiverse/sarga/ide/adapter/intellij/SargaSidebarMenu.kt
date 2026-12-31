@@ -483,7 +483,9 @@ private class IntellijSidebarActions(
                                 project,
                             ).open(BuildItemReviewQuery(review.query.target, review.item.id, review.measurements))
                         },
-                        debug = { review -> debugAuthored(node, review) },
+                        debug = { review, report -> debugAuthored(node, review, report) },
+                        stop = project.service<IntellijRunDebugViews>()::stop,
+                        detach = project.service<IntellijRunDebugViews>()::detach,
                         debugProblem = { review ->
                             SidebarEligibility.debugProblem(node, target, SidebarAction.DEBUG, review.measurements)
                         },
@@ -505,12 +507,14 @@ private class IntellijSidebarActions(
     private suspend fun debugAuthored(
         node: IntellijInventoryNode,
         review: BuildItemReview,
+        report: IntellijDebuggerObserver,
     ) {
         val authored = review.source
         val target = review.query.target
         check(!authored.contentDigest.isNullOrBlank()) { "Sarga did not verify the authored source revision." }
         val subject = IntellijActionSubject(resource = authored.uri)
-        val anchor = IntellijActionAnchor(null, node, target.workspace, sidebarSubject = subject)
+        val anchor =
+            IntellijActionAnchor(null, node, target.workspace, sidebarSubject = subject, reportDebugger = report)
         project.service<IntellijMenuContext>().invoke(anchor, "source.debug-entry") { candidate ->
             val entry = candidate.sourceEntry
             candidate.target == target && entry != null && entry.selector == review.item.selector &&

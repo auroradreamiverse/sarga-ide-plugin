@@ -2,7 +2,8 @@ import type { PipelineRun, SharedRunGraph } from "./CreativeProtocol";
 import * as vscode from "vscode";
 import { isDeepStrictEqual } from "node:util";
 import { BuildHierarchyKind, buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
-import type { ArtefactRef, OperationProgress } from "./SargaProtocol";
+import type { ArtefactRef, OperationProgress, RunRef } from "./SargaProtocol";
+import { renderRunDebugger, type RunDebuggerObserver, type RunDebuggerState } from "./VsCodeRunDebugger";
 import { VsCodeRunProgress, isRunProgressAction, type BuildResultActions } from "./VsCodeRunProgress";
 import { cacheSummary, warmCache } from "./VsCodeBuildItemReviewView";
 import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
@@ -26,7 +27,9 @@ export interface AuthoredStageMenu {
 
 export interface AuthoredRunActions {
     readonly build: (review: BuildItemReview) => Promise<void>;
-    readonly debug: (review: BuildItemReview) => Promise<void>;
+    readonly debug: (review: BuildItemReview, report: RunDebuggerObserver) => Promise<void>;
+    readonly stop?: (run: RunRef) => Promise<void>;
+    readonly detach?: (run: RunRef) => Promise<void>;
     readonly debugProblem: (review: BuildItemReview) => string | undefined;
     readonly showDebug?: boolean;
 }
@@ -54,6 +57,8 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
     let observation: SharedRunGraph | undefined;
     let observer: vscode.CancellationTokenSource | undefined;
     let observationVisible = false;
+    let debuggerState: RunDebuggerState | undefined;
+    let debugGeneration = 0;
     const script = `document.addEventListener("change", event => {
         if (event.target.matches("select[data-input]")) {
             host.postMessage({ action: "input:" + event.target.dataset.input + ":" + event.target.value });
@@ -102,6 +107,10 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
     }
 
     async function select(event: string): Promise<void> {
+        if (debuggerState && (event === "debug-stop" || event === "debug-detach")) {
+            await controlDebugger(event, debuggerState.run);
+            return;
+        }
         if (event === "run-options") {
             showOptions = !showOptions;
             update();
@@ -113,7 +122,7 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
             return;
         }
         const measurement = /^input:(\d+):(\d+)$/u.exec(event);
-        const invoke = event === "debug" ? actions?.debug : event === "build" ? actions?.build : undefined;
+        const invoke = actions && (event === "debug" || event === "build");
         if (!measurement && event !== "run" && !invoke) return;
         const problem = event === "debug" ? debugProblem() : undefined;
         if (problem) {
@@ -140,7 +149,16 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
                     cold = cold && !!review.refreshScope;
                     message = "The authored inputs changed. Review the current selection.";
                 } else if (!closed && invoke) {
-                    await invoke(current);
+                    if (event === "debug" && actions) {
+                        const owner = ++debugGeneration;
+                        await actions.debug(current, state => {
+                            if (closed || owner !== debugGeneration) return;
+                            debuggerState = state;
+                            update();
+                        });
+                    } else {
+                        await actions?.build(current);
+                    }
                 } else if (!closed) {
                     observationVisible = false;
                     progress.reset();
@@ -155,6 +173,16 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
             message = failure instanceof Error ? failure.message : String(failure);
         } finally {
             busy = false;
+            update();
+        }
+    }
+
+    async function controlDebugger(event: string, run: RunRef): Promise<void> {
+        try {
+            const handler = event === "debug-stop" ? actions?.stop : actions?.detach;
+            await handler?.(run);
+        } catch (failure) {
+            message = failure instanceof Error ? failure.message : String(failure);
             update();
         }
     }
@@ -186,7 +214,8 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
         const results = result && [cacheSummary(result.refreshScope), ...result.outputPaths];
         const unavailable = debugProblem();
         const problems = [...review.diagnostics.map(item => item.message), message, showOptions && unavailable].filter((line): line is string => typeof line === "string" && line.length > 0);
-        const disabled = busy || !!observer || !!review.diagnostics.length;
+        const disabled = busy || !!observer || !!review.diagnostics.length ||
+            (!!debuggerState && debuggerState.state !== "Disconnected");
         const more = actions ? `<button data-action="run-options" aria-label="Run actions" aria-expanded="${showOptions}">▾</button>
 ${showOptions ? `<div aria-label="Run actions">
 <button data-action="build"${disabled ? " disabled" : ""}>Build</button>
@@ -209,7 +238,7 @@ border:1px solid var(--vscode-dropdown-border)}button:disabled{opacity:.55}[role
 </select><small>${escapeHtml(cacheDetail)}</small></label>
 ${fields ? `<section><h2>Measurement inputs</h2>${fields}</section>` : ""}
 <article aria-label="Run inputs">${detail.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</article>
-${progress.render()}
+${progress.render()}${renderRunDebugger(debuggerState)}
 ${observationVisible && observation?.exit ? `<p>Observed exit ${observation.exit.exitCode} · ${observation.exit.elapsedMillis} ms</p>` : ""}
 ${results ? `<section aria-label="CLI-reported outputs">${results.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}
 ${problems.length ? `<section role="status">${problems.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}`;

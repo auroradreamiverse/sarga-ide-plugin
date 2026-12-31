@@ -660,16 +660,18 @@ internal class SargaDebugServer(
             id = handles.frameId(frame)
             val evidence = frame.sourceEvidence?.takeIf { it.unitId == "unreal.blueprint" }
             name = evidence?.let { "${frame.title} (${it.nativeInputId})" } ?: frame.title
-            val position =
-                frame.authored?.let { sourceFiles?.coordinates(it) }
-                    ?: frame.native?.let { sourceFiles?.coordinates(it) }
+            val authored = frame.authored?.let { sourceFiles?.coordinates(it) }
+            val position = authored ?: frame.native?.let { sourceFiles?.coordinates(it) }
             if (position == null) {
                 line = 0
                 column = 0
             } else {
                 line = position.from.line
                 column = position.from.column
-                source = position.source
+                source =
+                    position.source.apply {
+                        origin = if (authored != null) "Authored Sarga source" else "Native source"
+                    }
                 endLine = position.to.line
                 endColumn = position.to.column
             }

@@ -3,6 +3,7 @@ import type { LaunchInputs } from "./ContextualLaunchSelection";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
 import { OperationPhase, type ArtefactRef, type BuildAction, type OperationProgress, type RunDestination, type RunRef,
     type RunSession } from "./SargaProtocol";
+import { renderRunDebugger, type RunDebuggerObserver, type RunDebuggerState } from "./VsCodeRunDebugger";
 import { VsCodeRunProgress, isRunProgressAction, type BuildResultActions } from "./VsCodeRunProgress";
 
 type RunOptions = {
@@ -15,9 +16,11 @@ type RunOptions = {
     readonly destinations: () => Promise<readonly RunDestination[]>;
     readonly builds: (destination: RunDestination) => Promise<readonly BuildAction[]>;
     readonly start: (destination: RunDestination, build: BuildAction | undefined, args: readonly string[],
-        observe: (event: OperationProgress<RunSession>) => void) => Promise<RunSession | void>;
-    readonly debugSaved?: (destination: RunDestination, args: readonly string[]) => Promise<void>;
-    readonly attach?: (run: RunRef) => Promise<void>;
+        observe: (event: OperationProgress<RunSession>) => void, debug: RunDebuggerObserver) => Promise<RunSession | void>;
+    readonly debugSaved?: (destination: RunDestination, args: readonly string[],
+        observe: (event: OperationProgress<RunSession>) => void, debug: RunDebuggerObserver) => Promise<void>;
+    readonly attach?: (run: RunRef, debug: RunDebuggerObserver) => Promise<void>;
+    readonly detach?: (run: RunRef) => Promise<void>;
     readonly cancel: (operation: string) => Promise<void>;
     readonly stop: (run: RunRef) => Promise<void>;
     readonly rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => Promise<RunSession | void>;
@@ -39,6 +42,16 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
     let operation: string | undefined;
     let lastSequence = -1;
     let session: RunSession | undefined;
+    let debuggerState: RunDebuggerState | undefined;
+    let debugGeneration = 0;
+    const observeDebug = (): RunDebuggerObserver => {
+        const owner = ++debugGeneration;
+        return next => {
+            if (owner !== debugGeneration || closed) return;
+            debuggerState = next;
+            update();
+        };
+    };
     const progress = new VsCodeRunProgress(actionsForResult, "Run");
     const script = `document.addEventListener("change", event => {
         if (event.target.matches("select[data-choice]")) {
@@ -60,11 +73,15 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
             return;
         }
         try {
-            if (event === "cancel" && busy && operation) {
+            if (event === "debug-detach" && debuggerState && options.detach) {
+                await options.detach(debuggerState.run);
+            } else if (event === "debug-stop" && debuggerState) {
+                await stop(debuggerState.run);
+            } else if (event === "cancel" && busy && operation) {
                 await options.cancel(operation);
             } else if (event.startsWith("attach:") && session?.phase === OperationPhase.Running && options.attach) {
                 const run = session.roles[Number(event.slice("attach:".length))];
-                if (run) await options.attach(run);
+                if (run) await options.attach(run, observeDebug());
             } else if (event.startsWith("stop:") && session?.phase === OperationPhase.Running) {
                 const run = session.roles[Number(event.slice("stop:".length))];
                 if (run) await stop(run);
@@ -132,7 +149,10 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
                 }
             }
             const values = selected.acceptsArguments ? args.split(/\r?\n/u).filter(Boolean) : [];
-            if (!closed) return debug ? debug(current, values) : options.start(current, action, values, observe);
+            if (!closed) {
+                const report = observeDebug();
+                return debug ? debug(current, values, observe, report) : options.start(current, action, values, observe, report);
+            }
         });
     }
 
@@ -177,7 +197,7 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
     }
 
     function canRun(): boolean {
-        return session?.phase !== OperationPhase.Running && !busy && !!destination && !hasErrors(destination) && (!!options.saved || (!!action && !hasErrors(action)));
+        return (!debuggerState || debuggerState.state === "Disconnected") && session?.phase !== OperationPhase.Running && !busy && !!destination && !hasErrors(destination) && (!!options.saved || (!!action && !hasErrors(action)));
     }
 
     function render(): string {
@@ -209,7 +229,7 @@ ${options.saved ? "" : `<label>Build<select data-choice="build"${busy ? " disabl
         option(index, action === item, [item.variant, item.id, item.toolchain].join(" · "))).join("")}</select></label>`}
 ${destination?.acceptsArguments ? `<label>Arguments<textarea aria-label="One launch argument per line"${busy ? " disabled" : ""}>${escapeHtml(args)}</textarea></label>` : ""}
 ${diagnostics.length ? `<p role="status">${escapeHtml(diagnostics.join("\n"))}</p>` : ""}
-${progress.render()}${session ? renderSession(session, !!options.attach) : ""}`;
+${progress.render()}${renderRunDebugger(debuggerState)}${session ? renderSession(session, !!options.attach) : ""}`;
     }
 }
 

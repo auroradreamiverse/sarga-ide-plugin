@@ -35,9 +35,14 @@ internal data class IntellijGameRunSelection(
     val debug: Boolean = false,
 )
 
+internal typealias GameDebugAction =
+    suspend (RunDestination, BuildAction?, List<String>, (SargaProgress) -> Unit, IntellijDebuggerObserver) -> Unit
+
 internal interface IntellijGameRunActions {
-    val debugSaved: (suspend (RunDestination, List<String>) -> Unit)? get() = null
-    val attach: (suspend (RunRef) -> Unit)? get() = null
+    val debugSaved: GameDebugAction? get() = null
+    val debugNew: GameDebugAction? get() = null
+    val attach: (suspend (RunRef, IntellijDebuggerObserver) -> Unit)? get() = null
+    val detach: (suspend (RunRef) -> Unit)? get() = null
 
     suspend fun destinations(): List<RunDestination>
 
@@ -130,6 +135,11 @@ private class IntellijGameRunView(
     private val arguments = JBTextArea(3, 36)
     private val status = JBTextArea().apply { isEditable = false }
     private val controls = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
+    private val debugger =
+        IntellijRunDebugger(requests, actions::stop, actions.detach) {
+            runButton.isEnabled = canRun()
+            debugSaved.isEnabled = canRun()
+        }
 
     init {
         add(header, BorderLayout.NORTH)
@@ -139,16 +149,17 @@ private class IntellijGameRunView(
                 add(fields)
                 add(status)
                 add(progress)
+                add(debugger)
                 add(controls)
             },
             BorderLayout.CENTER,
         )
-        runButton.addActionListener { start() }
+        runButton.addActionListener { start(actions.debugNew) }
         debugSaved.addActionListener { start(actions.debugSaved) }
         render()
     }
 
-    private fun start(debug: (suspend (RunDestination, List<String>) -> Unit)? = null) {
+    private fun start(debug: GameDebugAction?) {
         val current = destination ?: return
         if (!canRun()) return
         val selected = build
@@ -159,12 +170,13 @@ private class IntellijGameRunView(
                 .toList()
                 .takeIf { current.acceptsArguments }
                 .orEmpty()
+        val report = debugger.observe()
         execute { observe ->
             recheck(current, selected)
             if (debug == null) {
                 actions.start(current, selected, inputs, observe)
             } else {
-                debug(current, inputs)
+                debug(current, selected, inputs, { observe(it.copy(snapshot = null)) }, report)
                 null
             }
         }
@@ -172,6 +184,7 @@ private class IntellijGameRunView(
 
     override fun dispose() {
         job?.cancel()
+        debugger.close()
         progress.close()
     }
 
@@ -293,7 +306,7 @@ private class IntellijGameRunView(
         val hasBuild = selection.saved != null || build?.prerequisites?.none { it.severity == "error" } == true
         val hasSession = session?.phase == OperationPhase.RUNNING
         val ready = available && hasBuild
-        return !hasSession && !running && ready
+        return !hasSession && !running && ready && !debugger.acceptingControls
     }
 
     private fun render() {
@@ -366,7 +379,10 @@ private class IntellijGameRunView(
             current.roles.forEach { run ->
                 val attach: (() -> Unit)? =
                     actions.attach?.takeIf { active }?.let { connect ->
-                        { requests.action { connect(run) } }
+                        {
+                            val report = debugger.observe()
+                            requests.action { connect(run, report) }
+                        }
                     }
                 val primary: () -> Unit = {
                     if (active) {

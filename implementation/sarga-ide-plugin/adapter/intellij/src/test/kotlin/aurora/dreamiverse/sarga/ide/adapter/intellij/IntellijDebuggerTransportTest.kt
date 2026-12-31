@@ -41,7 +41,8 @@ import java.util.concurrent.atomic.AtomicReference
 internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
     fun testAttachingUsesUriPositionsAndRoutesControlsToTheSuspendedThread() =
         withDebugger { fixture ->
-            val session = open(fixture)
+            val state = AtomicReference<IntellijDebuggerUpdate>()
+            val session = open(fixture, report = { if (it.state != null) state.set(it) })
             val initialized = fixture.awaitCommand("initialize").getAsJsonObject("arguments")
             assertEquals("sarga", initialized.get("adapterID").asString)
             assertEquals("uri", initialized.get("pathFormat").asString)
@@ -63,6 +64,15 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
                     session.isSuspended && session.currentPosition?.line == 1
                 }
             }
+            assertEquals(fixture.run, state.get()?.run)
+            assertEquals("Paused", state.get()?.state)
+            assertTrue(
+                state
+                    .get()
+                    ?.detail
+                    .orEmpty()
+                    .contains("renderStep"),
+            )
             withContext(Dispatchers.EDT) {
                 val active = session.suspendContext?.activeExecutionStack as SargaExecutionStack
                 assertEquals(7, active.threadId)
@@ -83,6 +93,8 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
             await("the editor to resume") { withContext(Dispatchers.EDT) { !session.isSuspended } }
             withContext(Dispatchers.EDT) { session.stop() }
             assertFalse(fixture.terminatesDebuggee())
+            assertEquals("Disconnected", state.get()?.state)
+            assertTrue(state.get()?.finished == true)
         }
 
     fun testLaunchRegistersConditionalBreakpointsBeforeConfiguringAndKeepsMutingInSync() =
@@ -603,6 +615,7 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
         fixture: DebuggerFixture,
         ownsRun: Boolean = false,
         starter: () -> Process = fixture::startPeer,
+        report: IntellijDebuggerObserver? = null,
     ): XDebugSession =
         withContext(Dispatchers.EDT) {
             val name = "Sarga transport · ${fixture.root.fileName}"
@@ -622,6 +635,7 @@ internal class IntellijDebuggerTransportTest : IntellijSdkPlatformTestCase() {
                                         if (ownsRun) server.launch(arguments) else server.attach(arguments)
                                     },
                                     startAdapter = starter,
+                                    reportDebugger = report,
                                 )
                         },
                     ).sessionName(name)

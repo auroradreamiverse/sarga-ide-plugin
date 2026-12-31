@@ -26,6 +26,7 @@ internal class IntellijGameRunLaunch(
     private val execution: IntellijExecutionProgress,
     private val validate: suspend () -> Unit,
     private val stopRun: suspend (RunRef) -> Unit,
+    private val detachRun: suspend (RunRef) -> Unit,
     private val record: (RunSession) -> Unit,
 ) {
     private val requests get() = project.service<IntellijRequests>()
@@ -34,9 +35,9 @@ internal class IntellijGameRunLaunch(
 
     suspend fun open(
         configured: String?,
-        debug: (suspend (BuildRunRequest) -> Unit)? = null,
-        attach: suspend (RunRef) -> Unit,
-        adopt: suspend (DebugSessionAdoption) -> Unit,
+        debug: (suspend (BuildRunRequest, (SargaProgress) -> Unit, IntellijDebuggerObserver) -> Unit)? = null,
+        attach: suspend (RunRef, IntellijDebuggerObserver) -> Unit,
+        adopt: suspend (DebugSessionAdoption, IntellijDebuggerObserver) -> Unit,
     ) {
         val saved = candidate.evidence?.ref
         if (saved != null) reopen(saved)
@@ -54,22 +55,47 @@ internal class IntellijGameRunLaunch(
 
     private inner class GameActions(
         private val subject: IntellijGameRunSelection,
-        private val debug: (suspend (BuildRunRequest) -> Unit)?,
-        private val attachRun: suspend (RunRef) -> Unit,
-        private val adopt: suspend (DebugSessionAdoption) -> Unit,
+        private val debug: (suspend (BuildRunRequest, (SargaProgress) -> Unit, IntellijDebuggerObserver) -> Unit)?,
+        private val attachRun: suspend (RunRef, IntellijDebuggerObserver) -> Unit,
+        private val adopt: suspend (DebugSessionAdoption, IntellijDebuggerObserver) -> Unit,
     ) : IntellijGameRunActions {
-        override val attach: suspend (RunRef) -> Unit = { run ->
+        override val attach: suspend (RunRef, IntellijDebuggerObserver) -> Unit = { run, report ->
             checkGameAttach(requests, run)
-            attachRun(run)
+            attachRun(run, report)
         }
 
-        override val debugSaved: (suspend (RunDestination, List<String>) -> Unit)? =
-            subject.saved?.let { saved -> { destination, arguments -> debugSaved(saved, destination, arguments) } }
+        override val detach: suspend (RunRef) -> Unit = detachRun
+
+        override val debugSaved: GameDebugAction? =
+            subject.saved?.let { saved ->
+                {
+                    destination,
+                    _,
+                    arguments,
+                    observe,
+                    report,
+                    ->
+                    debugSaved(saved, destination, arguments, observe, report)
+                }
+            }
+
+        override val debugNew: GameDebugAction? =
+            debug?.let { start ->
+                { destination, build, arguments, observe, report ->
+                    val prepared = IntellijPreparedEntry(target, checkNotNull(build), destination, subject.inputs)
+                    selection.reviewEntry(prepared, arguments)?.let {
+                        validate()
+                        start(it, observe, report)
+                    }
+                }
+            }
 
         private suspend fun debugSaved(
             ref: ArtefactRef,
             destination: RunDestination,
             arguments: List<String>,
+            observe: (SargaProgress) -> Unit,
+            report: IntellijDebuggerObserver,
         ) {
             reopen(ref)
             val launch =
@@ -93,10 +119,10 @@ internal class IntellijGameRunLaunch(
                     "Debugging saved Sarga build",
                     target,
                     DebugLaunchRequest(launch, grant),
-                    {},
+                    observe,
                     SargaWorkflowServer::launchSavedDebug,
                 )
-            adopt(DebugSessionAdoption(stopped, grant))
+            adopt(DebugSessionAdoption(stopped, grant), report)
         }
 
         override suspend fun destinations(): List<RunDestination> =
@@ -130,12 +156,7 @@ internal class IntellijGameRunLaunch(
                 val prepared = IntellijPreparedEntry(target, checkNotNull(build), destination, subject.inputs)
                 selection.reviewEntry(prepared, arguments)?.let {
                     validate()
-                    if (debug == null) {
-                        execute("Run Game", it, observe, SargaWorkflowServer::buildAndRun)
-                    } else {
-                        debug.invoke(it)
-                        null
-                    }
+                    execute("Run Game", it, observe, SargaWorkflowServer::buildAndRun)
                 }
             } else {
                 reopen(ref)

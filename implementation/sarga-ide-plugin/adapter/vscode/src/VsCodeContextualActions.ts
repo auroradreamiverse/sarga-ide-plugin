@@ -12,12 +12,14 @@ import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 import { resolveDependenciesAction } from "./VsCodeActionPreparation";
 import type { VsCodeActionPreparation } from "./VsCodeActionPreparation";
 import { isSourceEditorAction } from "./VsCodeSourceActions";
+import type { RunDebuggerObserver } from "./VsCodeRunDebugger";
 
 export interface ContextualActionInvocation {
     readonly selection: ActionContextSelection;
     readonly scope: ActionContextScope;
     readonly action: ContextualAction;
     readonly candidate?: ContextualActionCandidate;
+    readonly reportDebugger?: RunDebuggerObserver;
 }
 
 export type ContextualActionHandler = (invocation: ContextualActionInvocation) => Promise<void>;
@@ -38,7 +40,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
     }
 
     async openSelection(selection: ActionContextSelection, actionId?: string,
-        accepts?: (candidate: ContextualActionCandidate) => boolean): Promise<void> {
+        accepts?: (candidate: ContextualActionCandidate) => boolean, reportDebugger?: RunDebuggerObserver): Promise<void> {
         this.active?.cancel();
         const cancellation = new vscode.CancellationTokenSource();
         this.active = cancellation;
@@ -49,7 +51,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         });
         let dispatch: (() => Promise<void>) | undefined;
         try {
-            dispatch = await this.choose(selection, cancellation.token, actionId, accepts);
+            dispatch = await this.choose(selection, cancellation.token, actionId, accepts, reportDebugger);
         } catch (failure) {
             if (!cancellation.token.isCancellationRequested) throw failure;
         } finally {
@@ -81,7 +83,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
 
     private async choose(selection: ActionContextSelection, token: vscode.CancellationToken,
         actionId?: string,
-        accepts?: (candidate: ContextualActionCandidate) => boolean): Promise<(() => Promise<void>) | undefined> {
+        accepts?: (candidate: ContextualActionCandidate) => boolean, reportDebugger?: RunDebuggerObserver): Promise<(() => Promise<void>) | undefined> {
         const initial = await this.read(selection, token);
         if (token.isCancellationRequested) return;
         const applicable = initial.actions.filter(action => (!actionId || action.id === actionId) &&
@@ -139,7 +141,8 @@ export class VsCodeContextualActions implements vscode.Disposable {
         }
         return async () => {
             const invocation = await this.preparation.prepare({ selection, scope: refreshed.scope, action, candidate: freshCandidate });
-            if (invocation) await this.handlers.get(invocation.action.id)?.(invocation);
+            if (invocation) await this.handlers.get(invocation.action.id)?.(
+                reportDebugger ? { ...invocation, reportDebugger } : invocation);
         };
     }
 

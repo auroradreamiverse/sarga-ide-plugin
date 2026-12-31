@@ -135,20 +135,24 @@ internal class IntellijRunDebugViews(private val project: Project) {
             val validate = suspend { requireCurrentSource(action, scope, choice, anchor) }
             val destinationId = choice.destination?.id ?: configuredDestination(target)
             val view =
-                IntellijGameRunLaunch(project, target, choice, execution, validate, ::stop) { session ->
+                IntellijGameRunLaunch(project, target, choice, execution, validate, ::stop, ::detach) { session ->
                     recordSession(null, session)
                 }
-            val debug: (suspend (BuildRunRequest) -> Unit)? =
+            val debug: (suspend (BuildRunRequest, (SargaProgress) -> Unit, IntellijDebuggerObserver) -> Unit)? =
                 if (action == IntellijExecutionAction.DEBUG_GAME) {
-                    { request ->
+                    { request, observe, report ->
                         val mode = requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label)
-                        if (mode != null) debugEntry(request, mode, choice.nativeEntryLocation, validate)
+                        if (mode !=
+                            null
+                        ) {
+                            debugEntry(request, mode, choice.nativeEntryLocation, report, observe, validate)
+                        }
                     }
                 } else {
                     null
                 }
-            view.open(destinationId.takeUnless(String::isBlank), debug, ::attach) { adoption ->
-                adoptStopped(target, adoption)
+            view.open(destinationId.takeUnless(String::isBlank), debug, ::attach) { adoption, report ->
+                adoptStopped(target, adoption, report = report)
             }
             return
         }
@@ -198,7 +202,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 if (debug) {
                     val mode =
                         requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label) ?: return
-                    debugEntry(selection, mode, choice.reviewedSource(), validate)
+                    debugEntry(selection, mode, choice.reviewedSource(), anchor.reportDebugger, validate = validate)
                 } else {
                     validate()
                     run("Build and run ${target.target}", target, selection, SargaWorkflowServer::buildAndRun)
@@ -211,9 +215,6 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     fun configuredDestination(target: TargetRef): String =
         PropertiesComponent.getInstance(project).getValue(destinationKey(target)).orEmpty()
-
-    private fun destinationKey(target: TargetRef): String =
-        "sarga.runDestination.${wireJson.toJson(listOf(target.workspace.root, target.module, target.target))}"
 
     private suspend fun requireCurrentSource(
         action: IntellijExecutionAction,
@@ -240,10 +241,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
         check(run.build.target == target) { "The selected run belongs to a different Sarga target." }
         when (action) {
             IntellijExecutionAction.ATTACH -> attach(run)
-            IntellijExecutionAction.DETACH -> {
-                requests.requireTrust()
-                if (!SargaDebugProcess.detach(project, run)) requests.query<Unit>(run, SargaWorkflowServer::detachDebug)
-            }
+            IntellijExecutionAction.DETACH -> detach(run)
             IntellijExecutionAction.STOP -> stop(run)
             IntellijExecutionAction.RESTART -> rerun(run)
             else -> error("The selected Sarga action is not a run control.")
@@ -288,6 +286,8 @@ internal class IntellijRunDebugViews(private val project: Project) {
         selection: BuildRunRequest,
         mode: DebugStartup,
         source: SourceSpan? = null,
+        report: IntellijDebuggerObserver? = null,
+        observe: (SargaProgress) -> Unit = {},
         validate: suspend () -> Unit,
     ): Boolean {
         val target = selection.launch.target
@@ -305,13 +305,21 @@ internal class IntellijRunDebugViews(private val project: Project) {
         if (mode == DebugStartup.STOP_BEFORE_START) {
             val console = views.console("Start Sarga Game for Debugging")
             val input = mapOf("request" to reviewed, "role" to role)
-            val snapshot = execution.run<DebugSnapshot>(
-                "Starting Sarga debugger", target, input, { render(console, it) }, SargaWorkflowServer::launchDebug,
-            )
-            adoptStopped(target, DebugSessionAdoption(snapshot, grant), source)
+            val snapshot =
+                execution.run<DebugSnapshot>(
+                    "Starting Sarga debugger",
+                    target,
+                    input,
+                    {
+                        render(console, it)
+                        observe(it)
+                    },
+                    SargaWorkflowServer::launchDebug,
+                )
+            adoptStopped(target, DebugSessionAdoption(snapshot, grant), source, report)
         } else {
             val run = startRunForDebugger(reviewed, role)
-            startReviewedDebugger(run) { attachDebugger(target, run, grant, source) }
+            startReviewedDebugger(run) { attachDebugger(target, run, grant, source, report) }
         }
         return true
     }
@@ -320,11 +328,12 @@ internal class IntellijRunDebugViews(private val project: Project) {
         target: TargetRef,
         adoption: DebugSessionAdoption,
         source: SourceSpan? = null,
+        report: IntellijDebuggerObserver? = null,
     ) {
         val run = adoption.snapshot.run
         runs[run.id to run.role] = run
         trackInventoryRun(run, true)
-        startReviewedDebugger(run) { SargaDebugProcess.launch(project, target, adoption, source) }
+        startReviewedDebugger(run) { SargaDebugProcess.launch(project, target, adoption, source, report) }
     }
 
     private suspend fun startReviewedDebugger(run: RunRef, start: suspend () -> Unit) {
@@ -370,7 +379,10 @@ internal class IntellijRunDebugViews(private val project: Project) {
         attach(run)
     }
 
-    private suspend fun attach(run: RunRef) {
+    private suspend fun attach(
+        run: RunRef,
+        report: IntellijDebuggerObserver? = null,
+    ) {
         val target = checkNotNull(run.build.target)
         val grant =
             requests.review(
@@ -379,7 +391,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 target.graphFingerprint,
                 "Attach to ${runLabel(run)}?",
             ) ?: return
-        attachDebugger(target, run, grant)
+        attachDebugger(target, run, grant, report = report)
     }
 
     private suspend fun attachDebugger(
@@ -387,9 +399,10 @@ internal class IntellijRunDebugViews(private val project: Project) {
         run: RunRef,
         grant: ActionGrant,
         source: SourceSpan? = null,
+        report: IntellijDebuggerObserver? = null,
     ) {
         val request = DebugRequest(run, run.nativeBinding?.worldId, run.build.identity, grant)
-        SargaDebugProcess.start(project, target, request, source)
+        SargaDebugProcess.start(project, target, request, source, report)
     }
 
     private suspend fun startRunForDebugger(
@@ -422,13 +435,18 @@ internal class IntellijRunDebugViews(private val project: Project) {
         }
     }
 
+    suspend fun detach(run: RunRef) {
+        requests.requireTrust()
+        if (!SargaDebugProcess.detach(project, run)) requests.query<Unit>(run, SargaWorkflowServer::detachDebug)
+    }
+
     suspend fun stop() {
         requests.requireTrust()
         val run = chooseRun() ?: return
         stop(run)
     }
 
-    private suspend fun stop(run: RunRef) {
+    suspend fun stop(run: RunRef) {
         requests.requireTrust()
         requests.query<Unit>(run, SargaWorkflowServer::stop)
         runs.remove(run.id to run.role)
@@ -558,6 +576,9 @@ internal class IntellijRunDebugViews(private val project: Project) {
     private suspend fun chooseRun(): RunRef? =
         requests.choose("Sarga Runtime Role", runs.values.sortedBy(::runLabel), ::runLabel)
 }
+
+private fun destinationKey(target: TargetRef): String =
+    "sarga.runDestination.${wireJson.toJson(listOf(target.workspace.root, target.module, target.target))}"
 
 private fun runLabel(run: RunRef): String {
     val native = run.nativeBinding

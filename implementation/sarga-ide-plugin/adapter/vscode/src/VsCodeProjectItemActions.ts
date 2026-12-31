@@ -1,5 +1,6 @@
 import type { PipelineRun } from "./CreativeProtocol";
 import type { OperationProgress } from "./SargaProtocol";
+import type { RunDebuggerObserver } from "./VsCodeRunDebugger";
 import * as vscode from "vscode";
 import { BuildHierarchyKind, type BuildItemReview } from "./BuildHierarchyProtocol";
 import type { ContextualActionCandidate, PipelineSelection } from "./ActionContextProtocol";
@@ -16,7 +17,7 @@ import type { VsCodeTargetDetails } from "./VsCodeTargetDetails";
 export class VsCodeProjectItemActions {
     constructor(private readonly tree: VsCodeProjectTree, private readonly contextual: VsCodeContextualActions,
         private readonly views: ReadOnlyViews, private readonly targets: VsCodeTargetDetails,
-        private readonly creative: VsCodeCreativeViews, private readonly execution: Pick<VsCodeRunDebugViews, "buildItem" | "gameBuild" | "runItem">) {}
+        private readonly creative: VsCodeCreativeViews, private readonly execution: Pick<VsCodeRunDebugViews, "buildItem" | "gameBuild" | "runItem" | "stopRun" | "detachRun">) {}
 
     async open(item: ProjectTreeItem, action: ProjectItemCommand): Promise<void> {
         const workspace = this.tree.itemWorkspace(item);
@@ -65,7 +66,9 @@ export class VsCodeProjectItemActions {
                         target: review.query.target, itemId: review.item.id, measurements: review.measurements,
                     }),
                     debugProblem: review => projectItemProblem(item, "debug", target, review.measurements),
-                    debug: review => this.debugAuthored(review),
+                    debug: (review, report) => this.debugAuthored(review, report),
+                    stop: run => this.execution.stopRun(run),
+                    detach: run => this.execution.detachRun(run),
                     showDebug: action === "debug",
                 });
             return;
@@ -109,7 +112,7 @@ export class VsCodeProjectItemActions {
         }
     }
 
-    private async debugAuthored(review: BuildItemReview): Promise<void> {
+    private async debugAuthored(review: BuildItemReview, report: RunDebuggerObserver): Promise<void> {
         const { item, source, query: { target } } = review;
         if (!source.contentDigest) throw new Error("Sarga did not verify the authored source revision.");
         await this.contextual.openSelection({ workspace: target.workspace, subject: { resource: source.uri } },
@@ -117,7 +120,7 @@ export class VsCodeProjectItemActions {
                 candidate.sourceEntry.declaration.uri === source.uri &&
                 candidate.sourceEntry.declaration.contentDigest === source.contentDigest &&
                 candidate.target?.graphFingerprint === target.graphFingerprint &&
-                candidate.target.target === target.target && candidate.target.module === target.module);
+                candidate.target.target === target.target && candidate.target.module === target.module, report);
     }
 
     private async launchAuthored(review: BuildItemReview, observe: (event: OperationProgress<PipelineRun>) => void): Promise<void> {
