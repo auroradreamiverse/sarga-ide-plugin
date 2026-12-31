@@ -22,6 +22,10 @@ type ScaffoldFormRequest = import("../ScaffoldFormProtocol").ScaffoldFormEvent;
     const review = get<HTMLElement>("review-panel");
     const reviewTab = get<HTMLButtonElement>("review-tab");
     const button = get<HTMLButtonElement>("review");
+    const create = get<HTMLButtonElement>("create");
+    const back = get<HTMLButtonElement>("back");
+    const detailsTab = get<HTMLButtonElement>("details-tab");
+    const status = get<HTMLParagraphElement>("created-status");
     const selectedFolders = new Map<string, string>();
     const selectedLayout = new Map<string, string>();
     const selectedProfiles = new Map<string, string>();
@@ -81,6 +85,8 @@ type ScaffoldFormRequest = import("../ScaffoldFormProtocol").ScaffoldFormEvent;
         hasReview = false;
         reviewTab.disabled = true;
         button.disabled = false;
+        create.disabled = true;
+        status.hidden = true;
         problem.hidden = true;
         showReview(false);
         host.postMessage({ type: "invalidate" });
@@ -100,7 +106,14 @@ type ScaffoldFormRequest = import("../ScaffoldFormProtocol").ScaffoldFormEvent;
     details.addEventListener("change", invalidate);
     get("browse").addEventListener("click", () => host.postMessage({ type: "chooseLocation" }));
     get("details-tab").addEventListener("click", () => showReview(false));
-    get("back").addEventListener("click", () => showReview(false));
+    back.addEventListener("click", () => showReview(false));
+    create.addEventListener("click", () => {
+        if (!hasReview) return;
+        create.disabled = true;
+        back.disabled = true;
+        detailsTab.disabled = true;
+        host.postMessage({ type: "create", request: sequence });
+    });
     reviewTab.addEventListener("click", () => { if (hasReview) showReview(true); });
     details.addEventListener("submit", event => {
         event.preventDefault();
@@ -124,7 +137,17 @@ type ScaffoldFormRequest = import("../ScaffoldFormProtocol").ScaffoldFormEvent;
             invalidate();
         } else if (update.request === sequence) {
             button.disabled = false;
+            back.disabled = false;
+            detailsTab.disabled = false;
+            if (update.type === "created") {
+                status.textContent = `Created ${update.path}.`;
+                status.hidden = false;
+                return;
+            }
             if (update.type === "failure") {
+                showReview(false);
+                hasReview = false;
+                reviewTab.disabled = true;
                 problem.textContent = update.message;
                 problem.hidden = false;
                 return;
@@ -132,6 +155,8 @@ type ScaffoldFormRequest = import("../ScaffoldFormProtocol").ScaffoldFormEvent;
             const { plan } = update;
             hasReview = true;
             reviewTab.disabled = false;
+            create.disabled = false;
+            status.hidden = true;
             get("destination").textContent = update.path;
             get("review-syntax").textContent = plan.selection.dialect === "kotlin" ? "Kotlin" : "Java";
             const rows = [

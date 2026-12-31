@@ -55,3 +55,13 @@ data class ScaffoldModuleReview(
     val targetKind: String?,
     val dependencies: List<String>,
 )
+
+/**
+ * The exact local plan explicitly approved by the editor.
+ * @property selection The selection contained in the review.
+ * @property revision The plan revision returned by the shared scaffolding service.
+ */
+data class ScaffoldProjectApproval(
+    val selection: ScaffoldProjectSelection,
+    val revision: String,
+)

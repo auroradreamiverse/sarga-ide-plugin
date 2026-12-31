@@ -8,6 +8,9 @@ interface ScaffoldingPort {
     /** Reviews the exact local file and registration inventory for new project inputs. */
     fun reviewProject(selection: ScaffoldProjectSelection): Result<ScaffoldProjectReview>
 
+    /** Creates the project described by the exact reviewed inputs. */
+    fun createProject(approval: ScaffoldProjectApproval): Result<Uri>
+
     /** Lists the starter choices available for the requested project or module. */
     fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>>
 

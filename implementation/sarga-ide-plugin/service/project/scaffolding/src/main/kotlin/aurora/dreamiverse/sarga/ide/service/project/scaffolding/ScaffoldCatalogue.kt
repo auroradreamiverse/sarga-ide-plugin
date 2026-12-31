@@ -14,7 +14,10 @@ internal class ScaffoldCatalogue private constructor(
     private val layouts: Map<Pair<String, String>, ScaffoldLayoutDefinition>,
     private val shared: List<ScaffoldLayoutDefinition>,
     private val revision: String,
+    private val resources: Map<String, ByteArray>,
 ) {
+    fun resource(path: String): ByteArray = resources.getValue(path).copyOf()
+
     fun projectTypes() = ScaffoldProjectCatalogue(revision, types, shared.map { it.option() })
 
     fun resolve(
@@ -68,7 +71,8 @@ internal class ScaffoldCatalogue private constructor(
                         "sharedModuleLayouts",
                     ).map(files::layout)
                     .unique("shared layouts", ScaffoldLayoutDefinition::id)
-            return ScaffoldCatalogue(types, layouts, shared, files.revision())
+            val resources = files.snapshot()
+            return ScaffoldCatalogue(types, layouts, shared, files.revision(), resources)
         }
     }
 }
@@ -103,6 +107,14 @@ private class CatalogueResources(
             ) { "Scaffold resource '$name' has an invalid size." }
             data.copyOf()
         }
+
+    fun snapshot(): Map<String, ByteArray> {
+        (scaffoldWrapperFiles + "gradle/wrapper/gradle-wrapper.jar.sha256").forEach { bytes("wrapper/$it") }
+        for (dialect in listOf("java", "kotlin")) {
+            for (name in listOf("StarterModel", "StarterCheck")) bytes("templates/$name-$dialect.sarga.template")
+        }
+        return loaded.toMap()
+    }
 
     fun revision(): String {
         val digest = MessageDigest.getInstance("SHA-256")

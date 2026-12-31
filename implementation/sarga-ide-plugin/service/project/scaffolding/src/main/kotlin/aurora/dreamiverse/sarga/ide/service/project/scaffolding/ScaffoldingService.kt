@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
@@ -30,6 +31,16 @@ class ScaffoldingService(
 
     override fun reviewProject(selection: ScaffoldProjectSelection): Result<ScaffoldProjectReview> =
         scaffoldResult("scaffold.review") { Result.success(ScaffoldProjectReviewer(catalogue).review(selection)) }
+
+    @Synchronized
+    override fun createProject(approval: ScaffoldProjectApproval): Result<Uri> =
+        scaffoldResult("scaffold.create") {
+            val plan = ScaffoldProjectReviewer(catalogue).prepare(approval.selection)
+            require(
+                plan.review.revision == approval.revision,
+            ) { "The project preview changed. Review the files again." }
+            Result.success(writer.apply(plan))
+        }
 
     override fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> =
         sdk.nativeScaffolding.starters(query)

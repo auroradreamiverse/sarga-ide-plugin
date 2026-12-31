@@ -50,6 +50,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     readonly onDidChangeProjects = this.choiceChanges.event;
     private readonly projects = new Map<string, { change: ProjectChange; item: ProjectTreeItem }>();
     private selectedRoot?: string;
+    private createdProject?: string;
     private readonly sections = new Map<string, ProjectTreeItem>();
     private readonly reads = new Map<ProjectTreeItem, vscode.CancellationTokenSource>();
     private readonly bindings: vscode.Disposable[] = [];
@@ -91,6 +92,13 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             root, label: typeof item.label === "string" ? item.label : item.label?.label ?? root,
             path: vscode.Uri.parse(root).fsPath,
         })).sort((left, right) => left.label.localeCompare(right.label) || left.path.localeCompare(right.path));
+    }
+
+    selectWhenDiscovered(destination: vscode.Uri): void {
+        const path = resolve(destination.fsPath);
+        const installed = [...this.projects.keys()].find(root => resolve(vscode.Uri.parse(root).fsPath) === path);
+        if (installed) this.select(installed);
+        else this.createdProject = path;
     }
 
     select(root: string): void {
@@ -190,6 +198,10 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         item.description = change.project ? dialectLabel(change.project.dialect) : change.presentation ? "Presentation" : "Project unavailable";
         item.tooltip = change.root;
         this.projects.set(change.root, { change, item });
+        if (this.createdProject === resolve(vscode.Uri.parse(change.root).fsPath)) {
+            this.createdProject = undefined;
+            this.select(change.root);
+        }
         this.selectedRoot ??= change.root;
         this.invalidate(change.root);
         if (this.selectedRoot === change.root) this.changes.fire(previous?.item === item ? item : undefined);

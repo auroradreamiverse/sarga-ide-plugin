@@ -10,17 +10,38 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
 
-internal class ScaffoldWriter(private val validation: ScaffoldValidator) {
-    fun apply(plan: ScaffoldPlan): Uri {
-        validation.unchanged(plan)
-        val destination = Path.of(plan.destination)
+internal class ScaffoldWriter(
+    private val validation: ScaffoldValidator,
+) {
+    fun apply(plan: ScaffoldPlan): Uri =
+        apply(plan.destination, plan.changes, emptyList()) { validation.unchanged(plan) }
+
+    fun apply(plan: LocalScaffoldPlan): Uri =
+        apply(plan.review.destination, plan.changes, plan.review.directories) {
+            val destination = Path.of(plan.review.destination)
+            require(
+                destination.parent.toRealPath() == destination.parent && Files.notExists(destination, NOFOLLOW_LINKS),
+            ) {
+                "The reviewed destination is no longer available."
+            }
+        }
+
+    private fun apply(
+        location: Uri,
+        changes: List<FileChange>,
+        directories: List<String>,
+        unchanged: () -> Unit,
+    ): Uri {
+        unchanged()
+        val destination = Path.of(location)
         val stage = Files.createTempDirectory(destination.parent, ".sarga-scaffold-")
         val content = stage.resolve("project")
-        val (additions, edits) = plan.changes.partition { Path.of(it.path).startsWith(destination) }
+        val (additions, edits) = changes.partition { Path.of(it.path).startsWith(destination) }
         val registration = edits.singleOrNull()
         var stagedSettings: Path? = null
         try {
             Files.createDirectory(content)
+            directories.forEach { Files.createDirectories(content.resolve(it)) }
             for (file in additions) {
                 val target = content.resolve(destination.relativize(Path.of(file.path)))
                 Files.createDirectories(target.parent)
@@ -36,7 +57,7 @@ internal class ScaffoldWriter(private val validation: ScaffoldValidator) {
                 }
             }
 
-            validation.unchanged(plan)
+            unchanged()
             Files.move(content, destination)
             if (registration != null && stagedSettings != null) {
                 val settings = Path.of(registration.path)
@@ -54,7 +75,7 @@ internal class ScaffoldWriter(private val validation: ScaffoldValidator) {
                     throw failure
                 }
             }
-            return plan.destination
+            return location
         } finally {
             stagedSettings?.let(Files::deleteIfExists)
             Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }

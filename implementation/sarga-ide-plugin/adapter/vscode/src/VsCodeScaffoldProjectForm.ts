@@ -9,7 +9,8 @@ export class VsCodeScaffoldProjectForm implements vscode.Disposable {
     private panel?: vscode.WebviewPanel;
     private disposed = false;
 
-    constructor(private readonly requests: Pick<SargaRequests, "read" | "command">, private readonly extension: vscode.Uri) {}
+    constructor(private readonly requests: Pick<SargaRequests, "read" | "command">, private readonly extension: vscode.Uri,
+        private readonly selectWhenDiscovered: (project: vscode.Uri) => void = () => {}) {}
 
     bind(): vscode.Disposable {
         return this.requests.command("sarga.newProjectForm", () => this.open());
@@ -29,20 +30,40 @@ export class VsCodeScaffoldProjectForm implements vscode.Disposable {
     private bindForm(panel: vscode.WebviewPanel, catalogue: ScaffoldProjectCatalogue, assets: vscode.Uri): void {
         let location = vscode.workspace.workspaceFolders?.find(folder => folder.uri.scheme === "file")?.uri;
         let pending: vscode.CancellationTokenSource | undefined;
+        let reviewed: { request: number; plan: ScaffoldProjectReview } | undefined;
+        let creating = false;
         const send = (update: ScaffoldFormUpdate) => { void panel.webview.postMessage(update); };
         const binding = panel.webview.onDidReceiveMessage(async (event: ScaffoldFormEvent) => {
-            if (event.type === "chooseLocation") {
+            if (creating) return;
+            if (event.type === "create") {
+                if (reviewed?.request !== event.request) return;
+                const { plan } = reviewed;
+                reviewed = undefined;
+                creating = true;
+                try {
+                    const destination = await this.createApproved(plan);
+                    send({ type: "created", request: event.request, path: destination.fsPath });
+                    await this.showCreatedProject(destination);
+                } catch (failure) {
+                    send({ type: "failure", request: event.request, message: failure instanceof Error ? failure.message : String(failure) });
+                } finally {
+                    creating = false;
+                }
+            } else if (event.type === "chooseLocation") {
                 const [selected] = await vscode.window.showOpenDialog({
                     defaultUri: location, canSelectFiles: false, canSelectFolders: true, openLabel: "Select Folder",
                 }) ?? [];
                 if (selected?.scheme !== "file" || selected.toString() === location?.toString()) return;
                 location = selected;
+                reviewed = undefined;
                 pending?.cancel();
                 send({ type: "location", path: selected.fsPath });
             } else if (event.type === "invalidate") {
                 pending?.cancel();
+                reviewed = undefined;
             } else if (event.type === "review") {
                 pending?.cancel();
+                reviewed = undefined;
                 const review = new vscode.CancellationTokenSource();
                 pending = review;
                 try {
@@ -50,6 +71,7 @@ export class VsCodeScaffoldProjectForm implements vscode.Disposable {
                     const selection = { ...event.selection, location: location.toString() };
                     const plan = await this.requests.read<ScaffoldProjectReview>("sarga/project/reviewNew", selection, review.token);
                     if (pending === review && !review.token.isCancellationRequested) {
+                        reviewed = { request: event.request, plan };
                         send({ type: "review", request: event.request, path: vscode.Uri.parse(plan.destination).fsPath, plan });
                     }
                 } catch (failure) {
@@ -69,6 +91,21 @@ export class VsCodeScaffoldProjectForm implements vscode.Disposable {
         });
         const script = panel.webview.asWebviewUri(vscode.Uri.joinPath(assets, "scaffold-project-form.js"));
         panel.webview.html = scaffoldProjectMarkup(catalogue, location?.fsPath ?? "", script.toString());
+    }
+
+    private async createApproved(plan: ScaffoldProjectReview): Promise<vscode.Uri> {
+        if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before creating a Sarga project.");
+        const destination = await this.requests.read<string>("sarga/project/createNew", { selection: plan.selection, revision: plan.revision });
+        if (destination !== plan.destination) throw new Error("Sarga returned a different project destination.");
+        return vscode.Uri.parse(destination);
+    }
+
+    private async showCreatedProject(destination: vscode.Uri): Promise<void> {
+        if (vscode.workspace.getWorkspaceFolder(destination)) {
+            this.selectWhenDiscovered(destination);
+        } else if (await vscode.window.showInformationMessage(`Created ${destination.fsPath}.`, "Open Project") === "Open Project") {
+            await vscode.commands.executeCommand("vscode.openFolder", destination, { forceNewWindow: true });
+        }
     }
 
     private reveal(): boolean {
@@ -141,7 +178,9 @@ dd { margin: 0 0 8px; overflow-wrap: anywhere; }
 <section role="tabpanel" id="review-panel" aria-labelledby="review-tab" hidden>
 <dl><dt>Destination</dt><dd id="destination"></dd><dt>Syntax</dt><dd id="review-syntax"></dd></dl>
 <table><thead><tr><th>Change</th><th>Path or declaration</th></tr></thead><tbody id="changes"></tbody></table>
-<button type="button" class="secondary" id="back">Back</button>
+<p role="status" id="created-status" hidden></p>
+<div class="actions"><button type="button" class="secondary" id="back">Back</button>
+<button type="button" id="create" disabled>Create Project</button></div>
 </section>
 </main><script nonce="${nonce}" src="${escapeHtml(script)}"></script></body></html>`;
 }

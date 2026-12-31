@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectModelPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectScaffoldingClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
@@ -27,6 +28,8 @@ internal class ProjectCreation(
 
     override fun reviewProject(selection: ScaffoldProjectSelection): Result<ScaffoldProjectReview> =
         scaffold.reviewProject(selection)
+
+    override fun createProject(approval: ScaffoldProjectApproval): Result<Uri> = scaffold.createProject(approval)
 
     override fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> =
         forCreation(query.workspace, query.kind, query.dialect) { scaffold.starters(query) }

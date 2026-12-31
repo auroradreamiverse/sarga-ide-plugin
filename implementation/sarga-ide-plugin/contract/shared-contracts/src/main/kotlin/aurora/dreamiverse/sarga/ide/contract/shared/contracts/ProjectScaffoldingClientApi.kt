@@ -8,6 +8,9 @@ interface ProjectScaffoldingClientApi {
     /** Reviews a local project selection against the exact packaged layout. */
     fun reviewProject(selection: ScaffoldProjectSelection): Result<ScaffoldProjectReview>
 
+    /** Creates the project described by the exact reviewed inputs. */
+    fun createProject(approval: ScaffoldProjectApproval): Result<Uri>
+
     /** Lists starters in the current workspace for the selected creation context. */
     fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>>
 

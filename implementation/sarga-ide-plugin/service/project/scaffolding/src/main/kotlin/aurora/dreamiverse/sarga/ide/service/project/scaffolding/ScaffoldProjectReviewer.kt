@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.FileChange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
@@ -10,11 +11,8 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 
-private val projectFiles =
+internal val scaffoldWrapperFiles =
     setOf(
-        "build.gradle.kts",
-        "sarga.project.json",
-        "sarga.ide.yaml",
         "gradlew",
         "gradlew.bat",
         "gradle/wrapper/gradle-wrapper.jar",
@@ -24,7 +22,9 @@ private val projectFiles =
 internal class ScaffoldProjectReviewer(
     private val catalogue: ScaffoldCatalogue,
 ) {
-    fun review(selection: ScaffoldProjectSelection): ScaffoldProjectReview {
+    fun review(selection: ScaffoldProjectSelection): ScaffoldProjectReview = prepare(selection).review
+
+    fun prepare(selection: ScaffoldProjectSelection): LocalScaffoldPlan {
         require(selection.catalogueRevision == catalogue.projectTypes().revision) {
             "The starter catalogue changed. Open the project form again."
         }
@@ -43,6 +43,7 @@ internal class ScaffoldProjectReviewer(
         val destination = destination(inputs.location, inputs.projectName)
         val paths = ScaffoldProjectPaths(inputs, layout)
         val directories = paths.directories.toList().sorted()
+        val changes = ScaffoldProjectFiles(catalogue, layout, inputs).render(paths, destination)
         val files = paths.files.keys.sorted()
         val registrations = paths.registrations.sortedBy(ScaffoldModuleReview::id)
         val revision =
@@ -50,8 +51,10 @@ internal class ScaffoldProjectReviewer(
                 inputs.copy(location = destination.parent.toUri()).toString(),
                 destination.toUri().toString(),
                 listOf(directories, files, registrations).toString(),
+                changes.joinToString("\n") { "${it.path}:${it.executable}:${scaffoldDigest(it.after.toByteArray())}" },
             )
-        return ScaffoldProjectReview(inputs, destination.toUri(), directories, files, registrations, revision)
+        val review = ScaffoldProjectReview(inputs, destination.toUri(), directories, files, registrations, revision)
+        return LocalScaffoldPlan(review, changes)
     }
 
     private fun destination(
@@ -70,7 +73,7 @@ internal class ScaffoldProjectReviewer(
             },
         ) { "The project name contains an invalid path character." }
         val path = root.resolve(name)
-        require(!Files.exists(path, NOFOLLOW_LINKS)) { "A file or folder already exists at $path." }
+        require(Files.notExists(path, NOFOLLOW_LINKS)) { "A file or folder already exists at $path." }
         return path
     }
 }
@@ -83,7 +86,8 @@ internal class ScaffoldProjectPaths(
     private val folderNames = selection.folderNames
     private val byLayout = layout.moduleLayouts.associateBy(ScaffoldModuleDefinition::id)
     private val placements = layout.modulesFor(syntax)
-    private val modulePaths = placements.associate { it.id to resolveScaffoldPath(it.path, folderNames) }
+    val modulePaths = placements.associate { it.id to resolveScaffoldPath(it.path, folderNames) }
+    val sourceRoots: Map<String, String>
     val registrations: List<ScaffoldModuleReview>
     val directories: Set<String>
     val files: Map<String, String?>
@@ -102,15 +106,38 @@ internal class ScaffoldProjectPaths(
                     roots(definition).mapTo(this) { "$path/${resolveScaffoldPath(it, folderNames)}" }
                 }
             }
+        sourceRoots =
+            placements
+                .mapNotNull { module ->
+                    byLayout.getValue(module.layout).sourceRoot?.let { gradleId(modulePaths.getValue(module.id)) to it }
+                }.toMap()
         files =
             buildMap {
-                for (path in projectFiles) put(path, null)
+                for (path in scaffoldWrapperFiles) put(path, null)
+                for (path in listOf(
+                    "build.gradle.kts",
+                    "sarga.project.json",
+                    "sarga.ide.yaml",
+                    "gradle/libs.versions.toml",
+                )) {
+                    put(path, null)
+                }
                 addTemplates("", layout.files)
                 for (module in placements) {
                     val definition = byLayout.getValue(module.layout)
                     val path = modulePaths.getValue(module.id)
                     if (definition.registerGradleModule) requireUnique("$path/build.gradle.kts", null)
                     addTemplates("$path/", definition.files)
+                    definition.sourceRoot?.let { root ->
+                        if (definition.registerGradleModule) {
+                            val stem = if (definition.targetKind == "test") "StarterCheck" else "StarterModel"
+                            val packageName = starterPackage(module.id)
+                            requireUnique(
+                                "$path/$root/${packageName.replace('.', '/')}/$stem.sarga",
+                                "templates/$stem-$syntax.sarga.template",
+                            )
+                        }
+                    }
                 }
             }
         val requiredParents =

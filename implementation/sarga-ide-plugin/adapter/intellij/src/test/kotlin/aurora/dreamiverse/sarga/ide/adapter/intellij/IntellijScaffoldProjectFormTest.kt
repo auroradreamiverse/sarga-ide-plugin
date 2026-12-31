@@ -16,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
+import java.nio.file.Path
 import javax.swing.JButton
 
 internal class IntellijScaffoldProjectFormTest : IntellijSdkPlatformTestCase() {
@@ -70,9 +72,35 @@ internal class IntellijScaffoldProjectFormTest : IntellijSdkPlatformTestCase() {
             val updated = UIUtil.findComponentsOfType(file.view, JBTextField::class.java)
             assertEquals("levels", updated.single { it.accessibleContext.accessibleName == "Assemblies folder" }.text)
             assertFalse(tabs.isEnabledAt(1))
+            createReviewedProject(file, tabs)
         } finally {
             manager.closeFile(file)
         }
+    }
+
+    private fun createReviewedProject(
+        file: SargaEditorFile,
+        tabs: JBTabbedPane,
+    ) {
+        UIUtil.findComponentsOfType(file.view, JButton::class.java).single { it.text == "Review Files" }.doClick()
+        interact {
+            withTimeout(12_000) {
+                while (withContext(Dispatchers.EDT) { tabs.selectedIndex != 1 }) delay(25)
+            }
+        }
+        UIUtil.findComponentsOfType(file.view, JButton::class.java).single { it.text == "Create Project" }.doClick()
+        val fields = UIUtil.findComponentsOfType(file.view, JBTextField::class.java)
+        val location = fields.single { it.accessibleContext.accessibleName == "Location" }.text
+        val destination = Path.of(location).resolve("Beacon Course")
+        interact {
+            withTimeout(12_000) {
+                while (Files.notExists(destination.resolve("sarga.project.json"))) delay(25)
+            }
+        }
+        assertTrue(Files.isDirectory(destination.resolve("levels/course/unreal")))
+        assertTrue(Files.readString(destination.resolve("sarga.ide.yaml")).contains("projectType: game"))
+        assertTrue(Files.isRegularFile(destination.resolve("gradle/wrapper/gradle-wrapper.jar")))
+        assertFalse(Files.exists(destination.resolve(".gradle")))
     }
 
     private fun activeForm(manager: FileEditorManager): SargaEditorFile? =

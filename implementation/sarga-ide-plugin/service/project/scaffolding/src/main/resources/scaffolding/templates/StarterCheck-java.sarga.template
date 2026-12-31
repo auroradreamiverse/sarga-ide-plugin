@@ -1,0 +1,9 @@
+package {{package}};
+
+public final class StarterCheck {
+    public static void main(String[] args) {
+        if (!java.nio.file.Files.isDirectory(java.nio.file.Path.of("."))) {
+            throw new IllegalStateException("The project folder is unavailable.");
+        }
+    }
+}

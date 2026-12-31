@@ -43,7 +43,6 @@ export class VsCodeAdapter {
         this.source = new VsCodeSourceFeatures(context, this.output);
         const requests = new SargaRequests(this.source.client, this.output);
         this.projects = new VsCodeProjectActions(this.source, requests);
-        this.newProject = new VsCodeScaffoldProjectForm(requests, context.extensionUri);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
         this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views,
             target => this.tree.runsChanged(target));
@@ -54,6 +53,7 @@ export class VsCodeAdapter {
             openBoard: ref => this.creative.openProjectBoard(ref),
             openArtefact: ref => this.creative.inspectProjectArtefact(ref),
         });
+        this.newProject = new VsCodeScaffoldProjectForm(requests, context.extensionUri, destination => this.tree.selectWhenDiscovered(destination));
         this.presentation = new VsCodePresentationActivation(context);
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri,
             root => this.presentation.ensure(root));

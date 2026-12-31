@@ -18,6 +18,8 @@ import java.net.URI
 internal interface IntellijInventoryListener {
     fun projectChanged(root: URI) {}
 
+    fun scaffoldCreated(root: URI) {}
+
     fun inventoryChanged(change: WorkspaceInventoryChange) {}
 
     fun activeRunsChanged(target: TargetRef) {}

@@ -2,11 +2,13 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldLayoutOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProfileOption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectType
 import com.intellij.icons.AllIcons
+import com.intellij.ide.impl.ProjectUtil
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.EDT
@@ -17,6 +19,7 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTabbedPane
@@ -79,6 +82,8 @@ internal class IntellijScaffoldProjectForm(
     private val problem = JBLabel()
     private val reviewButton = JButton("Review Files")
     private var pending: Job? = null
+    private var reviewed: ScaffoldProjectReview? = null
+    private var disposed = false
 
     init {
         border = JBUI.Borders.empty(FORM_PADDING)
@@ -87,7 +92,7 @@ internal class IntellijScaffoldProjectForm(
             BorderLayout.NORTH,
         )
         tabs.addTab("Details", details())
-        tabs.addTab("Review Files", review.component { tabs.selectedIndex = 0 })
+        tabs.addTab("Review Files", review.component({ tabs.selectedIndex = 0 }, ::createProject))
         add(tabs, BorderLayout.CENTER)
         invalidateReview()
     }
@@ -115,6 +120,7 @@ internal class IntellijScaffoldProjectForm(
 
     private fun invalidateReview() {
         pending?.cancel()
+        reviewed = null
         tabs.selectedIndex = 0
         tabs.setEnabledAt(REVIEW_INDEX, false)
         problem.text = ""
@@ -137,6 +143,7 @@ internal class IntellijScaffoldProjectForm(
                     reviewButton.isEnabled = true
                     result.fold(
                         onSuccess = { plan ->
+                            reviewed = plan
                             review.show(plan)
                             tabs.setEnabledAt(REVIEW_INDEX, true)
                             tabs.selectedIndex = REVIEW_INDEX
@@ -149,7 +156,46 @@ internal class IntellijScaffoldProjectForm(
             }
     }
 
+    private fun createProject() {
+        val plan = reviewed ?: return
+        reviewed = null
+        tabs.setEnabledAt(0, false)
+        review.creating()
+        requests.launchOperation {
+            val result =
+                runCatching {
+                    requests.requireTrust()
+                    requests
+                        .read { it.createNewProject(ScaffoldProjectApproval(plan.selection, plan.revision)) }
+                        .also { check(it == plan.destination) { "Sarga returned a different project destination." } }
+                }
+            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            withContext(Dispatchers.EDT) {
+                if (disposed || project.isDisposed) return@withContext
+                tabs.setEnabledAt(0, true)
+                result.fold(::projectCreated) { failure ->
+                    invalidateReview()
+                    review.back.isEnabled = true
+                    problem.text = failure.message ?: "Sarga could not create the project."
+                }
+            }
+        }
+    }
+
+    private fun projectCreated(root: java.net.URI) {
+        val path = Path.of(root)
+        val base = project.basePath?.let(Path::of)?.toRealPath()
+        val inside = base != null && path.startsWith(base)
+        val open: (() -> Unit)? = if (inside) null else ({ ProjectUtil.openOrImport(path, project, true) })
+        review.created(path, open)
+        if (inside) {
+            project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).scaffoldCreated(root)
+            VfsUtil.markDirtyAndRefresh(true, true, true, path.parent.toFile())
+        }
+    }
+
     override fun dispose() {
+        disposed = true
         pending?.cancel()
     }
 }
@@ -330,6 +376,11 @@ private class IntellijScaffoldInputs(
 private class IntellijScaffoldReview {
     private val destination = JBLabel()
     private val syntax = JBLabel()
+    private val status = JBLabel()
+    val back = JButton("Back")
+    private val create = JButton("Create Project")
+    private val open = JButton("Open Project").apply { isVisible = false }
+    private var openProject: (() -> Unit)? = null
     private val rows =
         object : DefaultTableModel(arrayOf<Any>("Change", "Path or declaration"), 0) {
             override fun isCellEditable(
@@ -338,25 +389,50 @@ private class IntellijScaffoldReview {
             ) = false
         }
 
-    fun component(back: () -> Unit) =
-        JPanel(BorderLayout()).apply {
-            add(
-                JPanel(GridLayout(0, 1, 0, LABEL_GAP)).apply {
-                    add(field("Destination", destination))
-                    add(field("Syntax", syntax))
-                },
-                BorderLayout.NORTH,
-            )
-            add(JBScrollPane(JBTable(rows)), BorderLayout.CENTER)
-            add(
-                JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEADING)).apply {
-                    add(JButton("Back").apply { addActionListener { back() } })
-                },
-                BorderLayout.SOUTH,
-            )
-        }
+    fun component(
+        returnToDetails: () -> Unit,
+        approve: () -> Unit,
+    ) = JPanel(BorderLayout()).apply {
+        add(
+            JPanel(GridLayout(0, 1, 0, LABEL_GAP)).apply {
+                add(field("Destination", destination))
+                add(field("Syntax", syntax))
+            },
+            BorderLayout.NORTH,
+        )
+        add(JBScrollPane(JBTable(rows)), BorderLayout.CENTER)
+        add(
+            JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEADING)).apply {
+                add(back.apply { addActionListener { returnToDetails() } })
+                add(create.apply { addActionListener { approve() } })
+                add(open.apply { addActionListener { openProject?.invoke() } })
+                add(status)
+            },
+            BorderLayout.SOUTH,
+        )
+    }
+
+    fun creating() {
+        back.isEnabled = false
+        create.isEnabled = false
+    }
+
+    fun created(
+        path: Path,
+        openAction: (() -> Unit)?,
+    ) {
+        back.isEnabled = true
+        status.text = "Created $path."
+        openProject = openAction
+        open.isVisible = openAction != null
+    }
 
     fun show(plan: ScaffoldProjectReview) {
+        back.isEnabled = true
+        create.isEnabled = true
+        status.text = ""
+        openProject = null
+        open.isVisible = false
         destination.text = Path.of(plan.destination).toString()
         syntax.text = syntaxLabel(plan.selection.dialect)
         rows.rowCount = 0

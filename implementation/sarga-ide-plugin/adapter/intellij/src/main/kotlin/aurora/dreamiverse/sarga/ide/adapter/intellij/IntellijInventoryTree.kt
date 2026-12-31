@@ -145,6 +145,7 @@ internal class IntellijInventoryTree(
             add(JBScrollPane(tree), BorderLayout.CENTER)
         }
     private var refreshing = false
+    private var createdProject: URI? = null
     private val projects = mutableMapOf<URI, DefaultMutableTreeNode>()
     private val loading = mutableMapOf<DefaultMutableTreeNode, Job>()
     private val loaded = mutableSetOf<DefaultMutableTreeNode>()
@@ -173,6 +174,11 @@ internal class IntellijInventoryTree(
             object : IntellijInventoryListener {
                 override fun projectChanged(root: URI) {
                     scope.launch { refresh(root) }
+                }
+
+                override fun scaffoldCreated(root: URI) {
+                    createdProject = root
+                    refreshPicker()
                 }
 
                 override fun inventoryChanged(change: WorkspaceInventoryChange) {
@@ -262,6 +268,8 @@ internal class IntellijInventoryTree(
                     val label = if ((labels[name] ?: 0) > 1) "$name · $path" else name
                     ProjectChoice(uri, label)
                 }.sortedBy(ProjectChoice::label)
+        val created = choices.firstOrNull { it.root == createdProject }
+        if (created != null) createdProject = null
         if ((0 until projectChoices.size).map(projectChoices::getElementAt) != choices) {
             refreshing = true
             try {
@@ -272,6 +280,7 @@ internal class IntellijInventoryTree(
                 refreshing = false
             }
         }
+        if (created != null) picker.selectedItem = created
         picker.isEnabled = choices.isNotEmpty()
         showSelectedProject()
     }

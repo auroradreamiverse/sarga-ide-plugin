@@ -102,6 +102,11 @@ test("reads the bundled project types without opening any SDK workspace", async 
     useLanguageConnection(connection);
     try {
         await plugin.activate(context);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
+            event: { added: [{ uri: uri(sandbox), name: "Scaffold fixture" }], removed: [] },
+        });
+        const sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
         await editor.commands.executeCommand("sarga.newProjectForm");
         const form = webviewTabs().find(panel => panel.label === "New Sarga Project");
         assert.ok(form);
@@ -138,10 +143,45 @@ test("reads the bundled project types without opening any SDK workspace", async 
         assert.equal(form.evaluate(`document.querySelector('[data-field="assemblies"]').value`), "levels");
         assert.equal(form.evaluate(`document.querySelector("#review-tab").disabled`), true);
 
+        form.evaluate(`document.querySelector("#details").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))`);
+        await until(() => form.evaluate(`!document.querySelector("#create").disabled`) ? true : undefined, "fresh creation review");
+        const destination = join(sandbox, "Beacon Course");
+        await mkdir(destination);
+        await writeFile(join(destination, "authored.txt"), "preserve my work");
+        form.evaluate(`document.querySelector("#create").click()`);
+        await until(() => form.evaluate(`document.querySelector("#problem").textContent.includes("already exists")`) ? true : undefined,
+            "destination conflict is visible in the form");
+        assert.equal(await readFile(join(destination, "authored.txt"), "utf8"), "preserve my work");
+
+        form.evaluate(`(() => {
+            const name = document.querySelector("#name");
+            name.value = "Beacon Course local";
+            name.dispatchEvent(new Event("input", { bubbles: true }));
+            document.querySelector("#details").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        })()`);
+        await until(() => form.evaluate(`!document.querySelector("#create").disabled`) ? true : undefined, "review of the new destination");
+        form.evaluate(`document.querySelector("#create").click()`);
+        await until(() => form.evaluate(`document.querySelector("#created-status").textContent.includes("Beacon Course local")`) ? true : undefined,
+            "local project creation finished");
+        const generated = join(sandbox, "Beacon Course local");
+        const declarations = JSON.parse(await readFile(join(generated, "sarga.project.json"), "utf8"));
+        assert.equal(declarations.dialect, "kotlin");
+        assert.ok(declarations.targets.some((target: { id: string }) => target.id === ":levels:course:main"));
+        assert.match(await readFile(join(generated, "sarga.ide.yaml"), "utf8"), /projectType: game/u);
+        await access(join(generated, "levels", "course", "unreal"));
+        await assert.rejects(access(join(generated, ".gradle")), { code: "ENOENT" });
+        await connection.sendNotification("workspace/didChangeWatchedFiles", {
+            changes: [{ uri: uri(join(generated, "sarga.project.json")), type: 1 }],
+        });
+        await until(() => sidebar.evaluate(`document.querySelector("#projects").selectedOptions[0]?.value`)
+            === uri(generated) ? true : undefined, "new project is selected when the existing watcher discovers it");
     } finally {
         await plugin.deactivate();
         useLanguageConnection(undefined);
         editor.resetEditor(folder);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
+            event: { added: [], removed: [{ uri: uri(sandbox), name: "Scaffold fixture" }] },
+        });
     }
 });
 
