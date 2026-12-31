@@ -48,8 +48,8 @@ export class VsCodeAdapter {
         const requests = new SargaRequests(this.source.client, this.output);
         this.projects = new VsCodeProjectActions(this.source, requests);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
-        this.execution = new VsCodeRunDebugViews(context, requests, this.output, this.views,
-            undefined, this.buildResultActions(requests));
+        const resultActions = this.buildResultActions(requests);
+        this.execution = new VsCodeRunDebugViews(context, requests, this.output, this.views, undefined, resultActions);
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests), {
             storyboards: (workspace, token) => this.creative.workspaceStoryboards(workspace, token),
             openBoard: ref => this.creative.openProjectBoard(ref),
@@ -60,7 +60,7 @@ export class VsCodeAdapter {
         this.presentation = new VsCodePresentationActivation(context);
         this.delivery = new VsCodeDeliveryViews(requests, this.views, context.workspaceState);
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri,
-            root => this.presentation.ensure(root), this.delivery);
+            root => this.presentation.ensure(root), this.delivery, resultActions);
         this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views);
         const preparation = new VsCodeActionPreparation(requests);
         this.runConfigurations = new VsCodeRunConfigurations(context.workspaceState, requests, this.source, preparation, this.execution);
@@ -107,7 +107,8 @@ export class VsCodeAdapter {
 
     private buildResultActions(requests: SargaRequests): BuildResultActions {
         const labels = {
-            "results.open": "Open Result", "run.saved-build": "Run Saved Build", "results.delivery": "Review Delivery",
+            "results.open": "Open Result", "results.preview": "Preview", "results.open-blender": "Open in Blender",
+            "results.open-unreal": "Open in Unreal Editor", "run.saved-build": "Run Saved Build", "results.delivery": "Review Delivery",
         } as const;
         return async (ref, action) => {
             const selection = { workspace: ref.target?.workspace, subject: { evidence: { result: ref } } };
@@ -120,10 +121,15 @@ export class VsCodeAdapter {
                 return [];
             }
             const context = await requests.read<ActionContextResult>("sarga/actions/context", selection);
-            return (Object.keys(labels) as Array<keyof typeof labels>).flatMap(id =>
-                context.actions.some(choice => choice.id === id && !choice.diagnostic &&
-                    choice.candidates.some(candidate => same(candidate) && !candidate.diagnostic))
-                    ? [{ id, title: labels[id] }] : []);
+            return (Object.keys(labels) as Array<keyof typeof labels>).flatMap(id => {
+                const offer = context.actions.find(choice => choice.id === id);
+                if (!offer) return [];
+                const candidates = offer.candidates.filter(same);
+                const problem = offer.diagnostic ?? (candidates.some(candidate => !candidate.diagnostic) ? undefined
+                    : candidates[0]?.diagnostic);
+                if (!candidates.length && !problem) return [];
+                return [{ id, title: labels[id], problem: problem?.message }];
+            });
         };
     }
 

@@ -24,6 +24,8 @@ import java.awt.FlowLayout
 import java.awt.GraphicsEnvironment
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.time.Duration
 import javax.swing.BoxLayout
 import javax.swing.JButton
@@ -338,7 +340,19 @@ internal class IntellijRunProgressView(
             for (ref in receipts) {
                 val origins = stages.filterValues { resultIdentity(ref) in it.receipts }.keys
                 val producer = ref.buildEvidence?.stageId ?: origins.joinToString(", ")
-                results.add(runResultButton(ref, ref == primary, producer) { choose(ref) })
+                val button = runResultButton(ref, ref == primary, producer) { choose(ref) }
+                button.addMouseListener(
+                    object : MouseAdapter() {
+                        override fun mousePressed(event: MouseEvent) = showMenu(event)
+
+                        override fun mouseReleased(event: MouseEvent) = showMenu(event)
+
+                        private fun showMenu(event: MouseEvent) {
+                            if (event.isPopupTrigger) showArtefactContextMenu(project, button, event, ref)
+                        }
+                    },
+                )
+                results.add(button)
             }
         }
         revalidate()
@@ -459,6 +473,9 @@ internal class IntellijRunProgressView(
         val resultActions =
             mapOf(
                 "results.open" to "Open Result",
+                "results.preview" to "Preview",
+                "results.open-blender" to "Open in Blender",
+                "results.open-unreal" to "Open in Unreal Editor",
                 "run.saved-build" to "Run Saved Build",
                 "results.delivery" to "Review Delivery",
             )

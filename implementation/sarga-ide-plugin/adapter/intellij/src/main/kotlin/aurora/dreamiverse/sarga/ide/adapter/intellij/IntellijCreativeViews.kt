@@ -291,7 +291,10 @@ internal class IntellijCreativeViews(
         }
     }
 
-    private suspend fun openNativeAsset(target: TargetRef, ref: ArtefactRef) {
+    suspend fun openNativeAsset(
+        target: TargetRef,
+        ref: ArtefactRef,
+    ) {
         val grant =
             requests.review(
                 target.workspace,

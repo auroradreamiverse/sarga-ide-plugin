@@ -263,7 +263,12 @@ internal class IntellijScopedResults(
                 project.service<IntellijDelivery>().contextual(evidence)
             }
 
-            "results.open-native" -> {
+            "results.open-unreal" -> {
+                val target = checkNotNull(ref.target) { "Select the target that owns this Unreal output." }
+                project.service<IntellijCreativeViews>().openNativeAsset(target, ref)
+            }
+
+            "results.open-native", "results.open-blender" -> {
                 val pinned = checkNotNull(evidence.nativeMedia) { "Select the verified native media receipt." }
                 val target = checkNotNull(pinned.source.target)
                 media.openNative(
@@ -373,6 +378,8 @@ internal class IntellijScopedResults(
                 "results.render",
                 "results.delivery",
                 "results.open-native",
+                "results.open-blender",
+                "results.open-unreal",
             )
 
         fun supports(action: String): Boolean =

@@ -153,7 +153,21 @@ internal class EvidenceActionChoices(
                 add(action("run.saved-build", "Run Saved Build", savedLaunchChoices(view.ref, target, selection)))
             }
             addAll(savedResults.resolve(editor, view, frame, selection))
+            savedResults.blenderScene(editor.creative, view, selection)?.let(::add)
+            if (canOpenUnreal(view)) {
+                val native = selection.copy(diagnostic = capabilityDiagnostic(target, "assets.editor.open"))
+                add(action("results.open-unreal", "Open in Unreal Editor", listOf(native)))
+            }
         }
+
+    private fun canOpenUnreal(view: ArtefactView): Boolean {
+        val ref = view.ref
+        val path = ref.uri.path.orEmpty()
+        val file = path.trimEnd('/').lowercase()
+        val editorFormat = file.substringAfterLast('.') in setOf("uproject", "unreal-project", "uasset", "umap")
+        return ref.receiptId != null && editorFormat &&
+            (ref.format.startsWith("sarga.unreal.") || "nativeAsset" in view.metadata)
+    }
 
     internal fun savedLaunchChoices(
         ref: ArtefactRef,

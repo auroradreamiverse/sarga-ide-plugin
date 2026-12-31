@@ -348,6 +348,16 @@ class SavedResultActionChoicesIntegrationTest {
             val disabled = actions(savedActions(editor, options = unavailable), saved).getValue("results.render")
             assertTrue(disabled.candidates.isEmpty())
             assertEquals(problem, disabled.diagnostic)
+
+            val sceneSelection = MediaHandoffSelection(scene)
+            val scenePlan = ambiguous.copy(selection = sceneSelection, format = "blend", tools = listOf(other))
+            val sceneEditor = savedActions(editor, handoff = Result.success(scenePlan))
+            val selected = ContextualActionCandidate("Studio", target, evidence = ContextualEvidenceChoice(scene))
+            val open = checkNotNull(SavedResultActionChoices().blenderScene(sceneEditor.creative, saved, selected))
+            assertEquals("Open in Blender", open.label)
+            val nativeEvidence = open.candidates.single().evidence
+            assertEquals(sceneSelection, nativeEvidence?.nativeMedia)
+            assertEquals(other, nativeEvidence?.nativeTool)
         }
 
     private fun savedActions(

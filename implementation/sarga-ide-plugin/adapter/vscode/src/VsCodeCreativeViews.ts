@@ -22,7 +22,7 @@ import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import type { VsCodeDeliveryViews } from "./VsCodeDeliveryViews";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { VsCodePresentationGallery } from "./VsCodePresentationGallery";
-import { isRunProgressAction, VsCodeRunProgress } from "./VsCodeRunProgress";
+import { type BuildResultActions, isRunProgressAction, VsCodeRunProgress } from "./VsCodeRunProgress";
 import { showSavedArtefacts } from "./VsCodeSavedArtefactView";
 
 interface PipelineDefinitionQuery {
@@ -59,6 +59,7 @@ export class VsCodeCreativeViews {
         extensionUri?: vscode.Uri,
         ensurePresentation?: (root: string) => Promise<void>,
         private readonly delivery?: Pick<VsCodeDeliveryViews, "hasStatus" | "statusForPackage">,
+        private readonly resultActions?: BuildResultActions,
     ) {
         this.presentation = new VsCodePresentationGallery(requests, views, ensurePresentation);
         if (extensionUri) this.playback = new StoryboardPlayback(requests, views,
@@ -138,11 +139,12 @@ export class VsCodeCreativeViews {
             ["results.reveal", ({ candidate }) => this.reveal(savedResult(candidate))],
             ["results.preview", ({ candidate }) => this.previewMedia(savedMedia(candidate))],
             ["results.render", ({ candidate }) => this.renderMedia(savedMedia(candidate))],
-            ["results.open-native", ({ candidate }) => {
+            ...["results.open-native", "results.open-blender"].map(id => [id, ({ candidate }) => {
                 const selection = candidate?.evidence?.nativeMedia;
                 if (!selection?.source.target) throw new Error("Select the exact verified native media receipt.");
                 return this.openNativeMedia(selection.source.target, selection.source, selection.frame, candidate?.evidence?.nativeTool);
-            }],
+            }] as [string, ContextualActionHandler]),
+            ["results.open-unreal", ({ candidate }) => this.openNativeAsset(selectedTarget(candidate), savedResult(candidate))],
         ];
     }
 
@@ -196,7 +198,7 @@ export class VsCodeCreativeViews {
 
     async producerResults(title: string, query: ArtefactQuery): Promise<void> {
         const rows = await readScopedArtefacts(this.requests, query);
-        showSavedArtefacts(title, rows, ref => this.inspectProjectArtefact(ref));
+        showSavedArtefacts(title, rows, ref => this.inspectProjectArtefact(ref), this.resultActions);
     }
 
     private async openResults(workspace: WorkspaceRef | undefined, target: TargetRef | undefined,
@@ -480,11 +482,11 @@ export class VsCodeCreativeViews {
         request: PipelineSelection, graph: PipelineGraph, stage: PipelineStageChoice,
         fixed?: { readonly slot: string; readonly receipt: ArtefactRef },
     ): void {
-        const progress = new VsCodeRunProgress(async (ref, action) => {
+        const progress = new VsCodeRunProgress(this.resultActions ?? (async (ref, action) => {
             if (!ref.receiptId) return [];
             if (action === "results.open") await this.inspectProjectArtefact(ref);
             return [{ id: "results.open", title: "Open Result" }];
-        }, "Run");
+        }), "Run");
         const pending = { graph, states: {}, evidence: [], diagnostics: [] };
         progress.showPipeline(pending);
         let busy = false;

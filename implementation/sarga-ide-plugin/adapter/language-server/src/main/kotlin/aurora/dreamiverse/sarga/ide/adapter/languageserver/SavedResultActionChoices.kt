@@ -50,6 +50,30 @@ internal class SavedResultActionChoices {
             delivery(editor.delivery, view, candidate)?.let(::add)
         }
 
+    fun blenderScene(
+        creative: CreativeClientApi,
+        view: ArtefactView,
+        candidate: ContextualActionCandidate,
+    ): ContextualAction? {
+        val ref = view.ref
+        val path = ref.uri.path.orEmpty()
+        val scene = ref.format == "sarga.blender.workspace-blend" || path.endsWith(".blend", true)
+        if (!scene || ref.receiptId == null) return null
+        val selection = MediaHandoffSelection(ref)
+        val evidence = checkNotNull(candidate.evidence).copy(nativeMedia = selection)
+        val scoped = candidate.copy(evidence = evidence)
+        val reply = creative.mediaHandoff(selection)
+        val choice =
+            handoffChoice(reply, scoped)
+                ?: scoped.copy(
+                    diagnostic = noSelection("a qualified Blender handoff for this saved scene"),
+                )
+        val tool = choice.evidence?.nativeTool
+        val verified = tool == null || tool.id.equals("blender", ignoreCase = true)
+        val exact = if (verified) choice else scoped.copy(diagnostic = noSelection("the qualified Blender application"))
+        return action("results.open-blender", "Open in Blender", listOf(exact))
+    }
+
     private fun nativeHandoff(
         creative: CreativeClientApi,
         request: MediaRequest,

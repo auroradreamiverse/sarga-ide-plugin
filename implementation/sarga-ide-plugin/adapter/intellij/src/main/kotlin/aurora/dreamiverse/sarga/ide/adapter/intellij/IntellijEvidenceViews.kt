@@ -129,7 +129,9 @@ internal class IntellijEvidenceViews(
                 { requests.action { showLogs() } }
             }
         val panel =
-            IntellijResultsPanel(receipts, notes, logs) { command, row -> requests.action { action(command, row) } }
+            IntellijResultsPanel(receipts, notes, logs, { component, event, row ->
+                showArtefactContextMenu(project, component, event, row.ref)
+            }) { command, row -> requests.action { action(command, row) } }
         tab(title, panel)
     }
 

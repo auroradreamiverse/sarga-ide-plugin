@@ -334,6 +334,32 @@ test("shows the selected producer's exact saved and stale artefacts", async () =
     await assertWebview(local, "View Artefacts", "document.querySelector('h2').textContent === 'No artefacts yet'");
 });
 
+test("opens only the exact receipt action from the artefact right-click menu", async () => {
+    const { showSavedArtefacts } = require("../src/VsCodeSavedArtefactView") as typeof import("../src/VsCodeSavedArtefactView");
+    const workspace = target("lotus-ring");
+    const scene = { target: workspace, uri: root.toString() + "studio.blend", format: "sarga.blender.workspace-blend",
+        receiptId: "studio-blend", identity: "b".repeat(64) };
+    const image = { ...scene, uri: root.toString() + "studio.png", format: "png", receiptId: "studio-png" };
+    const opened: string[] = [];
+    showSavedArtefacts("Studio", [scene, image].map(ref => ({ ref, metadata: { availability: "current" } })),
+        async () => { throw new Error("Open an explicit action."); },
+        async (ref, action) => {
+            if (action) opened.push(ref.receiptId + ":" + action);
+            return ref === scene
+                ? [{ id: "results.open-blender", title: "Open in Blender", problem: "The tool profile needs admission." }]
+                : [{ id: "results.preview", title: "Preview" }];
+        });
+    const pane = webviewTabs().find(panel => panel.label === "View Artefacts");
+    assert.ok(pane);
+    pane.evaluate(`document.querySelector("summary").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }))`);
+    await assertWebview(local, "View Artefacts",
+        'document.querySelector("menu button")?.disabled && document.querySelector("menu button").title.includes("needs admission")');
+    pane.evaluate(`document.querySelectorAll("summary")[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }))`);
+    await assertWebview(local, "View Artefacts", 'document.querySelector("menu button")?.textContent === "Preview"');
+    pane.evaluate(`document.querySelector("menu button").click()`);
+    assert.deepEqual(opened, ["studio-png:results.preview"]);
+});
+
 test("forwards run, role, Stop and reviewed attach to the native adapter", () => verifyRunDebugHandoff(context, root, local));
 // The installed SDK has no scoped native package action for the Beacon Run fixture.
 test("reviews the exact SDK package in Build and requires fresh approval after a stale selection", async () => {

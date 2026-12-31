@@ -260,6 +260,17 @@ document.addEventListener("click", event => {
         host.postMessage({ action });
     }
 });
+document.addEventListener("contextmenu", event => {
+    const row = event.target.closest('button[data-action^="result:"]');
+    if (!row) return;
+    event.preventDefault();
+    host.postMessage({ action: "result-menu:" + row.dataset.action.slice("result:".length) });
+});
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && document.querySelector(".run-result-menu")) {
+        host.postMessage({ action: "result-menu-close" });
+    }
+});
 ${clientScript}
 </script>` : "";
         panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">

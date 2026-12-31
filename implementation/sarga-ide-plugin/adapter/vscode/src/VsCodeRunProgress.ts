@@ -3,14 +3,16 @@ import { escapeHtml } from "./ReadOnlyViews";
 import { OperationPhase, type ArtefactRef, type BuildOutput, type Diagnostic, type OperationProgress } from "./SargaProtocol";
 
 const phaseLabels = ["Queued", "Running", "Reused", "Skipped", "Failed", "Cancelled", "Completed"];
-const savedActions = ["results.open", "run.saved-build", "results.delivery"] as const;
-type SavedAction = typeof savedActions[number];
+const savedActions = [
+    "results.open", "results.preview", "results.open-blender", "results.open-unreal", "run.saved-build", "results.delivery",
+] as const;
+export type SavedAction = typeof savedActions[number];
 export function isRunProgressAction(event: string): boolean {
-    return event === "logs" || event === "details" || event === "results" || event.startsWith("result:") ||
-        /^(step|result-action):\d+$/u.test(event);
+    return event === "logs" || event === "details" || event === "results" || /^(result|result-menu):/u.test(event) ||
+        event === "result-menu-close" || /^(step|result-action):\d+$/u.test(event);
 }
 
-export type BuildResultAction = { readonly id: SavedAction; readonly title: string };
+export type BuildResultAction = { readonly id: SavedAction; readonly title: string; readonly problem?: string };
 export type BuildResultActions = (ref: ArtefactRef, action?: SavedAction) => Promise<readonly BuildResultAction[]>;
 
 type Stage = {
@@ -35,6 +37,7 @@ export class VsCodeRunProgress {
     private completed = false;
     private generation = 0;
     private resultIssue = "";
+    private showResultMenu = false;
     private selected?: string;
     private actions: readonly BuildResultAction[] = [];
     private graph?: PipelineGraph;
@@ -55,6 +58,7 @@ export class VsCodeRunProgress {
         this.completed = false;
         this.generation++;
         this.resultIssue = "";
+        this.showResultMenu = false;
         this.selected = undefined;
         this.actions = [];
         this.graph = undefined;
@@ -152,7 +156,13 @@ export class VsCodeRunProgress {
     }
 
     async select(event: string, render: () => void): Promise<void> {
+        if (event === "result-menu-close") {
+            this.showResultMenu = false;
+            render();
+            return;
+        }
         if (event === "details" || event === "logs" || event === "results") {
+            this.showResultMenu = false;
             this.showLogs = event === "logs";
             if (event === "results") {
                 this.active = undefined;
@@ -163,6 +173,7 @@ export class VsCodeRunProgress {
             return;
         }
         if (event.startsWith("step:")) {
+            this.showResultMenu = false;
             const stage = this.graphStages()[Number(event.slice("step:".length))];
             if (stage) {
                 this.active = stage.id;
@@ -173,8 +184,9 @@ export class VsCodeRunProgress {
             return;
         }
         const refs = this.visibleOutputs();
-        if (event.startsWith("result:")) {
-            const receiptKey = event.slice("result:".length);
+        if (event.startsWith("result:") || event.startsWith("result-menu:")) {
+            const receiptKey = event.slice(event.indexOf(":") + 1);
+            this.showResultMenu = event.startsWith("result-menu:");
             const ref = refs.find(item => encodeURIComponent(key(item)) === receiptKey);
             if (!ref) return;
             const selected = key(ref);
@@ -195,7 +207,18 @@ export class VsCodeRunProgress {
         } else if (event.startsWith("result-action:")) {
             const ref = refs.find(ref => key(ref) === this.selected);
             const action = this.actions[Number(event.slice("result-action:".length))];
-            if (ref && action) await this.resultActions?.(ref, action.id);
+            if (ref && action && !action.problem) {
+                this.showResultMenu = false;
+                render();
+                try {
+                    await this.resultActions?.(ref, action.id);
+                } catch (failure) {
+                    if (this.selected === key(ref)) {
+                        this.resultIssue = failure instanceof Error ? failure.message : String(failure);
+                        render();
+                    }
+                }
+            }
         }
     }
 
@@ -241,6 +264,12 @@ background:var(--vscode-progressBar-background);margin-inline-end:.4rem;animatio
 @keyframes sarga-progress{from{opacity:.35}to{opacity:1}}@media(prefers-reduced-motion:reduce){.run-node.running strong::before,.run-node.running .run-dependencies{animation:none}}
 .run-step{overflow-wrap:anywhere;border-inline-start:2px solid var(--vscode-panel-border);padding-inline-start:.85rem}
 .run-step ul{padding-inline-start:1.2rem}.run-step button{margin:.2rem .25rem .25rem 0}
+.run-result { position:relative }
+.run-result-menu { position:absolute; inset-inline-start:0; z-index:1; min-width:12rem; margin:0; padding:4px;
+background:var(--vscode-menu-background); color:var(--vscode-menu-foreground); box-shadow:0 2px 6px var(--vscode-widget-shadow) }
+.run-result-menu button { display:block; margin:0; width:100%; text-align:left; color:inherit; background:transparent }
+.run-result-menu button:hover { color:var(--vscode-menu-selectionForeground); background:var(--vscode-menu-selectionBackground) }
+.run-result-menu button:disabled { color:var(--vscode-disabledForeground) }
 </style><section aria-label="${this.action} progress"><h2>Progress</h2>
 <div class="run-graph${this.graph ? " has-dependencies" : ""}" role="group" aria-label="${this.action} stages">${graph}</div></section>
 <section class="run-step" aria-label="Selected ${this.action.toLowerCase()} step">${chosen ? `<h3>${escapeHtml(chosen.id)}</h3>` : ""}
@@ -259,21 +288,24 @@ ${this.showLogs ? "" : this.renderResults()}</section>`;
         const heading = this.action === "Run" ? "Artefacts from this run" : "Build Results";
         const invocation = this.invocation ?? this.operation;
         const chosen = refs.find(ref => key(ref) === this.selected);
+        const actions = this.actions.map((action, index) =>
+            `<button data-action="result-action:${index}"${action.problem ? ` disabled title="${escapeHtml(action.problem)}"` : ""}>${escapeHtml(action.title)}</button>`).join("");
         const rows = refs.map(ref => {
             const id = key(ref);
             const stages = this.graphStages().filter(stage => stage.outputs.has(id)).map(stage => stage.id);
             const producer = ref.buildEvidence?.stageId ?? stages.join(", ");
             const file = ref.uri.replace(/\/$/u, "").split("/").at(-1) ?? ref.format;
-            return `<li><button data-action="result:${encodeURIComponent(id)}" title="${escapeHtml(ref.uri)}">
+            return `<li class="run-result"><button data-action="result:${encodeURIComponent(id)}" title="${escapeHtml(ref.uri)}">
 ${escapeHtml([file, ref.format, ref.receiptId].filter(Boolean).join(" · "))}</button>${producer ? " · " + escapeHtml(producer) : ""}
-${id === this.primary ? " · Primary" : ""}</li>`;
+${id === this.primary ? " · Primary" : ""}
+${this.showResultMenu && id === this.selected && actions ? `<menu class="run-result-menu" aria-label="Artefact actions">${actions}</menu>` : ""}</li>`;
         });
         return `<section aria-label="${heading}"><h3>${heading}</h3>
 ${invocation ? `<p>Invocation · ${escapeHtml(invocation)}</p>` : ""}
 ${rows.length ? `<ul>${rows.join("")}</ul>` : "<p>No artefacts for this run.</p>"}
 ${chosen ? `<p>${escapeHtml(chosen.uri)} · ${escapeHtml(chosen.receiptId ?? chosen.identity)}</p>` : ""}
 ${chosen && this.resultIssue ? `<p role="status">${escapeHtml(this.resultIssue)}</p>` : ""}
-${this.actions.map((action, index) => `<button data-action="result-action:${index}">${escapeHtml(action.title)}</button>`).join("")}</section>`;
+${this.showResultMenu ? "" : actions}</section>`;
     }
 
     private graphStages(): Stage[] {
