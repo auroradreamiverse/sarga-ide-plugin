@@ -16,6 +16,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventorySection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.ide.DataManager
@@ -162,6 +164,30 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             }
             fixture.tree.clearSelection()
             assertNull(selection(fixture.tree))
+        }
+
+    fun testLiveInventoryReconcilesTheExpandedSectionAndIgnoresOldSequences() =
+        withInventory { fixture ->
+            val owner = fixture.target.workspace
+            val section = fixture.storyboards()
+            val changes = setOf(WorkspaceInventorySection.STORYBOARDS.name)
+            controls.inventoryChanged(WorkspaceInventoryChange(owner, changes, 1))
+            UIUtil.dispatchAllInvocationEvents()
+            assertEquals("Expand to load", section.firstChild.toString())
+
+            fixture.boards(listOf(fixture.board("Arrival")))
+            fixture.tree.expandPath(TreePath(section.path))
+            fixture.awaitChild(section) { (it as? IntellijInventoryNode)?.entry?.title == "Arrival" }
+
+            fixture.boards(listOf(fixture.board("New Arrival")))
+            controls.inventoryChanged(WorkspaceInventoryChange(owner, changes, 2))
+            fixture.awaitChild(section) { (it as? IntellijInventoryNode)?.entry?.title == "New Arrival" }
+            controls.inventoryChanged(WorkspaceInventoryChange(owner, changes, 1))
+            controls.inventoryChanged(WorkspaceInventoryChange(owner.copy(revision = owner.revision - 1), changes, 3))
+            UIUtil.dispatchAllInvocationEvents()
+            val selected = (section.firstChild as DefaultMutableTreeNode).selection()
+            assertEquals("New Arrival", selected.entry?.title)
+            assertEquals(owner, selected.project.workspace)
         }
 
     fun testExpandingAnEmptySectionShowsItsActualEmptyStateAndReopeningReloadsIt() =
@@ -657,7 +683,7 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
         fun board(title: String): StoryboardView {
             val receipt =
                 ArtefactRef(
-                    target.workspace.root.resolve("$title.sarga"),
+                    Path.of(target.workspace.root).resolve("$title.sarga").toUri(),
                     "storyboard-source",
                     "digest-$title",
                     target,

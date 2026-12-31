@@ -78,6 +78,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
@@ -1132,6 +1133,8 @@ internal class Editor(
     val progress = LinkedBlockingQueue<ProgressParams>()
     val registrations = LinkedBlockingQueue<RegistrationParams>()
     val unregistrations = LinkedBlockingQueue<UnregistrationParams>()
+
+    override fun inventoryChanged(change: WorkspaceInventoryChange) = Unit
 
     override fun projectChanged(change: ProjectChange) {
         changes.add(change)

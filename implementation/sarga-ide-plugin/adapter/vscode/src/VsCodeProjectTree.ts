@@ -2,7 +2,7 @@ import { basename, resolve } from "node:path";
 import * as vscode from "vscode";
 import { inventorySections, ProjectTreeInventory } from "./ProjectTreeInventory";
 import type { InventoryEntry, InventorySection } from "./ProjectTreeInventory";
-import type { ArtefactRef, ProjectChange, ProjectSnapshot, TargetModel, TargetRef, WorkspaceRef } from "./SargaProtocol";
+import type { ArtefactRef, ProjectChange, ProjectSnapshot, TargetModel, TargetRef, WorkspaceInventoryChange, WorkspaceRef } from "./SargaProtocol";
 import type { PresentationBoardRef, StoryboardView } from "./CreativeProtocol";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 import { VsCodeProjectSidebar } from "./VsCodeProjectSidebar";
@@ -46,18 +46,22 @@ export class ProjectTreeItem extends vscode.TreeItem {
 export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeItem>, vscode.Disposable {
     private readonly changes = new vscode.EventEmitter<ProjectTreeItem | undefined>();
     readonly onDidChangeTreeData = this.changes.event;
+    private readonly choiceChanges = new vscode.EventEmitter<void>();
+    readonly onDidChangeProjects = this.choiceChanges.event;
     private readonly projects = new Map<string, { change: ProjectChange; item: ProjectTreeItem }>();
     private selectedRoot?: string;
     private readonly sections = new Map<string, ProjectTreeItem>();
     private readonly reads = new Map<ProjectTreeItem, vscode.CancellationTokenSource>();
     private readonly bindings: vscode.Disposable[] = [];
 
-    constructor(private readonly source: Pick<VsCodeSourceFeatures, "onProjectChanged">,
+    constructor(private readonly source: Pick<VsCodeSourceFeatures, "onProjectChanged"> & Partial<Pick<VsCodeSourceFeatures, "onInventoryChanged">>,
         private readonly inventory: ProjectTreeInventory, private readonly outputs: ProjectOutputs) {}
 
     bind(extensionUri?: vscode.Uri): void {
         const sidebar = extensionUri && new VsCodeProjectSidebar(extensionUri, this);
         if (sidebar) this.bindings.push(sidebar, sidebar.register());
+        const inventory = this.source.onInventoryChanged?.(change => this.inventoryChanged(change));
+        if (inventory) this.bindings.push(inventory);
         this.bindings.push(
             this.source.onProjectChanged(change => this.projectChanged(change)),
             vscode.commands.registerCommand("sarga.refreshInventory", () => this.refresh()),
@@ -164,6 +168,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         this.invalidate();
         this.projects.clear();
         this.changes.dispose();
+        this.choiceChanges.dispose();
     }
 
     private projectChanged(change: ProjectChange): void {
@@ -171,8 +176,12 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         if (!change.project && !change.presentation && !change.diagnostics.length) {
             if (this.projects.delete(change.root)) {
                 this.invalidate(change.root);
-                if (this.selectedRoot === change.root) this.selectedRoot = this.projects.keys().next().value;
-                this.changes.fire(undefined);
+                if (this.selectedRoot === change.root) {
+                    this.selectedRoot = this.projects.keys().next().value;
+                    this.changes.fire(undefined);
+                } else {
+                    this.choiceChanges.fire();
+                }
             }
             return;
         }
@@ -185,7 +194,21 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         this.projects.set(change.root, { change, item });
         this.selectedRoot ??= change.root;
         this.invalidate(change.root);
-        this.changes.fire(previous?.item === item && this.selectedRoot === change.root ? item : undefined);
+        if (this.selectedRoot === change.root) this.changes.fire(previous?.item === item ? item : undefined);
+        else if (!previous) this.choiceChanges.fire();
+    }
+
+    private inventoryChanged(change: WorkspaceInventoryChange): void {
+        for (const section of this.sections.values()) {
+            if (section.selection.root !== change.workspace.root) continue;
+            const kind = section.kind === "projectStoryboards" ? "STORYBOARDS" :
+                section.kind === "projectArtefacts" ? "RESULTS" : section.selection.section?.toUpperCase();
+            if (!change.sections.some(changed => changed === kind)) continue;
+            for (const [pending, read] of this.reads) {
+                if (pending === section || (pending.kind === "next" && pending.selection === section.selection)) read.cancel();
+            }
+            this.changes.fire(section);
+        }
     }
 
     private gameTargets(project: ProjectSnapshot): ProjectTreeItem | undefined {
@@ -240,6 +263,8 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         if (!target) return [];
         return (Object.keys(inventorySections) as InventorySection[]).map(section => {
             const id = this.sectionId(target, section);
+            const previous = this.sections.get(id);
+            if (previous) return previous;
             const category = new ProjectTreeItem("section", id, inventorySections[section], { ...item.selection, section },
                 vscode.TreeItemCollapsibleState.Collapsed);
             this.sections.set(id, category);
@@ -304,8 +329,12 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     }
 
     private projectSection(parent: ProjectTreeItem, kind: "projectStoryboards" | "projectArtefacts", title: string, icon: string) {
-        const item = new ProjectTreeItem(kind, treeId(parent.id, kind), title, parent.selection, vscode.TreeItemCollapsibleState.Collapsed);
+        const id = treeId(parent.id, kind);
+        const previous = this.sections.get(id);
+        if (previous) return previous;
+        const item = new ProjectTreeItem(kind, id, title, parent.selection, vscode.TreeItemCollapsibleState.Collapsed);
         item.iconPath = new vscode.ThemeIcon(icon);
+        this.sections.set(id, item);
         return item;
     }
 

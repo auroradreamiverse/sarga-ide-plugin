@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceWatchedInputs
 import java.io.IOException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -11,24 +12,7 @@ import java.util.Properties
 
 /** Locates published and Gradle-backed Sarga projects without evaluating their build scripts. */
 internal object WorkspaceDiscovery {
-    private const val PRESENTATION_LOCK = "gradle/presentation.lock.json"
-    private val declarations = setOf("sarga.project.json", "sarga.build.json", "sarga.run.json")
-    private val gradleInputs =
-        setOf(
-            "gradle.properties",
-            "build.gradle",
-            "build.gradle.kts",
-            "settings.gradle",
-            "settings.gradle.kts",
-            "gradle-wrapper.properties",
-            "gradle.lockfile",
-        )
-
-    val watchPatterns: List<String> =
-        (declarations + gradleInputs).map { "**/$it" } + listOf(
-            "**/*.versions.toml", "**/dependency-locks/*.lockfile",
-            "**/gradle/presentation.lock.json", "**/src/main/storyboards/library.yaml",
-        )
+    val watchPatterns: List<String> get() = WorkspaceWatchedInputs.patterns
 
     fun projects(folder: Path): List<Path> {
         val candidates = mutableListOf<Path>()
@@ -69,27 +53,20 @@ internal object WorkspaceDiscovery {
         }
         val independent = parent == null || hasGradleSettings(directory)
         // Module catalogues belong to their project unless they declare an independent root.
-        val presentationRoot = independent || Files.isRegularFile(directory.resolve(PRESENTATION_LOCK), NOFOLLOW_LINKS)
+        val presentationLock = directory.resolve(WorkspaceWatchedInputs.PRESENTATION_LOCK)
+        val presentationRoot = independent || Files.isRegularFile(presentationLock, NOFOLLOW_LINKS)
         return (independent && sargaGradleProject(directory)) || (presentationRoot && presentation(directory))
     }
 
     fun presentation(directory: Path): Boolean =
-        listOf("src/main/storyboards/library.yaml", PRESENTATION_LOCK)
+        listOf("src/main/storyboards/library.yaml", WorkspaceWatchedInputs.PRESENTATION_LOCK)
             .any { Files.isRegularFile(directory.resolve(it), NOFOLLOW_LINKS) }
 
-    fun presentationRoot(path: Path): Path? = when {
-        path.endsWith(PRESENTATION_LOCK) -> path.parent?.parent
-        path.endsWith("src/main/storyboards/library.yaml") -> path.parent?.parent?.parent?.parent
-        else -> null
-    }
+    fun presentationRoot(path: Path): Path? = WorkspaceWatchedInputs.presentationRoot(path)
 
-    fun watches(path: Path): Boolean = presentationRoot(path) != null || path.fileName.toString() in declarations || changesGradle(path)
+    fun watches(path: Path): Boolean = WorkspaceWatchedInputs.accepts(path)
 
-    fun changesGradle(path: Path): Boolean {
-        val name = path.fileName.toString()
-        return name in gradleInputs || name.endsWith(".versions.toml") ||
-            (path.parent?.fileName?.toString() == "dependency-locks" && name.endsWith(".lockfile"))
-    }
+    fun changesGradle(path: Path): Boolean = WorkspaceWatchedInputs.changesGradle(path)
 
     fun contained(
         folder: Path,

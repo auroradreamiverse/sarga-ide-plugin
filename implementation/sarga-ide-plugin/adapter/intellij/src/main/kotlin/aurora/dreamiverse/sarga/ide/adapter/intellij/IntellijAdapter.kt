@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.runReadActionBlocking
@@ -17,6 +18,7 @@ import com.intellij.openapi.roots.ModuleRootListener
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.platform.lsp.api.LspClient
 import com.intellij.platform.lsp.api.LspClientManager
 import com.intellij.platform.lsp.api.LspServerState
@@ -31,9 +33,14 @@ internal class IntellijAdapter(
     private val project: Project,
 ) : Disposable {
     private val projects = ConcurrentHashMap<Path, ProjectChange>()
+    private val inventorySequences = mutableMapOf<String, Long>()
     private var observing = false
+
+    @Volatile
     private var roots = emptySet<Path>()
     private val removedRoots = mutableSetOf<Path>()
+
+    @Volatile
     private var notifiedClient: LspClient? = null
     private var notifiedRoots = emptySet<Path>()
 
@@ -55,6 +62,10 @@ internal class IntellijAdapter(
                     override fun rootsChanged(event: ModuleRootEvent) = refreshProjectRoots()
                 },
             )
+            ApplicationManager.getApplication().messageBus.connect(this).subscribe(
+                VirtualFileManager.VFS_CHANGES,
+                IntellijWorkspaceFileEvents({ notifiedClient }, { roots }),
+            )
             applyProjectRoots()
         }
     }
@@ -74,7 +85,8 @@ internal class IntellijAdapter(
         for (root in projects.keys) {
             if (removed.any(root::startsWith) && current.none(root::startsWith)) {
                 val stale = projects.remove(root) ?: continue
-                if (stale.project != null) refreshHighlighting(root)
+                (stale.project?.workspace?.id ?: stale.presentation?.workspace?.id)?.let(inventorySequences::remove)
+                if (stale.project != null) refreshHighlighting(project, root)
                 project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(stale.root)
             }
         }
@@ -143,6 +155,19 @@ internal class IntellijAdapter(
         }
     }
 
+    fun inventoryChanged(change: WorkspaceInventoryChange) {
+        val path = Path.of(change.workspace.root).toAbsolutePath().normalize()
+        ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed || closedRoot(path)) return@invokeLater
+            val current = projects[path]
+            val workspace = current?.project?.workspace ?: current?.presentation?.workspace ?: return@invokeLater
+            val last = inventorySequences[workspace.id] ?: 0L
+            if (workspace != change.workspace || change.sequence <= last) return@invokeLater
+            inventorySequences[workspace.id] = change.sequence
+            project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).inventoryChanged(change)
+        }
+    }
+
     fun retainProjectAfterDiscoveryFailure(previous: ProjectSnapshot) {
         val root = previous.workspace.root
         val path = Path.of(root).toAbsolutePath().normalize()
@@ -164,31 +189,44 @@ internal class IntellijAdapter(
         path: Path,
         change: ProjectChange,
     ) {
-        val previous = if (change.project == null && change.presentation == null) projects.remove(path) else projects.put(path, change)
-        if (previous?.project?.dialect != change.project?.dialect) refreshHighlighting(path)
+        val before = projects[path]
+        val previousWorkspace = before?.project?.workspace ?: before?.presentation?.workspace
+        val incoming = change.project?.workspace ?: change.presentation?.workspace
+        if (incoming != null && previousWorkspace?.id == incoming.id &&
+            previousWorkspace.revision > incoming.revision
+        ) {
+            return
+        }
+        val previous = if (incoming == null) projects.remove(path) else projects.put(path, change)
+        if (previousWorkspace?.id != incoming?.id) previousWorkspace?.id?.let(inventorySequences::remove)
+        if (previous?.project?.dialect != change.project?.dialect) refreshHighlighting(project, path)
         if (previous?.project != change.project || previous?.presentation != change.presentation) {
             project.messageBus.syncPublisher(IntellijInventoryListener.TOPIC).projectChanged(change.root)
         }
     }
 
-    private fun refreshHighlighting(root: Path) {
-        for (editor in EditorFactory.getInstance().allEditors.filterIsInstance<EditorEx>()) {
-            if (editor.project != project) continue
-            val file = FileDocumentManager.getInstance().getFile(editor.document) ?: continue
-            if (file.fileType != SargaFileType) continue
-            val path = file.normalizedProjectPath() ?: continue
-            if (path.startsWith(root)) {
-                editor.highlighter =
-                    EditorHighlighterFactory
-                        .getInstance()
-                        .createEditorHighlighter(file, editor.colorsScheme, project)
-            }
-        }
-    }
-
     override fun dispose() {
         projects.clear()
+        inventorySequences.clear()
         notifiedClient = null
+    }
+}
+
+private fun refreshHighlighting(
+    project: Project,
+    root: Path,
+) {
+    for (editor in EditorFactory.getInstance().allEditors.filterIsInstance<EditorEx>()) {
+        if (editor.project != project) continue
+        val file = FileDocumentManager.getInstance().getFile(editor.document) ?: continue
+        if (file.fileType != SargaFileType) continue
+        val path = file.normalizedProjectPath() ?: continue
+        if (path.startsWith(root)) {
+            editor.highlighter =
+                EditorHighlighterFactory
+                    .getInstance()
+                    .createEditorHighlighter(file, editor.colorsScheme, project)
+        }
     }
 }
 

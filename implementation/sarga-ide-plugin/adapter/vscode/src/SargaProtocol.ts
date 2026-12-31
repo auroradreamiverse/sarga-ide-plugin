@@ -65,6 +65,12 @@ export interface ProjectSnapshot {
     readonly presentation?: PresentationWorkspaceSnapshot;
 }
 
+export interface WorkspaceInventoryChange {
+    readonly workspace: WorkspaceRef;
+    readonly sections: readonly ("PIPELINES" | "STORYBOARDS" | "ASSETS" | "RESULTS" | "TESTS")[];
+    readonly sequence: number;
+}
+
 export interface ProjectChange {
     readonly root: string;
     readonly project?: ProjectSnapshot;

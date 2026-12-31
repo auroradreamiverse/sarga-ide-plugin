@@ -5,7 +5,7 @@ import * as vscode from "vscode";
 import { LanguageClient, RenameRequest, TransportKind } from "vscode-languageclient/node";
 import { staleEdit, VsCodeEditReview } from "./VsCodeEditReview";
 import { serverCommand } from "./PackagedServers";
-import { ProjectChange, ProjectSnapshot, SourceDialect, WorkflowReply } from "./SargaProtocol";
+import { ProjectChange, ProjectSnapshot, SourceDialect, WorkflowReply, WorkspaceInventoryChange } from "./SargaProtocol";
 
 const languageIds = { KOTLIN: "sarga-kotlin", JAVA: "sarga-java" } as const;
 const baseLanguage = "sarga";
@@ -16,11 +16,14 @@ export class VsCodeSourceFeatures {
     private readonly subscriptions: vscode.Disposable[] = [];
     private readonly projects = new Map<string, ProjectChange>();
     private readonly changeEmitter = new vscode.EventEmitter<ProjectChange>();
+    private readonly inventoryEmitter = new vscode.EventEmitter<WorkspaceInventoryChange>();
+    private readonly inventorySequences = new Map<string, number>();
     private serial = Promise.resolve();
     private workspace = Promise.resolve<WorkspaceFolders>({ paths: new Map(), detached: new Set() });
     private stopped = false;
 
     readonly onProjectChanged = this.changeEmitter.event;
+    readonly onInventoryChanged = this.inventoryEmitter.event;
 
     constructor(context: vscode.ExtensionContext, private readonly output: vscode.LogOutputChannel) {
         const executable = serverCommand(context, "language-server");
@@ -63,6 +66,8 @@ export class VsCodeSourceFeatures {
         this.subscriptions.push(
             this.client.onNotification("sarga/projectChanged", (change: ProjectChange) =>
                 this.enqueue(() => this.applyChange(change))),
+            this.client.onNotification("sarga/inventoryChanged", (change: WorkspaceInventoryChange) =>
+                this.enqueue(() => this.applyInventoryChange(change))),
             vscode.workspace.onDidOpenTextDocument(document => this.enqueue(() => this.updateDocument(document))),
             vscode.workspace.onDidChangeWorkspaceFolders(() => {
                 const workspace = this.captureFolders();
@@ -107,6 +112,8 @@ export class VsCodeSourceFeatures {
         await this.serial;
         await this.client.dispose();
         this.changeEmitter.dispose();
+        this.inventoryEmitter.dispose();
+        this.inventorySequences.clear();
         this.projects.clear();
     }
 
@@ -138,6 +145,7 @@ export class VsCodeSourceFeatures {
         for (const [root, change] of this.projects) {
             if (includesProject(root, current)) continue;
             this.projects.delete(root);
+            this.forgetInventory(change);
             removed.push([root, { root: change.root, diagnostics: [], needsImport: false }]);
         }
         if (!removed.length) return;
@@ -154,6 +162,8 @@ export class VsCodeSourceFeatures {
         const previous = record?.project?.workspace ?? record?.presentation?.workspace;
         const incoming = change.project?.workspace ?? change.presentation?.workspace;
         if (previous && incoming && previous.id === incoming.id && previous.revision > incoming.revision) return;
+        if (record && isDeepStrictEqual(record, change)) return;
+        if (record && previous?.id !== incoming?.id) this.forgetInventory(record);
         if (!incoming && change.diagnostics.length === 0) {
             if (!this.projects.delete(root)) return;
         } else {
@@ -162,6 +172,23 @@ export class VsCodeSourceFeatures {
         for (const diagnostic of change.diagnostics) this.output.warn(`${diagnostic.code} ${diagnostic.message}`);
         await this.updateDocuments([root]);
         this.changeEmitter.fire(change);
+    }
+
+    private async applyInventoryChange(change: WorkspaceInventoryChange): Promise<void> {
+        const address = vscode.Uri.parse(change.workspace.root);
+        if (address.scheme !== "file") return;
+        const root = await canonical(address.fsPath);
+        const current = this.projects.get(root);
+        const workspace = current?.project?.workspace ?? current?.presentation?.workspace;
+        if (!workspace || !isDeepStrictEqual(workspace, change.workspace) || !includesProject(root, await this.workspace)) return;
+        if (change.sequence <= (this.inventorySequences.get(workspace.id) ?? 0)) return;
+        this.inventorySequences.set(workspace.id, change.sequence);
+        this.inventoryEmitter.fire(change);
+    }
+
+    private forgetInventory(change: ProjectChange): void {
+        const workspace = change.project?.workspace ?? change.presentation?.workspace;
+        if (workspace) this.inventorySequences.delete(workspace.id);
     }
 
     private async updateDocuments(roots?: readonly string[]): Promise<void> {

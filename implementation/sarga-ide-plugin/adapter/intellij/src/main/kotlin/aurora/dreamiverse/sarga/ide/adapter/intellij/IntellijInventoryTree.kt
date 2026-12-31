@@ -7,6 +7,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventorySection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.ide.util.treeView.TreeState
 import com.intellij.openapi.Disposable
@@ -173,8 +175,18 @@ internal class IntellijInventoryTree(
                     scope.launch { refresh(root) }
                 }
 
+                override fun inventoryChanged(change: WorkspaceInventoryChange) {
+                    scope.launch {
+                        val branch = projects[change.workspace.root] ?: return@launch
+                        watchedBranches(branch, change).forEach(::refreshBranch)
+                    }
+                }
+
                 override fun activeRunsChanged(target: TargetRef) {
-                    scope.launch { refreshRuns(target) }
+                    scope.launch {
+                        val project = projects[target.workspace.root] ?: return@launch
+                        activeRunBranch(project, target)?.let(::refreshBranch)
+                    }
                 }
             },
         )
@@ -452,28 +464,71 @@ internal class IntellijInventoryTree(
             }
     }
 
-    private fun refreshRuns(target: TargetRef) {
-        val branch = projects[target.workspace.root] ?: return
-        val branches = branch.depthFirstEnumeration()
-        while (branches.hasMoreElements()) {
-            val node = branches.nextElement() as DefaultMutableTreeNode
-            val selection = node.selection() ?: continue
-            val owner = selection.target ?: continue
-            if (selection.section != IntellijInventorySection.RUNS || selection.entry != null ||
-                owner.module != target.module || owner.target != target.target
-            ) {
-                continue
+    private fun refreshBranch(node: DefaultMutableTreeNode) {
+        val path = TreePath(node.path)
+        loaded.remove(node)
+        loading.remove(node)?.cancel()
+        when {
+            node.root !== model.root -> {
+                node.removeAllChildren()
+                node.add(DefaultMutableTreeNode("Expand to load"))
             }
-            val path = TreePath(node.path)
-            loaded.remove(node)
-            loading.remove(node)?.cancel()
-            if (tree.isExpanded(path)) load(node)
-            return
+
+            tree.isExpanded(path) && tree.getRowForPath(path) >= 0 -> {
+                load(node)
+            }
+
+            else -> {
+                replaceChildren(node, listOf("Expand to load"))
+            }
         }
     }
 
     override fun dispose() = scope.cancel()
 }
+
+private fun watchedBranches(
+    project: DefaultMutableTreeNode,
+    change: WorkspaceInventoryChange,
+): List<DefaultMutableTreeNode> =
+    project
+        .depthFirstEnumeration()
+        .toList()
+        .filterIsInstance<DefaultMutableTreeNode>()
+        .filter { node -> watchedSection(node)?.name?.let(change.sections::contains) == true }
+
+private fun activeRunBranch(
+    project: DefaultMutableTreeNode,
+    target: TargetRef,
+): DefaultMutableTreeNode? =
+    project
+        .depthFirstEnumeration()
+        .asSequence()
+        .filterIsInstance<DefaultMutableTreeNode>()
+        .firstOrNull {
+            val selection = it.selection()
+            val owner = selection?.target
+            selection?.section == IntellijInventorySection.RUNS && selection.entry == null &&
+                owner?.module == target.module && owner.target == target.target
+        }
+
+private fun watchedSection(node: DefaultMutableTreeNode): WorkspaceInventorySection? =
+    when (val item = node.userObject) {
+        is OutputSection.Storyboards -> WorkspaceInventorySection.STORYBOARDS
+        is OutputSection.Artefacts -> WorkspaceInventorySection.RESULTS
+        is IntellijInventoryNode -> if (item.entry == null) item.section?.watched() else null
+        else -> null
+    }
+
+private fun IntellijInventorySection.watched(): WorkspaceInventorySection? =
+    when (this) {
+        IntellijInventorySection.PIPELINES -> WorkspaceInventorySection.PIPELINES
+        IntellijInventorySection.STORYBOARDS -> WorkspaceInventorySection.STORYBOARDS
+        IntellijInventorySection.ASSETS -> WorkspaceInventorySection.ASSETS
+        IntellijInventorySection.RESULTS -> WorkspaceInventorySection.RESULTS
+        IntellijInventorySection.TESTS -> WorkspaceInventorySection.TESTS
+        IntellijInventorySection.RUNS -> null
+    }
 
 private fun DefaultMutableTreeNode.selection() = userObject as? IntellijInventoryNode
 

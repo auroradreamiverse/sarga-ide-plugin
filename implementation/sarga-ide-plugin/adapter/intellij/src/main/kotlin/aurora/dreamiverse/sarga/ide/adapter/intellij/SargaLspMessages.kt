@@ -17,6 +17,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -94,6 +95,9 @@ internal class SargaLspClient(
 }) {
     @JsonNotification("sarga/projectChanged")
     fun projectChanged(change: ProjectChange) = adapter.projectChanged(change, fromLanguageServer = true)
+
+    @JsonNotification("sarga/inventoryChanged")
+    fun inventoryChanged(change: WorkspaceInventoryChange) = adapter.inventoryChanged(change)
 }
 
 internal interface SargaRuntimeServer : SargaWorkflowServer {

@@ -13,7 +13,7 @@ import type { ActionContextResult, ActionContextSelection, ContextualAction, Con
 import type { ContextualActionInvocation } from "../src/VsCodeContextualActions";
 import type { MediaView, StoryboardView } from "../src/CreativeProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
-import type { ActionGrant, ArtefactRef, BuildAction, BuildRequest, BuildRunRequest, LaunchRequest, OperationProgress, ProjectChange, ProjectSnapshot, RunDestination, RunRef, RunSession, TargetModel, TargetRef } from "../src/SargaProtocol";
+import type { ActionGrant, ArtefactRef, BuildAction, BuildRequest, BuildRunRequest, LaunchRequest, OperationProgress, ProjectChange, ProjectSnapshot, RunDestination, RunRef, RunSession, TargetModel, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
 import type { SavedRunConfiguration } from "../src/RunEntrySelections";
 import type { PreparedEntryLaunch } from "../src/VsCodeRunDebugViews";
 import { acceptPrompt, assertDialog, assertInputValidation, assertQuickPickActions, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox, until } from "./local/EditorPrompts";
@@ -1389,8 +1389,11 @@ test("selects Animation and Game projects in the sidebar and rejects actions fro
     }, () => [], uri => uri), {
         storyboards: async () => [], artefacts: async () => [], openBoard: async () => {}, openArtefact: async () => {},
     });
-    const subjects: ProjectTreeItem[] = [];
-    const actions = editor.commands.registerCommand("sarga.resourceActions", item => { subjects.push(item as ProjectTreeItem); });
+    const subjects: InstanceType<typeof ProjectTreeItem>[] = [];
+    const actions = editor.commands.registerCommand("sarga.resourceActions", item => {
+        assert.ok(item instanceof ProjectTreeItem);
+        subjects.push(item);
+    });
     tree.bind(context.extensionUri);
     const sidebar = editor.openSidebar("sarga.projects");
     assert.ok(sidebar);
@@ -1443,6 +1446,76 @@ test("selects Animation and Game projects in the sidebar and rejects actions fro
         actions.dispose();
         tree.dispose();
         updates.dispose();
+    }
+});
+
+test("reloads only the expanded branch and discards an older inventory reply", async () => {
+    const ref = target("lotus-ring");
+    const projectChanges = new Emitter<ProjectChange>();
+    const inventoryChanges = new Emitter<WorkspaceInventoryChange>();
+    let reads = 0;
+    let cancelled = false;
+    let finishOld!: () => void;
+    const tree = new VsCodeProjectTree({
+        onProjectChanged: projectChanges.event,
+        onInventoryChanged: inventoryChanges.event,
+    }, new ProjectTreeInventory({
+        async read<T>(method: string, value: unknown, signal?: vscode.CancellationToken): Promise<T> {
+            assert.equal(method, "sarga/pipelines/list");
+            assert.deepEqual((value as { target: TargetRef }).target, ref);
+            const first = ++reads === 1;
+            if (first) {
+                signal?.onCancellationRequested(() => { cancelled = true; });
+                await new Promise<void>(resolve => { finishOld = resolve; });
+            }
+            return { revision: first ? "previous" : "current",
+                items: [{ id: "lotus-ring-production", name: first ? "Old production" : "Lotus Ring Production" }] } as T;
+        },
+    }, () => [], uri => uri), {
+        storyboards: async () => [], artefacts: async () => [], openBoard: async () => {}, openArtefact: async () => {},
+    });
+    tree.bind(context.extensionUri);
+    const sidebar = editor.openSidebar("sarga.projects");
+    assert.ok(sidebar);
+    const row = (label: string) =>
+        `Array.from(document.querySelectorAll(".summary")).find(row => row.textContent === ${JSON.stringify(label)})`;
+    const visible = (label: string) => until(() => sidebar.evaluate(`!!(${row(label)})`) ? true : undefined, label);
+    const toggle = (label: string) => sidebar.evaluate(`(${row(label)}).parentElement.querySelector(".disclosure").click()`);
+    const changed = (sequence: number, sections: WorkspaceInventoryChange["sections"]) =>
+        inventoryChanges.fire({ workspace: ref.workspace, sections, sequence });
+    try {
+        sidebar.evaluate("true");
+        projectChanges.fire({ root: ref.workspace.root, project: project(ref), diagnostics: [], needsImport: false });
+        await visible("lotus-ring");
+        toggle("lotus-ring");
+        await visible("Pipelines");
+        changed(1, ["PIPELINES"]);
+        assert.equal(reads, 0);
+        toggle("Pipelines");
+        await until(() => reads === 1 ? true : undefined, "first pipeline read");
+        changed(2, ["TESTS"]);
+        assert.equal(reads, 1);
+        changed(3, ["PIPELINES"]);
+        await visible("Lotus Ring Production");
+        assert.equal(cancelled, true);
+        assert.equal(reads, 2);
+        finishOld();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.equal(sidebar.evaluate(`!!(${row("Old production")})`), false);
+        assert.equal(sidebar.evaluate(`!!(${row("Lotus Ring Production")})`), true);
+
+        toggle("Pipelines");
+        changed(4, ["PIPELINES"]);
+        assert.equal(reads, 2);
+        toggle("Pipelines");
+        await visible("Lotus Ring Production");
+        assert.equal(reads, 3);
+    } finally {
+        finishOld?.();
+        sidebar.dispose();
+        tree.dispose();
+        inventoryChanges.dispose();
+        projectChanges.dispose();
     }
 });
 

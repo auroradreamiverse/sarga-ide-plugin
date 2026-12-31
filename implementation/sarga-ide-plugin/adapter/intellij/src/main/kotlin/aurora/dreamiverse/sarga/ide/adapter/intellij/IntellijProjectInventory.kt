@@ -9,6 +9,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
 import com.intellij.util.messages.Topic
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -16,6 +17,8 @@ import java.net.URI
 
 internal interface IntellijInventoryListener {
     fun projectChanged(root: URI) {}
+
+    fun inventoryChanged(change: WorkspaceInventoryChange) {}
 
     fun activeRunsChanged(target: TargetRef) {}
 

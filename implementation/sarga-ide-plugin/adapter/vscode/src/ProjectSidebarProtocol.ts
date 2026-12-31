@@ -15,16 +15,24 @@ export type SidebarEvent =
     | { readonly type: "select"; readonly revision: number; readonly root: string }
     | { readonly type: "expand" | "open"; readonly revision: number; readonly id: string };
 
+interface SidebarProjectChoice {
+    readonly root: string;
+    readonly label: string;
+    readonly path: string;
+}
+
 export type SidebarUpdate =
     | {
         readonly type: "project";
         readonly revision: number;
         readonly root?: string;
-        readonly choices: readonly { readonly root: string; readonly label: string; readonly path: string }[];
+        readonly choices: readonly SidebarProjectChoice[];
         readonly rows: readonly SidebarRow[];
         readonly project?: string;
     }
     | { readonly type: "children"; readonly revision: number; readonly id: string; readonly rows: readonly SidebarRow[] }
+    | { readonly type: "choices"; readonly revision: number; readonly choices: readonly SidebarProjectChoice[] }
+    | { readonly type: "invalidate"; readonly revision: number; readonly id: string }
     | { readonly type: "reveal"; readonly revision: number; readonly id: string }
     | { readonly type: "collapse"; readonly revision: number };
 

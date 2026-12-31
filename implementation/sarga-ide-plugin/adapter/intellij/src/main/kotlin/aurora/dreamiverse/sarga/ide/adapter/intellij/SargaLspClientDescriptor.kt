@@ -28,6 +28,10 @@ internal class SargaLspClientDescriptor(
     override val lsp4jServerClass: Class<out Lsp4jServer> = SargaRuntimeServer::class.java
     override val lspCustomization: LspCustomization = SargaLspCustomization()
 
+    @Volatile
+    var usesDynamicWatcher = false
+        private set
+
     override val lspServerListener =
         object : LspServerListener {
             override fun serverInitialized(result: InitializeResult) {
@@ -43,6 +47,7 @@ internal class SargaLspClientDescriptor(
     override fun createInitializeParams() =
         super.createInitializeParams().apply {
             workspaceFolders = workspaceRoots.map(::workspaceFolder)
+            usesDynamicWatcher = capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration == true
         }
 
     override fun createCommandLine() =

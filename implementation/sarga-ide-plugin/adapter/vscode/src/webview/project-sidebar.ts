@@ -16,6 +16,7 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
     let revision = 0;
     let root: string | undefined;
     let focused: string | undefined;
+    let restoreFocus: string | undefined;
 
     function select(row: HTMLDivElement, moveFocus: boolean): void {
         const previous = tree!.querySelector<HTMLDivElement>('[role="treeitem"][tabindex="0"]');
@@ -37,7 +38,36 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
         const icon = branch.row.querySelector(".disclosure");
         if (icon) icon.className = `codicon disclosure codicon-chevron-${value ? "down" : "right"}`;
         branch.group.hidden = !value;
-        if (value && !branch.group.childElementCount) host.postMessage({ type: "expand", revision, id });
+        if (!value) return;
+        for (const [child, nested] of branches) {
+            if (child === id || branch.group.contains(nested.row)) load(child, nested);
+        }
+    }
+
+    function load(id: string, branch: { row: HTMLDivElement; group: HTMLUListElement }): void {
+        if (branch.row.getAttribute("aria-expanded") === "true" && !branch.row.closest("[hidden]") &&
+            !branch.group.childElementCount) host.postMessage({ type: "expand", revision, id });
+    }
+
+    function clearRows(group: HTMLUListElement): void {
+        if (group.contains(document.activeElement)) restoreFocus = focused;
+        for (const [id, branch] of branches) {
+            if (group.contains(branch.row)) branches.delete(id);
+        }
+        group.replaceChildren();
+    }
+
+    function updateChoices(choices: Extract<ProjectSidebarUpdate, { type: "choices" }>["choices"]): void {
+        const labels = new Map<string, number>();
+        for (const choice of choices) labels.set(choice.label, (labels.get(choice.label) ?? 0) + 1);
+        projects!.replaceChildren(...choices.map(({ label, path, root: value }) => {
+            const option = new Option((labels.get(label) ?? 0) > 1 ? `${label} · ${path}` : label, value);
+            option.title = path;
+            return option;
+        }));
+        projects!.value = root ?? "";
+        projects!.disabled = choices.length === 0;
+
     }
 
     function icon(name?: string): HTMLSpanElement {
@@ -91,8 +121,11 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             }
         }
         const desired = Array.from(parent.children).map(item => item.firstElementChild as HTMLDivElement)
-            .find(row => row?.dataset.id === focused);
-        if (desired) select(desired, false);
+            .find(row => row?.dataset.id === (restoreFocus ?? focused));
+        if (desired) {
+            select(desired, desired.dataset.id === restoreFocus);
+            restoreFocus = undefined;
+        }
         else if (!tree!.querySelector('[role="treeitem"][tabindex="0"]') && parent === tree) {
             const first = tree.firstElementChild?.firstElementChild as HTMLDivElement | undefined;
             if (first) select(first, false);
@@ -152,33 +185,27 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             if (update.revision < revision) return;
             if (root !== update.root) {
                 focused = undefined;
+                restoreFocus = undefined;
                 expanded.clear();
             }
             revision = update.revision;
             root = update.root;
-            const labels = new Map<string, number>();
-            for (const choice of update.choices) labels.set(choice.label, (labels.get(choice.label) ?? 0) + 1);
-            projects.replaceChildren(...update.choices.map(({ label, path, root: value }) => {
-                const option = new Option((labels.get(label) ?? 0) > 1 ? `${label} · ${path}` : label, value);
-                option.title = path;
-                return option;
-            }));
-            projects.value = root ?? "";
-            projects.disabled = update.choices.length === 0;
+            updateChoices(update.choices);
             context(projects, update.project, !!update.project);
             empty.hidden = !!root;
-            branches.clear();
-            tree.replaceChildren();
+            clearRows(tree);
             populate(tree, update.rows, 0);
         } else if (update.revision === revision) {
             if (update.type === "reveal") expand(update.id, true);
+            else if (update.type === "choices") updateChoices(update.choices);
             else if (update.type === "collapse") {
                 for (const id of branches.keys()) expand(id, false);
             } else {
                 const branch = branches.get(update.id);
                 if (branch) {
-                    branch.group.replaceChildren();
-                    populate(branch.group, update.rows, branch.depth);
+                    clearRows(branch.group);
+                    if (update.type === "invalidate") load(update.id, branch);
+                    else populate(branch.group, update.rows, branch.depth);
                 }
             }
         }

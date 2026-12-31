@@ -16,7 +16,7 @@ import type { ActionContextResult, ActionContextSelection, ActionSource, Prepare
 import type { PresentationWorkspaceSnapshot } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
-import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef } from "../src/SargaProtocol";
+import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
 import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
 import { assertDialog, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
@@ -532,6 +532,37 @@ test("applies reviewed imports and refactors through the adapter using the insta
         editor.resetEditor(URI.file(scene.root));
         await closeDocuments(scene.source, destination, members, imports.source);
     }
+});
+
+test("publishes saved inventory changes on the exact owning workspace", async () => {
+    const [studio, game] = await Promise.all([project("Lotus Ring Live", "kotlin"), project("Beacon Course Live", "java")]);
+    const [animation, course] = await Promise.all([open(studio), open(game)]);
+    const board = join(studio, "ring", "src/main/storyboards/lotus-ring/1.0.0/storyboard.yaml");
+    const pipeline = join(game, "pipelines/beacon-package.yaml");
+    await Promise.all([mkdir(dirname(board), { recursive: true }), mkdir(dirname(pipeline), { recursive: true })]);
+    await Promise.all([
+        writeFile(board, "title: Lotus Ring Production\n"),
+        writeFile(pipeline, "name: Beacon Package\n"),
+    ]);
+    const updates: WorkspaceInventoryChange[] = [];
+    const listener = connection.onNotification("sarga/inventoryChanged", (change: WorkspaceInventoryChange) => updates.push(change));
+    try {
+        await connection.sendNotification("workspace/didChangeWatchedFiles", { changes: [
+            { uri: URI.file(board).toString(), type: 1 },
+            { uri: URI.file(board).toString(), type: 2 },
+            { uri: URI.file(pipeline).toString(), type: 1 },
+        ] });
+        await until(() => updates.length === 2 ? true : undefined, "one inventory event per workspace");
+        assert.deepEqual(updates.find(change => change.workspace.root === animation.workspace.root),
+            { workspace: animation.workspace, sections: ["STORYBOARDS"], sequence: 1 });
+        assert.deepEqual(updates.find(change => change.workspace.root === course.workspace.root),
+            { workspace: course.workspace, sections: ["PIPELINES"], sequence: 1 });
+        await connection.sendNotification("workspace/didChangeWatchedFiles", {
+            changes: [{ uri: URI.file(pipeline).toString(), type: 3 }],
+        });
+        await until(() => updates.length === 3 ? true : undefined, "next inventory sequence");
+        assert.deepEqual(updates.at(-1), { workspace: course.workspace, sections: ["PIPELINES"], sequence: 2 });
+    } finally { listener.dispose(); }
 });
 
 test("binds the production extension to the live language server and clears detached workspaces", async () => {

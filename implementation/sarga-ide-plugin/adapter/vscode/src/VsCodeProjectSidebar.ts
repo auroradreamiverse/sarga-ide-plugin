@@ -6,6 +6,9 @@ import type { ProjectTreeItem, VsCodeProjectTree } from "./VsCodeProjectTree";
 
 export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.Disposable {
     private readonly rows = new Map<string, ProjectTreeItem>();
+    private readonly children = new Map<string, Set<string>>();
+    private readonly requests = new Map<string, number>();
+    private requestId = 0;
     private readonly bindings: vscode.Disposable[] = [];
     private view?: vscode.WebviewView;
     private ready = false;
@@ -17,7 +20,13 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
     register(): vscode.Disposable {
         const subscriptions = [
             vscode.window.registerWebviewViewProvider("sarga.projects", this),
-            this.tree.onDidChangeTreeData(() => void this.publish()),
+            this.tree.onDidChangeTreeData(item => {
+                if (!item || item.kind === "project") void this.publish();
+                else this.invalidate(item);
+            }),
+            this.tree.onDidChangeProjects(() => {
+                if (this.ready) this.post({ type: "choices", revision: this.revision, choices: this.tree.choices() });
+            }),
             vscode.commands.registerCommand("sarga.collapseProjectTree", () => this.post({ type: "collapse", revision: this.revision })),
             vscode.commands.registerCommand("sarga.projectViewActions", (context: SidebarContext) => {
                 const item = this.item(context?.sargaRevision, context?.sargaRow);
@@ -56,6 +65,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
         this.view = undefined;
         this.revision++;
         this.rows.clear();
+        this.children.clear();
+        this.requests.clear();
     }
 
     private async publish(): Promise<void> {
@@ -63,6 +74,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
         const revision = ++this.revision;
         const root = this.tree.activeRoot;
         this.rows.clear();
+        this.children.clear();
+        this.requests.clear();
         const [project] = await this.tree.getChildren();
         const rows = project ? await this.tree.getChildren(project) : [];
         if (revision !== this.revision) return;
@@ -88,9 +101,13 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
             if (!item) return;
             if (event.type === "expand") {
                 if (item.collapsibleState === vscode.TreeItemCollapsibleState.None) return;
+                const request = ++this.requestId;
+                this.requests.set(event.id, request);
                 const children = await this.tree.getChildren(item);
-                if (this.item(event.revision, event.id) === item) {
-                    this.post({ type: "children", revision: event.revision, id: event.id, rows: this.describe(children) });
+                if (this.item(event.revision, event.id) === item && this.requests.get(event.id) === request) {
+                    this.discardChildren(event.id);
+                    const rows = this.describe(children, event.id);
+                    this.post({ type: "children", revision: event.revision, id: event.id, rows });
                 }
             } else if (item.command) {
                 try {
@@ -102,8 +119,25 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
         }
     }
 
-    private describe(items: readonly ProjectTreeItem[]): SidebarRow[] {
-        return items.flatMap(item => {
+    private invalidate(item: ProjectTreeItem): void {
+        const id = item.id;
+        if (!id || this.item(this.revision, id) !== item) return;
+        this.requests.delete(id);
+        this.discardChildren(id);
+        this.post({ type: "invalidate", revision: this.revision, id });
+    }
+
+    private discardChildren(id: string): void {
+        for (const child of this.children.get(id) ?? []) {
+            this.discardChildren(child);
+            this.requests.delete(child);
+            this.rows.delete(child);
+        }
+        this.children.delete(id);
+    }
+
+    private describe(items: readonly ProjectTreeItem[], parent?: string): SidebarRow[] {
+        const rows = items.flatMap(item => {
             if (!item.id) return [];
             this.rows.set(item.id, item);
             return [{
@@ -118,6 +152,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
                 actionable: actionable(item),
             }];
         });
+        if (parent) this.children.set(parent, new Set(rows.map(row => row.id)));
+        return rows;
     }
 
     private post(update: SidebarUpdate): void { void this.view?.webview.postMessage(update); }
