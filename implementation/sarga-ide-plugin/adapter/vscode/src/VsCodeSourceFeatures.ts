@@ -34,6 +34,11 @@ export class VsCodeSourceFeatures {
                 outputChannel: output,
                 synchronize: { configurationSection: "sarga" },
                 middleware: {
+                    async provideCodeActions(document, range, context, token, next) {
+                        const actions = await next(document, range, context, token);
+                        return actions?.filter(action => !("kind" in action) ||
+                            !action.kind || !vscode.CodeActionKind.RefactorRewrite.contains(action.kind));
+                    },
                     provideRenameEdits: (document, position, name, token) => this.reviewRename(document, position, name, token),
                 },
             },

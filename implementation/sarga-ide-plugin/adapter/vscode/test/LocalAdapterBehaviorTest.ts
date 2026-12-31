@@ -220,6 +220,44 @@ test("reviews multiple module formatting changes together and refuses a stale bu
     }
 });
 
+test("offers only permitted source refactors through native editor code actions", async () => {
+    const { VsCodeSourceActions } = require("../src/VsCodeSourceActions") as typeof import("../src/VsCodeSourceActions");
+    const ref = target("course");
+    const projects = { projectFor: async () => ({ root: ref.workspace.root, project: project(ref), diagnostics: [], needsImport: false }) };
+    const source = new VsCodeSourceActions({
+        async read<T>(method: string): Promise<T> {
+            assert.equal(method, "sarga/actions/context");
+            return { actions: [
+                { id: "source.extract", label: "Extract", candidates: [{ target: ref }] },
+                { id: "source.inline", label: "Inline", candidates: [{ target: ref, diagnostic: { code: "unsupported" } }] },
+                { id: "build.owning-target", label: "Build", candidates: [{ target: ref }] },
+            ] } as T;
+        },
+    }, projects);
+    const selected: string[] = [];
+    const bindings = source.bindNative({ openSelection: async (_selection, action) => { if (action) selected.push(action); } });
+    const uri = Utils.joinPath(root, "Beauty.sarga");
+    try {
+        await editor.workspace.fs.writeFile(uri, Buffer.from("val size = 1 + 2"));
+        const document = await editor.workspace.openTextDocument(uri);
+        const provider = editor.codeActionProvider("**/*.sarga") as vscode.CodeActionProvider;
+        const range = new editor.Range(0, 11, 0, 16);
+        const token = new CancellationTokenSource();
+        const actions = await provider.provideCodeActions(
+            document as unknown as vscode.TextDocument, range as unknown as vscode.Range,
+            { diagnostics: [], triggerKind: 1, only: undefined }, token.token,
+        );
+        assert.deepEqual(actions?.map(action => "kind" in action ? action.title : ""), ["Extract"]);
+        const first = actions?.[0] as vscode.CodeAction;
+        await editor.commands.executeCommand(first.command!.command, ...first.command!.arguments ?? []);
+        assert.deepEqual(selected, ["source.extract"]);
+        token.dispose();
+    } finally {
+        for (const binding of bindings) binding.dispose();
+        await editor.workspace.fs.delete(uri);
+    }
+});
+
 test("exposes Run through scoped project actions after removing the legacy launchers", () => {
     const manifest = require("../../package.json") as {
         contributes: { commands: readonly { command: string }[]; menus: Record<string, readonly { command: string }[]> };

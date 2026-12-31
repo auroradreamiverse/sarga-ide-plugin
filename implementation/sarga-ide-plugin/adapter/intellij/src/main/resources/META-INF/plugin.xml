@@ -19,6 +19,22 @@
         <xdebugger.breakpointType implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaBreakpointType"/>
         <toolWindow id="Sarga" anchor="left" icon="/icons/sargaToolWindow.png" canCloseContents="true"
                     factoryClass="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaToolWindow"/>
+        <intentionAction>
+            <className>aurora.dreamiverse.sarga.ide.adapter.intellij.ExtractSargaSource</className>
+            <category>Sarga</category>
+        </intentionAction>
+        <intentionAction>
+            <className>aurora.dreamiverse.sarga.ide.adapter.intellij.InlineSargaSource</className>
+            <category>Sarga</category>
+        </intentionAction>
+        <intentionAction>
+            <className>aurora.dreamiverse.sarga.ide.adapter.intellij.MoveSargaSource</className>
+            <category>Sarga</category>
+        </intentionAction>
+        <intentionAction>
+            <className>aurora.dreamiverse.sarga.ide.adapter.intellij.GenerateSargaMembers</className>
+            <category>Sarga</category>
+        </intentionAction>
         <renameHandler implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaReviewedRename"/>
         <fileEditorProvider implementation="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaEditorProvider"/>
         <editorHighlighterProvider filetype="Sarga"

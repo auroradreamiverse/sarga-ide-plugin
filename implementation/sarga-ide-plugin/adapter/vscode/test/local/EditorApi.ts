@@ -217,7 +217,31 @@ export const workspace = {
     },
 };
 
+export const CodeActionTriggerKind = { Invoke: 1, Automatic: 2 } as const;
+
+export class CodeActionKind {
+    static readonly Refactor = new CodeActionKind("refactor");
+    static readonly RefactorExtract = CodeActionKind.Refactor.append("extract");
+    static readonly RefactorInline = CodeActionKind.Refactor.append("inline");
+    static readonly RefactorRewrite = CodeActionKind.Refactor.append("rewrite");
+
+    constructor(readonly value: string) {}
+
+    append(part: string) { return new CodeActionKind(this.value + "." + part); }
+    contains(other: CodeActionKind) { return this.value === other.value || other.value.startsWith(this.value + "."); }
+}
+
+export class CodeAction {
+    command?: { command: string; title: string; arguments?: unknown[] };
+    constructor(readonly title: string, readonly kind: CodeActionKind) {}
+}
+
+const editorCodeActions = new Map<string, unknown>();
+export function codeActionProvider(selector: string): unknown { return editorCodeActions.get(selector); }
+
 export const languages = {
+    registerCodeActionsProvider: ({ pattern }: { pattern: string }, provider: unknown) =>
+        register(editorCodeActions, pattern, provider),
     registerDocumentLinkProvider: ({ scheme }: { scheme: string }, provider: LinkProvider) => register(links, scheme, provider),
     async setTextDocumentLanguage(document: Document, language: string) {
         document.languageId = language;

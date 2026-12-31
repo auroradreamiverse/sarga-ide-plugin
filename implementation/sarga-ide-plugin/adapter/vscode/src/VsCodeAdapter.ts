@@ -43,6 +43,7 @@ export class VsCodeAdapter {
     private readonly views = new ReadOnlyViews();
     private readonly settings: VsCodeSettings;
     private readonly moduleFormatting: VsCodeModuleFormatting;
+    private readonly sourceActions: VsCodeSourceActions;
     private readonly bindings: vscode.Disposable[] = [];
     private stopping?: Promise<void>;
 
@@ -53,6 +54,7 @@ export class VsCodeAdapter {
         this.projects = new VsCodeProjectActions(this.source, requests);
         this.settings = new VsCodeSettings(this.views, requests);
         this.moduleFormatting = new VsCodeModuleFormatting(this.source, requests);
+        this.sourceActions = new VsCodeSourceActions(requests, this.source);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
         const resultActions = this.buildResultActions(requests);
         this.execution = new VsCodeRunDebugViews(context, requests, this.output, this.views, undefined, resultActions);
@@ -70,7 +72,7 @@ export class VsCodeAdapter {
         this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views);
         const preparation = new VsCodeActionPreparation(requests);
         this.runConfigurations = new VsCodeRunConfigurations(context.workspaceState, requests, this.source, preparation, this.execution);
-        this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(new VsCodeSourceActions(requests, this.source)),
+        this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(),
             preparation);
     }
 
@@ -79,6 +81,7 @@ export class VsCodeAdapter {
             this.tree, this.testing, this.newProject, this.newProject.bind(), this.newModule,
             vscode.commands.registerCommand("sarga.settings", () => this.settings.open(this.tree.activeProject)),
             ...this.moduleFormatting.bind(this.tree),
+            ...this.sourceActions.bindNative(this.contextual),
             this.tree.onDidChangeTreeData(item => {
                 if (!item || item.kind === "project") this.settings.select(this.tree.activeProject);
             }),
@@ -98,7 +101,7 @@ export class VsCodeAdapter {
             this.contextual);
     }
 
-    private contextualHandlers(source: VsCodeSourceActions): ReadonlyMap<string, ContextualActionHandler> {
+    private contextualHandlers(): ReadonlyMap<string, ContextualActionHandler> {
         const inspectSaved: ContextualActionHandler = async ({ candidate }) => {
             if (!candidate?.evidence) throw new Error("Select the exact saved result to open.");
             await this.openResult(candidate.evidence.ref);
@@ -112,7 +115,7 @@ export class VsCodeAdapter {
             ...this.creative.contextualHandlers(ref => this.contextual.openSelection({
                 workspace: ref.target?.workspace, subject: { evidence: { result: ref } },
             }), selection => this.contextual.openSelection(selection)),
-            ...source.handlers(),
+            ...this.sourceActions.handlers(),
             ["results.delivery", invocation => this.delivery.reviewSelection(
                 invocation.candidate?.evidence?.delivery, invocation.candidate?.evidence?.deliveryChannel)],
             ["results.open", inspectSaved],

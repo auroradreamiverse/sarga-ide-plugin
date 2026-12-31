@@ -67,7 +67,7 @@ export class VsCodeActionPreparation {
         if (!context || !action || !prepared.reviewRequired ||
             !isDeepStrictEqual(context.scope.workspace, ready.workspace) ||
             !isDeepStrictEqual(context.scope.source, invocation.scope.source)) {
-            throw new Error("Open Sarga Actions again to review this target after Gradle preparation.");
+            throw new Error("Review this target again after Gradle preparation.");
         }
         if (action.diagnostic) throw new Error(diagnosticMessage([action.diagnostic]));
         const candidates = action.candidates.filter(choice => choice.target && sameTreeTarget(choice.target, ready) &&

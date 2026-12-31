@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import com.intellij.codeInsight.intention.IntentionAction
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.components.service
@@ -52,6 +53,46 @@ internal class SargaReviewedImports(
         psiFile: PsiFile,
     ) {
         reviewSourceAction(psiFile, editor, IntellijSourceAction.ORGANIZE_IMPORTS)
+    }
+}
+
+internal class ExtractSargaSource : SargaEditorRefactor(IntellijSourceAction.EXTRACT, "Extract")
+
+internal class InlineSargaSource : SargaEditorRefactor(IntellijSourceAction.INLINE, "Inline")
+
+internal class MoveSargaSource : SargaEditorRefactor(IntellijSourceAction.MOVE, "Move")
+
+internal class GenerateSargaMembers : SargaEditorRefactor(IntellijSourceAction.GENERATE_MEMBERS, "Generate Members")
+
+internal abstract class SargaEditorRefactor(
+    private val action: IntellijSourceAction,
+    private val label: String,
+) : IntentionAction {
+    override fun getText() = label
+
+    override fun getFamilyName() = label
+
+    override fun startInWriteAction() = false
+
+    override fun isAvailable(
+        project: Project,
+        editor: Editor?,
+        file: PsiFile?,
+    ): Boolean {
+        val selected = if (file != null && editor != null) sargaSourceAnchor(file, editor) else null
+        val allowed = action != IntellijSourceAction.EXTRACT || editor?.selectionModel?.hasSelection() == true
+        val anchor = selected?.file?.takeIf { allowed } ?: return false
+        val workspace = project.service<IntellijAdapter>().projectFor(anchor)?.project
+        val operation = "editor.edits.preview.${action.sdkAction}"
+        return workspace?.targets?.any { operation in it.capabilities.available } == true
+    }
+
+    override fun invoke(
+        project: Project,
+        editor: Editor?,
+        file: PsiFile?,
+    ) {
+        if (file != null && editor != null) reviewSourceAction(file, editor, action)
     }
 }
 

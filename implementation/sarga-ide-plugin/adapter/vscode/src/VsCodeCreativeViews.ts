@@ -801,7 +801,7 @@ ${problem ? `<p role="status">${escapeHtml(problem)}</p>` : ""}${progress.render
             throw new Error(plan.prerequisites[0]?.message ?? "Sarga has no qualified native application for this selection.");
         }
         if (expected && (tool.id !== expected.id || tool.profile !== expected.profile || tool.revision !== expected.revision)) {
-            throw new Error("The qualified native application changed. Open Sarga Actions again.");
+            throw new Error("The qualified native application changed. Open the action again.");
         }
         const frameDetail = frame ? ` · ${frame.product ?? frame.pass} frame ordinal ${frame.ordinal}` : "";
         const grant = await reviewGrant(target.workspace, "media.open-native", target.graphFingerprint,
