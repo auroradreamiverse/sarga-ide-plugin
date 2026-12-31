@@ -12,9 +12,6 @@ data class DeclaredProjectTargets(
 
 /** Reads declared targets and capabilities and uses supported SDK workspace preparation operations. */
 interface SdkProjectAccess {
-    /** Provides the installed SDK's project planning and apply operations. */
-    val nativeScaffolding: SdkScaffoldAccess
-
     fun presentationInstallation(workspace: WorkspaceRef): Result<PresentationInstallationRef?> = Result.success(null)
 
     /** Reads the current declarations for this workspace and dialect without preparing the Gradle model. */
@@ -38,6 +35,4 @@ interface SdkProjectAccess {
     fun capabilities(target: TargetRef): Result<CapabilitySet>
 
     fun close(workspace: WorkspaceRef) = Unit
-
-    fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>>
 }

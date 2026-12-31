@@ -35,11 +35,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
@@ -118,20 +115,6 @@ internal class SargaWorkflowRequests(
     @JsonRequest("project/createNew")
     fun createNewProject(approval: ScaffoldProjectApproval) =
         operations.read { clients.project.createProject(approval) }
-
-    @JsonRequest("project/starters")
-    fun projectStarters(query: ScaffoldStarterQuery) =
-        operations.read { workspace(query.workspace) { clients.project.starters(query) } }
-
-    @JsonRequest("project/preview")
-    fun previewProject(request: ScaffoldRequest) = operations.read {
-        workspace(request.workspace) { clients.project.preview(request) }
-    }
-
-    @JsonRequest("project/create")
-    fun createProject(request: Confirmed<ScaffoldPlan>) = operations.read {
-        workspace(request.selection.workspace) { clients.project.create(request.selection, request.grant) }
-    }
 
     @JsonRequest("build/actions")
     fun buildActions(request: TargetRef) =

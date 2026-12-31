@@ -6,7 +6,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOutput
@@ -14,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptO
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.InstalledSdkInputs
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -131,7 +131,7 @@ class ArtefactServiceIntegrationTest {
         val target = target()
         SargaSdkAdapter().use { sdk ->
             val artefacts = ArtefactService(success(sdk.bind(target)).artefacts)
-            writeModel(sdk, target)
+            writeModel(target)
             val file = root.resolve("sarga.project.json")
             val contents = Files.readAllBytes(file)
             val identity = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(contents))
@@ -177,22 +177,18 @@ class ArtefactServiceIntegrationTest {
     private fun digest(file: Path): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)))
 
-    private fun writeModel(sdk: SargaSdkAdapter, target: TargetRef) {
-        val request = ScaffoldRequest(
-            target.workspace, root.toUri(), "gallery", "project", target.sdk, target.dialect,
-            "default", emptyList(), emptySet(), emptyList(), true,
-        )
-        val model = success(sdk.prepareScaffold(request)).single { it.relativePath == "src/main/sarga/example/Main.sarga" }
-        val authored = root.resolve(model.relativePath)
-        Files.createDirectories(authored.parent)
-        Files.write(authored, model.content.toByteArray())
-        Files.writeString(root.resolve("sarga.project.json"), """
+    private fun writeModel(target: TargetRef) {
+        InstalledSdkInputs(target.sdk).copySample(root, "src/main/sarga/example/Main.sarga")
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """
             {
               "schemaVersion": 1,
               "projects": [{"projectPath": ":", "directory": ""}],
               "targets": [{"id": ":main", "kind": "MODEL", "providerClass": "example.MainModel"}]
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
     }
 
     private fun <T> success(result: Result<T>): T = when (result) {

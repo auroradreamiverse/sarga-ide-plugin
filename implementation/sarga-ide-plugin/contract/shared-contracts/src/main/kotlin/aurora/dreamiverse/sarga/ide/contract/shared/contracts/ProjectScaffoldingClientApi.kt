@@ -10,16 +10,4 @@ interface ProjectScaffoldingClientApi {
 
     /** Creates the project described by the exact reviewed inputs. */
     fun createProject(approval: ScaffoldProjectApproval): Result<Uri>
-
-    /** Lists starters in the current workspace for the selected creation context. */
-    fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>>
-
-    /** Prepares an exact set of file changes for review. */
-    fun preview(request: ScaffoldRequest): Result<ScaffoldPlan>
-
-    /** Applies a reviewed plan after checking its approval and file preconditions. */
-    fun create(
-        plan: ScaffoldPlan,
-        grant: ActionGrant,
-    ): Result<Uri>
 }

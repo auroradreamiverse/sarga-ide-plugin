@@ -1,7 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
-import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -23,7 +22,7 @@ internal class LocalScaffoldPlanTest {
     @Test
     fun appliesTheExactJavaProductPlanWithSourcesAndExecutableWrapper() {
         val plan = ScaffoldProjectReviewer(reader).prepare(select("animation", "product-animation", "java"))
-        GradleAdapter().use { gradle -> ScaffoldWriter(ScaffoldValidator(gradle)).apply(plan) }
+        ScaffoldWriter(ScaffoldValidator()).apply(plan)
 
         for (change in plan.changes) {
             assertArrayEquals(
@@ -65,9 +64,7 @@ internal class LocalScaffoldPlanTest {
         val plan = ScaffoldProjectReviewer(reader).prepare(select("game", "game", "kotlin"))
         val destination = Files.createDirectory(Path.of(plan.review.destination))
         val work = Files.writeString(destination.resolve("concept.txt"), "Unreal scene notes")
-        GradleAdapter().use { gradle ->
-            assertThrows(IllegalArgumentException::class.java) { ScaffoldWriter(ScaffoldValidator(gradle)).apply(plan) }
-        }
+        assertThrows(IllegalArgumentException::class.java) { ScaffoldWriter(ScaffoldValidator()).apply(plan) }
         assertEquals("Unreal scene notes", Files.readString(work))
         assertEquals(listOf(destination), Files.list(root.toRealPath()).use { it.toList() })
     }

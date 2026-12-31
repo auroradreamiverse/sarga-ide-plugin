@@ -6,10 +6,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.InstalledSdkInputs
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,8 +31,12 @@ class PipelineServiceIntegrationTest {
     fun `discovers the acting preview and shows the declared animation handoff`() {
         val target = target()
         SargaSdkAdapter().use { sdk ->
-            writeIdentity(sdk, target)
-            val actual = Path.of(System.getenv("SARGA_REFERENCE_CHECKOUT"), "examples/blender/acting/pipelines/preview.yaml")
+            InstalledSdkInputs(target.sdk).writeIdentity(root)
+            val actual =
+                Path.of(
+                    System.getenv("SARGA_REFERENCE_CHECKOUT"),
+                    "examples/blender/acting/pipelines/preview.yaml",
+                )
             val source = Files.createDirectory(root.resolve("pipelines")).resolve("preview.yaml")
             Files.copy(actual, source)
             register(":acting-preview")
@@ -80,48 +84,26 @@ class PipelineServiceIntegrationTest {
     fun `retains the installed SDK failure and the log for an approved whole pipeline invocation`() {
         val target = target()
         SargaSdkAdapter().use { sdk ->
-            writeIdentity(sdk, target)
-            Files.writeString(Files.createDirectory(root.resolve("pipelines")).resolve("preview.yaml"),
-                "schema_version: 1\npipeline: {id: example.review, version: 1}\n")
+            InstalledSdkInputs(target.sdk).writeIdentity(root)
+            Files.writeString(
+                Files.createDirectory(root.resolve("pipelines")).resolve("preview.yaml"),
+                "schema_version: 1\npipeline: {id: example.review, version: 1}\n",
+            )
             register(":preview")
             val service = PipelineService(success(sdk.bind(target)).pipelines)
             val query = PipelineQuery(target, null, null, grant(target, "pipeline.discover"))
             val entry = success(service.discover(query)).items.single()
-            val request = PipelineRequest(target, checkNotNull(entry.ref), null, emptyList(), null,
-                grant(target, "pipeline.run"), entry)
-            val other = target.copy(graphFingerprint = "another-preview")
-            val reviewedStage = request.copy(stageId = "preview", grant = grant(target, "pipeline.stage"))
-            val invalidSelections =
-                listOf(
-                    request.copy(pipeline = request.pipeline.copy(target = other)),
-                    request.copy(pipeline = request.pipeline.copy(identity = "")),
-                    request.copy(graphRevision = " "),
-                    request.copy(inputs = listOf(request.pipeline.copy(target = other))),
-                    request.copy(inputs = listOf(request.pipeline.copy(identity = ""))),
-                    reviewedStage.copy(profile = " "),
-                    reviewedStage.copy(inputBindings = mapOf("" to request.pipeline)),
-                    reviewedStage.copy(stageId = " "),
+            val request =
+                PipelineRequest(
+                    target,
+                    checkNotNull(entry.ref),
+                    null,
+                    emptyList(),
+                    null,
+                    grant(target, "pipeline.run"),
+                    entry,
                 )
-            for (selection in invalidSelections) {
-                val denied = service.run(selection).events().use { it.toList().single().terminal } as Result.Failure
-                assertEquals("pipeline.selection", denied.diagnostics.single().code)
-            }
-            val approval = checkNotNull(request.grant)
-            val unreviewedGrants =
-                listOf(
-                    approval.copy(trusted = false),
-                    approval.copy(action = "pipeline.stage"),
-                    approval.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1)),
-                    approval.copy(selectionFingerprint = " "),
-                    approval.copy(selectionFingerprint = other.graphFingerprint),
-                    approval.copy(confirmation = " "),
-                )
-            for (unreviewed in unreviewedGrants) {
-                val refused = service.run(request.copy(grant = unreviewed))
-                assertEquals(Result.Success(Unit), refused.cancel())
-                val denied = refused.events().use { it.toList().single().terminal } as Result.Failure
-                assertEquals("pipeline.unapproved", denied.diagnostics.single().code)
-            }
+            checkUnreviewedRequests(service, request)
             assertFalse(Files.exists(root.resolve("build/sarga/ide")))
             val operation = service.run(request)
             val events = operation.events().use { it.toList() }
@@ -148,7 +130,7 @@ class PipelineServiceIntegrationTest {
     fun publishesReviewedCourseDescriptorReceipt() {
         val target = target().copy(target = "course")
         SargaSdkAdapter().use { sdk ->
-            writeIdentity(sdk, target)
+            InstalledSdkInputs(target.sdk).writeIdentity(root)
             writeCoursePipeline()
             compileCoursePlan(target.sdk)
             val providers = success(sdk.bind(target))
@@ -279,32 +261,50 @@ class PipelineServiceIntegrationTest {
             SourceDialect.KOTLIN,
         )
 
+    private fun checkUnreviewedRequests(
+        service: PipelineService,
+        request: PipelineRequest,
+    ) {
+        val target = request.target
+        val other = target.copy(graphFingerprint = "another-preview")
+        val reviewedStage = request.copy(stageId = "preview", grant = grant(target, "pipeline.stage"))
+        val invalidSelections =
+            listOf(
+                request.copy(pipeline = request.pipeline.copy(target = other)),
+                request.copy(pipeline = request.pipeline.copy(identity = "")),
+                request.copy(graphRevision = " "),
+                request.copy(inputs = listOf(request.pipeline.copy(target = other))),
+                request.copy(inputs = listOf(request.pipeline.copy(identity = ""))),
+                reviewedStage.copy(profile = " "),
+                reviewedStage.copy(inputBindings = mapOf("" to request.pipeline)),
+                reviewedStage.copy(stageId = " "),
+            )
+        for (selection in invalidSelections) {
+            val denied = service.run(selection).events().use { it.toList().single().terminal } as Result.Failure
+            assertEquals("pipeline.selection", denied.diagnostics.single().code)
+        }
+        val approval = checkNotNull(request.grant)
+        val unreviewedGrants =
+            listOf(
+                approval.copy(trusted = false),
+                approval.copy(action = "pipeline.stage"),
+                approval.copy(workspace = target.workspace.copy(revision = target.workspace.revision + 1)),
+                approval.copy(selectionFingerprint = " "),
+                approval.copy(selectionFingerprint = other.graphFingerprint),
+                approval.copy(confirmation = " "),
+            )
+        for (unreviewed in unreviewedGrants) {
+            val refused = service.run(request.copy(grant = unreviewed))
+            assertEquals(Result.Success(Unit), refused.cancel())
+            val denied = refused.events().use { it.toList().single().terminal } as Result.Failure
+            assertEquals("pipeline.unapproved", denied.diagnostics.single().code)
+        }
+    }
+
     private fun grant(
         target: TargetRef,
         action: String,
     ) = ActionGrant(target.workspace, action, true, target.graphFingerprint, "approved")
-
-    private fun writeIdentity(
-        sdk: SargaSdkAdapter,
-        target: TargetRef,
-    ) {
-        val request =
-            ScaffoldRequest(
-                target.workspace,
-                root.toUri(),
-                "preview-studio",
-                "project",
-                target.sdk,
-                target.dialect,
-                "default",
-                emptyList(),
-                emptySet(),
-                emptyList(),
-                true,
-            )
-        val identity = success(sdk.prepareScaffold(request)).single { it.relativePath == "sarga.build.json" }
-        Files.write(root.resolve(identity.relativePath), identity.content.toByteArray())
-    }
 
     private fun <T> success(result: Result<T>): T =
         when (result) {

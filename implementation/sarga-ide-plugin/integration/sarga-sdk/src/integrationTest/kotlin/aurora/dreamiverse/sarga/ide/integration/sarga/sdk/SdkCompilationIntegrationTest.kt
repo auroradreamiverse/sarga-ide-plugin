@@ -8,7 +8,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -34,7 +33,7 @@ class SdkCompilationIntegrationTest {
     fun opensAnArchiveProducedByTheInstalledSdkAndVerifiesItsIdentity() {
         SargaSdkAdapter().use { adapter ->
             val request = request()
-            writeProject(adapter, request.target)
+            writeProject(request.target)
             val archive = compilePreviewArchive(request.target)
             val file = Path.of(archive.uri)
 
@@ -57,7 +56,7 @@ class SdkCompilationIntegrationTest {
     fun retainsProcessAndLogEvidenceWhenTheSdkRejectsAClassArchiveForLaunch() {
         SargaSdkAdapter().use { adapter ->
             val target = request().target
-            writeProject(adapter, target)
+            writeProject(target)
             val archive = compilePreviewArchive(target)
             val grant = ActionGrant(target.workspace, "run", true, target.graphFingerprint, "approved")
             val request =
@@ -141,7 +140,7 @@ class SdkCompilationIntegrationTest {
             }
             assertFalse(Files.exists(root.resolve("build")))
 
-            writeProject(adapter, request.target)
+            writeProject(request.target)
             val unknownProfile = request.copy(profile = "quality")
             assertEquals("sdk.build-selection", errorCode(build.check(unknownProfile)))
             assertEquals("sdk.build-selection", errorCode(result(build.build(unknownProfile))))
@@ -153,7 +152,7 @@ class SdkCompilationIntegrationTest {
     fun explainsMissingRunnableSelectionsAndRetainsNativeBuildDiagnostics() {
         SargaSdkAdapter().use { adapter ->
             val request = request()
-            writeProject(adapter, request.target)
+            writeProject(request.target)
             val model = (adapter.check(request) as Result.Failure).diagnostics.single()
             assertEquals("sdk.compile-selection", model.code)
             assertTrue(model.message.contains("declared Gradle compile task"), model.message)
@@ -192,31 +191,10 @@ class SdkCompilationIntegrationTest {
         return BuildRequest(target, "main", "model", "jvm", "any", null, "compile", grant)
     }
 
-    private fun writeProject(
-        adapter: SargaSdkAdapter,
-        target: TargetRef,
-    ) {
-        val scaffold =
-            ScaffoldRequest(
-                target.workspace,
-                target.workspace.root,
-                "gallery",
-                "project",
-                target.sdk,
-                target.dialect,
-                "default",
-                emptyList(),
-                emptySet(),
-                emptyList(),
-                true,
-            )
-        val starter = value(adapter.prepareScaffold(scaffold))
-        val identity = starter.single { it.relativePath == "sarga.build.json" }
-        Files.write(root.resolve(identity.relativePath), identity.content.toByteArray())
-        val model = starter.single { it.relativePath == "src/main/sarga/example/Main.sarga" }
-        val source = root.resolve(model.relativePath)
-        Files.createDirectories(source.parent)
-        Files.write(source, model.content.toByteArray())
+    private fun writeProject(target: TargetRef) {
+        val inputs = InstalledSdkInputs(target.sdk)
+        inputs.writeIdentity(root)
+        inputs.copySample(root, "src/main/sarga/example/Main.sarga")
         Files.writeString(
             root.resolve("sarga.project.json"),
             """

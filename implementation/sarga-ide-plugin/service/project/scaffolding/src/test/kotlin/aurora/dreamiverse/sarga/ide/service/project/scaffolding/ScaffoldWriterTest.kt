@@ -4,7 +4,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Bytes
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.FileChange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
-import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -31,9 +30,7 @@ class ScaffoldWriterTest {
             FileChange(settings.toUri(), ScaffoldValidator.hash(settings), Bytes(newSettings.encodeToByteArray())),
         ))
 
-        GradleAdapter().use { gradle ->
-            assertEquals(destination.toUri(), ScaffoldWriter(ScaffoldValidator(gradle)).apply(plan))
-        }
+        assertEquals(destination.toUri(), ScaffoldWriter(ScaffoldValidator()).apply(plan))
         assertEquals(newSettings, Files.readString(settings))
         assertEquals("plugins { base }\n", Files.readString(moduleFile))
     }
@@ -49,9 +46,7 @@ class ScaffoldWriterTest {
             FileChange(neighbour.toUri(), ScaffoldValidator.hash(neighbour), Bytes(ByteArray(0))),
         ))
 
-        GradleAdapter().use { gradle ->
-            assertThrows(IllegalArgumentException::class.java) { ScaffoldWriter(ScaffoldValidator(gradle)).apply(plan) }
-        }
+        assertThrows(IllegalArgumentException::class.java) { ScaffoldWriter(ScaffoldValidator()).apply(plan) }
         assertFalse(Files.exists(destination))
         assertEquals("reviewed artist work", Files.readString(neighbour))
     }
@@ -64,9 +59,7 @@ class ScaffoldWriterTest {
         val written = FileChange(model.toUri(), null, Bytes(Files.readAllBytes(model)))
         val staged = directory.resolve("staged")
 
-        GradleAdapter().use { gradle ->
-            ScaffoldWriter(ScaffoldValidator(gradle)).restore(destination, staged, listOf(written))
-        }
+        ScaffoldWriter(ScaffoldValidator()).restore(destination, staged, listOf(written))
         assertFalse(Files.exists(destination))
         assertEquals("val name = \"lighting\"\n", Files.readString(staged.resolve("src/main/sarga/Scene.sarga")))
     }
@@ -79,21 +72,19 @@ class ScaffoldWriterTest {
         val staged = directory.resolve("staged")
         val notes = Files.writeString(destination.resolve("artist-notes.txt"), "lighting changes")
 
-        GradleAdapter().use { gradle ->
-            val writer = ScaffoldWriter(ScaffoldValidator(gradle))
-            assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
-            assertEquals("lighting changes", Files.readString(notes))
-            Files.delete(notes)
+        val writer = ScaffoldWriter(ScaffoldValidator())
+        assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
+        assertEquals("lighting changes", Files.readString(notes))
+        Files.delete(notes)
 
-            Files.writeString(build, "plugins { java }\n")
-            assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
-            assertEquals("plugins { java }\n", Files.readString(build))
-            Files.delete(build)
+        Files.writeString(build, "plugins { java }\n")
+        assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
+        assertEquals("plugins { java }\n", Files.readString(build))
+        Files.delete(build)
 
-            Files.createDirectory(build)
-            assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
-            assertTrue(Files.isDirectory(build))
-        }
+        Files.createDirectory(build)
+        assertThrows(IllegalStateException::class.java) { writer.restore(destination, staged, listOf(written)) }
+        assertTrue(Files.isDirectory(build))
         assertFalse(Files.exists(staged))
     }
 

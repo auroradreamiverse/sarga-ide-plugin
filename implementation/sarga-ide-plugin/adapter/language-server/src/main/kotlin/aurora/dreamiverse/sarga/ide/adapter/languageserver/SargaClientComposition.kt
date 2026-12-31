@@ -53,7 +53,7 @@ class SargaClientComposition internal constructor(
     private constructor(sdk: SargaSdkAdapter) :
         this(GradleAdapter(GradleConnections(sdkHome = sdk.installedGradleHome())), sdk)
 
-    internal val project = ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService(sdk, gradle))
+    internal val project = ProjectClient(ProjectModelService(gradle, sdk, sdk), ScaffoldingService())
     private val completion = CompletionService()
     internal val catalogues = completion.bundledCatalogues()
     internal val authoring = AuthoringClient(AnalysisService(sdk), completion)

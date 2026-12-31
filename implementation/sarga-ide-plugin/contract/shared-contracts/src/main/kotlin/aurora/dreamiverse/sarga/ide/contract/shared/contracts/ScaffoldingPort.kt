@@ -10,10 +10,4 @@ interface ScaffoldingPort {
 
     /** Creates the project described by the exact reviewed inputs. */
     fun createProject(approval: ScaffoldProjectApproval): Result<Uri>
-
-    /** Lists the starter choices available for the requested project or module. */
-    fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>>
-
-    fun preview(request: ScaffoldRequest): Result<ScaffoldPlan>
-    fun create(plan: ScaffoldPlan, grant: ActionGrant): Result<Uri>
 }

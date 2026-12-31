@@ -56,10 +56,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunRecord
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunSelection
@@ -904,15 +900,6 @@ internal interface TestProjectRequests {
 
     @JsonRequest("sarga/project/select")
     fun selectTarget(target: TargetRef): CompletableFuture<WorkflowReply<TargetModel>>
-
-    @JsonRequest("sarga/project/starters")
-    fun projectStarters(request: ScaffoldStarterQuery): CompletableFuture<WorkflowReply<List<ScaffoldStarter>>>
-
-    @JsonRequest("sarga/project/preview")
-    fun previewProject(request: ScaffoldRequest): CompletableFuture<WorkflowReply<ScaffoldPlan>>
-
-    @JsonRequest("sarga/project/create")
-    fun createProject(request: Confirmed<ScaffoldPlan>): CompletableFuture<WorkflowReply<URI>>
 }
 
 internal interface CreativeAssetRequests {

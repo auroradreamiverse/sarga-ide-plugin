@@ -6,7 +6,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -33,7 +32,7 @@ class SdkCallerCancellationIntegrationTest {
     lateinit var root: Path
 
     @ParameterizedTest
-    @ValueSource(strings = ["version", "operation-search", "pipeline-search", "pipeline-graph", "init"])
+    @ValueSource(strings = ["version", "operation-search", "pipeline-search", "pipeline-graph"])
     fun preservesTheInterruptAndCancelsTheSelectedSdkRequest(command: String) {
         val project = InstalledSdkProject(root)
         val launcher = writeSdkLauncher(root, "/sdk-interrupted-request.sh")
@@ -50,10 +49,6 @@ class SdkCallerCancellationIntegrationTest {
         SargaSdkAdapter().use { adapter ->
             Files.writeString(fault, command)
             assertCancelled(interrupt(launcher) { sdkRequest(adapter, target, query, command) })
-            val temporary = launcher.resolveSibling("native-temporary")
-            if (Files.exists(temporary)) {
-                assertFalse(Files.exists(Path.of(Files.readString(temporary).trim())))
-            }
             assertFalse(Files.exists(project.root.resolve("review")))
             assertFalse(Files.exists(project.root.resolve("build/sarga/ide")))
 
@@ -128,10 +123,6 @@ class SdkCallerCancellationIntegrationTest {
                 pipelines.graph(request)
             }
 
-            "init" -> {
-                value(adapter.bind(target)).project.prepareScaffold(scaffold(target))
-            }
-
             else -> {
                 error("Unknown SDK request: $command")
             }
@@ -187,21 +178,6 @@ class SdkCallerCancellationIntegrationTest {
 
     private fun build(target: TargetRef): BuildRequest =
         BuildRequest(target, target.target, "pipeline", "jvm", "any", null, "compile", grant(target, "compile"))
-
-    private fun scaffold(target: TargetRef): ScaffoldRequest =
-        ScaffoldRequest(
-            workspace = target.workspace,
-            parent = target.workspace.root,
-            name = "review",
-            kind = "project",
-            sdk = target.sdk,
-            dialect = target.dialect,
-            starter = null,
-            modules = emptyList(),
-            capabilities = emptySet(),
-            targets = emptyList(),
-            wrapper = true,
-        )
 
     private fun grant(
         target: TargetRef,

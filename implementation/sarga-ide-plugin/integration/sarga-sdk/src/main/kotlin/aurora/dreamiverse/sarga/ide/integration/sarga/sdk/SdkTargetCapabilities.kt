@@ -177,7 +177,6 @@ internal class SdkTargetCapabilities(
         val addedOperations =
             mapOf(
                 "editor.exports.list" to "target-visible exports",
-                "project.starters.list" to "SDK project starters",
                 "pipeline.graph" to "typed pipeline graph",
                 "pipeline.start" to "reviewed pipeline execution",
                 "run.install" to "device installation",
