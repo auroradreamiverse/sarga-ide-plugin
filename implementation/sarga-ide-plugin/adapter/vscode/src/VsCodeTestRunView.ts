@@ -21,12 +21,17 @@ export class VsCodeTestRunView {
     constructor(
         private readonly editor: Editor,
         private readonly tests: readonly TestCaseRef[],
-        private readonly submit: (selection: readonly TestCaseRef[], view: VsCodeTestRunView) => Promise<void>,
+        private readonly submit: ((selection: readonly TestCaseRef[], view: VsCodeTestRunView) => Promise<void>) | undefined,
         private readonly retry: (cell: TestCaseResult, view: VsCodeTestRunView) => Promise<void>,
         private readonly openEvidence?: (ref: ArtefactRef) => Promise<void>,
+        private readonly compare?: () => Promise<void>,
     ) {
         this.panel = editor.presentationPanel("Sarga Run", this.render(), [], true, action => void this.interact(action));
         this.panel.onDidDispose(() => { this.closed = true; });
+    }
+
+    cancelOnClose(cancel: () => void): vscode.Disposable {
+        return this.panel.onDidDispose(cancel);
     }
 
     report(progress?: WorkflowProgress, result?: TestRunResult, message?: string): void {
@@ -50,6 +55,10 @@ export class VsCodeTestRunView {
             return;
         }
         if (this.running && kind !== "source") return;
+        if (kind === "compare" && this.compare) {
+            await this.execute(this.compare);
+            return;
+        }
         if (kind === "retry") {
             const cell = this.retryChoices.get(index);
             if (cell) await this.execute(() => this.retry(cell, this));
@@ -67,8 +76,9 @@ export class VsCodeTestRunView {
             if (uri) await this.editor.openSource(uri, test.source, true)
                 .catch(failure => this.report(undefined, undefined, String(failure)));
             return;
-        } else if (kind === "run" && this.selected.size) {
-            await this.execute(() => this.submit(this.tests.filter(item => this.selected.has(item)), this));
+        } else if (kind === "run" && this.selected.size && this.submit) {
+            const submit = this.submit;
+            await this.execute(() => submit(this.tests.filter(item => this.selected.has(item)), this));
             return;
         }
         this.repaint();
@@ -102,13 +112,14 @@ export class VsCodeTestRunView {
         return `<main><h2>Run Tests</h2><p role="status">${escapeHtml(status || (this.running ? "Reviewing selected tests…" : ""))}</p>
 ${progress === undefined ? "" : `<progress value="${progress}" max="100"></progress>`}
 ${this.message ? `<p role="alert">${escapeHtml(this.message)}</p>` : ""}
-<button data-action="all">Select All</button>
+${this.submit ? `<button data-action="all">Select All</button>
 ${[...suites].map(([suite, members]) => `<section><h3>${escapeHtml(suite)}</h3>
 <button data-action="suite:${members[0].index}">Select Suite</button>
 ${members.map(({ test, index }) => `<p><button role="checkbox" aria-checked="${this.selected.has(test)}" data-action="case:${index}">
 ${escapeHtml(test.id)}</button>
 ${test.source || test.native?.source ? `<button data-action="source:${index}">Open Source</button>` : ""}</p>`).join("")}</section>`).join("")}
-<button data-action="run" ${!this.selected.size || this.running ? "disabled" : ""}>Run Tests</button>${this.renderResults()}</main>`;
+<button data-action="run" ${!this.selected.size || this.running ? "disabled" : ""}>Run Tests</button>` : ""}
+${this.compare ? '<button data-action="compare">Compare Saved Results</button>' : ""}${this.renderResults()}</main>`;
     }
     private renderResults(): string {
         this.evidence = [];

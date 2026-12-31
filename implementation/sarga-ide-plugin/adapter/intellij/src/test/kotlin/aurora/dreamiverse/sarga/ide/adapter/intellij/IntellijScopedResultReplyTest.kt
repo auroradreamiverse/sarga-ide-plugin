@@ -624,7 +624,7 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
         }
 
     fun testResultInspectionOpensTheExactRetainedMatrixThroughItsOwnTestView() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             val matrix = receipt.copy(ref = receipt.ref.copy(format = "sarga-test-matrix"))
             reopen(matrix)
             nativeReply(
@@ -634,7 +634,7 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
                 assertEquals(matrix.ref, decode<ArtefactRef>(it))
             }
             interact { results.contextual("results.inspect", scope, candidate(matrix.ref)) }
-            val summary = evidenceText(window, "Sarga Test Matrix")
+            val summary = currentTestRunText(project)
             assertTrue(summary.contains(checkNotNull(matrix.ref.receiptId)))
             assertTrue(summary.contains(matrix.ref.identity))
             assertTrue(summary.contains(matrix.ref.uri.toString()))

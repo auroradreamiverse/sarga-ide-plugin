@@ -696,10 +696,9 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
                 .single { it.ref.receiptId == id && it.isAvailable() }
                 .ref
         val scope = IntellijActionScope(snapshot.workspace, null, null, null, null)
-        withResultsWindow { window ->
+        withResultsWindow {
             interact { scoped.contextual("results.inspect", scope, resultCandidate(matrix)) }
-            assertEquals("Sarga Test Matrix", window.contentManager.selectedContent?.displayName)
-            val details = selectedText(window)
+            val details = currentTestRunText(project)
             assertTrue(details.contains("Matrix · $id · ${matrix.identity}"))
             assertTrue(details.contains("incorrect-distance"))
             assertTrue(details.contains("failed"))

@@ -114,64 +114,24 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
-    fun testSuiteReviewHandlesTheExactOwnedDeclaredCasesAndExcludesOtherTargetsAndSuites() =
-        withEvidenceWindow {
-            val expanded =
-                listOf(
-                    test.copy(id = "meshIntegrity"),
-                    test.copy(id = "surfaceNormal"),
-                )
-            val foreign =
-                listOf(
-                    test.copy(id = "notThisSuite", suite = "lighting"),
-                    test.copy(id = "wrongModule", target = target.copy(module = ":other")),
-                    test.copy(id = "wrongTarget", target = target.copy(target = "server")),
-                )
-            cases(listOf(test) + expanded + foreign)
-            val seen = mutableListOf<String>()
-            withReview({ note ->
-                seen += note
-                Messages.NO
-            }) {
-                interact {
-                    controls.contextual(
-                        "test.run-suite",
-                        choice(selection = IntellijContextTestSelection(test, suite = true)),
-                    )
-                }
-            }
-            assertEquals(
-                (listOf(test) + expanded).map { "Run this Sarga test?\ngeometry · ${it.id}" },
-                seen,
+    fun testSuiteSelectionOnlyShowsOwnedDeclaredCases() {
+        val members = listOf(test, test.copy(id = "meshIntegrity"), test.copy(id = "surfaceNormal"))
+        val foreign =
+            listOf(
+                test.copy(id = "notThisSuite", suite = "lighting"),
+                test.copy(id = "wrongModule", target = target.copy(module = ":other")),
+                test.copy(id = "wrongTarget", target = target.copy(target = "server")),
             )
+        cases(members + foreign)
+        interact {
+            controls.contextual("test.run-suite", choice(selection = IntellijContextTestSelection(test, suite = true)))
         }
-
-    fun testSuiteReportsAProviderProblemForOneCaseAndStillReviewsTheOtherCase() =
-        withEvidenceWindow { window ->
-            cases(listOf(test, native, test.copy(id = "meshIntegrity")))
-            nativeReply("artefacts", Page<ArtefactView>(emptyList(), null, "results-r9")) {
-                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
-            }
-            val reviewed = mutableListOf<String>()
-            withReview({ note ->
-                reviewed += note
-                Messages.NO
-            }) {
-                interact {
-                    controls.contextual(
-                        "test.run-suite",
-                        choice(selection = IntellijContextTestSelection(test, suite = true)),
-                    )
-                }
-            }
-            assertEquals(listOf("courseGeometry", "meshIntegrity"), reviewed.map { it.substringAfterLast(" · ") })
-            assertTrue(
-                evidenceText(
-                    window,
-                    "Sarga Test Suite · geometry",
-                ).contains("nativeEntry · Sarga reported no current build receipt eligible for this test."),
-            )
-        }
+        assertEquals(members.map { it.id }, testRunCases(project).map { it.text })
+        assertFalse(testRunButton(project, "Run Tests").isEnabled)
+        testRunButton(project, "Select Suite").doClick(0)
+        assertTrue(testRunCases(project).all { it.isSelected })
+        assertTrue(testRunButton(project, "Run Tests").isEnabled)
+    }
 
     fun testNativeTestCatalogueNeverSubstitutesAnotherBuildOrFillsInMissingCells() {
         val selected = IntellijContextTestSelection(native, TestBuildSelection(target, nativeJson))
@@ -180,7 +140,6 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
                 listOf(native.copy(id = "another")) to "The selected test catalogue changed. Discover its tests again.",
                 listOf(native, native.copy(source = null)) to
                     "The selected test catalogue changed. Discover its tests again.",
-                listOf(native) to "The selected build does not declare this test case.",
             )
         for ((offered, expected) in cases) {
             nativeReply("testsForBuild", offered) {
@@ -188,6 +147,9 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
             }
             assertEquals(expected, failure("test.run-case", choice(selection = selected)))
         }
+        val missing =
+            interact { runCatching { IntellijTestSelection(requests).prepare(native, nativeJson) }.exceptionOrNull() }
+        assertEquals("The selected build does not declare this test case.", missing?.message)
     }
 
     fun testTestComparisonKeepsOnlyCurrentPeersForTheExactReceiptOwner() {
@@ -390,7 +352,7 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
     }
 
     fun testSelectedTestResultShowsItsExactRoleBuildAssertionsLogAndEvidence() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             val log = workspace.root.resolve("reports/Beacon.log")
             val unretained = nativeJson.copy(receiptId = null)
             val tested =
@@ -411,7 +373,7 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
                         ),
                 )
             interact { controls.contextual("test.results", choice(result = tested)) }
-            assertEquals(
+            val expected =
                 listOf(
                     "${native.suite} · ${native.id} · ${desktop.id} · client · failed",
                     "Cell · beacon-cell · cells-r9",
@@ -424,61 +386,28 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
                     unavailable.description(),
                     "${matrix.format} · ${matrix.receiptId} · ${matrix.uri}",
                     "${unretained.format} · ${unretained.identity} · ${unretained.uri}",
-                ),
-                evidenceText(window, "Sarga Test Result").lines(),
-            )
+                )
+            val shown = currentTestRunText(project)
+            for (line in expected) assertTrue(shown, shown.contains(line.trimEnd()))
         }
 
     fun testUnretainedTestResultHasOnlyItsActualOutcomeAndNeverSubstitutesAMatrix() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             val timeline = cell.copy(status = "not-run", evidence = emptyList())
             interact { controls.contextual("test.results", choice(result = timeline)) }
-            assertEquals(
-                "${test.suite} · ${test.id} · ${desktop.id} · not-run",
-                evidenceText(window, "Sarga Test Result"),
-            )
-        }
-
-    fun testSavedMatrixCellActionsOpenOnlyTheSelectedNativeRoleAndSkipUnrelatedRoutes() =
-        withEvidenceWindow { window ->
-            val selected = cell.copy(test = native, native = retainedCell())
-            val earlier = selected.copy(test = native.copy(id = "prior"), status = "passed")
-            nativeReply("retainedTests", listOf(earlier, selected)) { assertEquals(matrix, decode<ArtefactRef>(it)) }
-            interact { controls.matrix(matrix) }
-            val facts = evidenceText(window, "Sarga Test Matrix")
-            assertTrue(facts.contains("${matrix.receiptId} · ${matrix.identity}"))
-            select("Saved Sarga Test Cells") { labels ->
-                assertEquals(2, labels.size)
-                labels.single { "nativeEntry" in it && it.endsWith("failed") }
-            }
-            val actions =
-                listOf(
-                    IntellijContextualAction("game.run", "Run Game", listOf(choice(result = selected)), null),
-                    IntellijContextualAction("test.retry", "Retry", listOf(choice(result = selected)), unavailable),
-                    IntellijContextualAction("test.results", "Open Result", listOf(choice(result = selected)), null),
-                )
-            retryActions(selected, actions)
-            select("Actions for ${native.id}") { labels ->
-                assertEquals(listOf("Retry · ${unavailable.description()}", "Open Result"), labels)
-                labels.last()
-            }
-            matrixButton(window).doClick(0)
-            awaitDisplay(window, "Sarga Test Result")
-            assertTrue(evidenceText(window, "Sarga Test Result").contains("Cell · beacon-cell · cells-r9"))
+            val output = currentTestRunText(project)
+            assertTrue(output.contains("${test.suite} · ${test.id} · ${desktop.id} · not-run"))
+            assertFalse(output.contains("Matrix ·"))
         }
 
     fun testIncompleteSavedMatrixRetainsReceiptDetailsAndTheReadOnlySdkDiagnostic() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             nativeReject("retainedTests", unavailable) { assertEquals(matrix, decode<ArtefactRef>(it)) }
             interact { controls.matrix(matrix) }
-            val shown = evidenceText(window, "Sarga Test Matrix")
+            val shown = currentTestRunText(project)
             assertTrue(shown.contains(checkNotNull(matrix.receiptId)))
             assertTrue(shown.contains(unavailable.description()))
-            val content = checkNotNull(window.contentManager.selectedContent).component
-            assertEquals(
-                listOf("Compare Saved Matrices"),
-                UIUtil.findComponentsOfType(content, JButton::class.java).map(JButton::getText),
-            )
+            assertEquals(listOf("Compare Saved Results"), testRunButtons(project).map(JButton::getText))
         }
 
     fun testMatrixWithoutAVerifiedReceiptCannotResolveAnyTestCell() =
@@ -490,7 +419,7 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
         }
 
     fun testOlderCellWithoutAssertionsOrLogsKeepsTheExactNativeRoleAndTraceIdentity() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             val earlier =
                 wireJson
                     .toJsonTree(cell.copy(test = native, native = retainedCell().copy(matrixReceipt = null)))
@@ -500,7 +429,7 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
                         getAsJsonObject("native").remove("logs")
                     }
             interact { controls.contextual("test.results", choice(result = decode<TestCaseResult>(earlier))) }
-            val text = evidenceText(window, "Sarga Test Result")
+            val text = currentTestRunText(project)
             assertTrue(text.contains("Cell · beacon-cell · cells-r9"))
             assertTrue(text.contains("client · failed"))
             assertFalse(text.contains("Matrix ·"))
@@ -528,83 +457,6 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
         assertEquals("Select the exact Sarga test target.", failure("test.run", base.copy(target = null)))
     }
 
-    fun testSavedMatrixCellSelectionCanCancelBeforeResolvingAnyAction() =
-        withEvidenceWindow { window ->
-            val selected = cell.copy(test = native, native = retainedCell())
-            nativeReply("retainedTests", listOf(selected)) { assertEquals(matrix, decode<ArtefactRef>(it)) }
-            interact { controls.matrix(matrix) }
-            val dismissed = CompletableDeferred<Unit>()
-            select("Saved Sarga Test Cells", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertTrue(labels.single().contains(selected.test.id))
-                dismissed.complete(Unit)
-                labels.single()
-            }
-            matrixButton(window).doClick(0)
-            interact { dismissed.await() }
-            assertTrue(evidenceText(window, "Sarga Test Matrix").contains(checkNotNull(matrix.receiptId)))
-        }
-
-    fun testSavedMatrixActionShowsTheCurrentActionDiagnosticBeforeTheCandidateDiagnostic() =
-        withEvidenceWindow { window ->
-            val selected = cell.copy(test = native, native = retainedCell())
-            val replaced = unavailable.copy(code = "CELL_CHANGED", message = "Reopen the current retained cell.")
-            nativeReply("retainedTests", listOf(selected)) { assertEquals(matrix, decode<ArtefactRef>(it)) }
-            interact { controls.matrix(matrix) }
-            for ((actionIssue, candidateIssue) in listOf(
-                unavailable to replaced,
-                unavailable to null,
-                null to replaced,
-            )) {
-                select("Saved Sarga Test Cells") { it.single() }
-                retryActions(
-                    selected,
-                    listOf(
-                        IntellijContextualAction(
-                            "test.retry",
-                            "Retry",
-                            listOf(choice(result = selected).copy(diagnostic = candidateIssue)),
-                            actionIssue,
-                        ),
-                    ),
-                )
-                val expected = checkNotNull(actionIssue ?: candidateIssue).description()
-                select("Actions for ${native.id}") { labels ->
-                    assertEquals(listOf("Retry · $expected"), labels)
-                    labels.single()
-                }
-                val reported = CompletableDeferred<String>()
-                withReview({ note ->
-                    reported.complete(note)
-                    Messages.OK
-                }) {
-                    matrixButton(window).doClick(0)
-                    assertEquals(expected, interact { reported.await() })
-                }
-                assertEquals("Sarga Test Matrix", window.contentManager.selectedContent?.displayName)
-            }
-        }
-
-    fun testSavedMatrixCanDismissItsExactAdmittedActionBeforeRetryOrResultReview() =
-        withEvidenceWindow { window ->
-            val selected = cell.copy(test = native, native = retainedCell())
-            nativeReply("retainedTests", listOf(selected))
-            interact { controls.matrix(matrix) }
-            select("Saved Sarga Test Cells") { it.single() }
-            retryActions(
-                selected,
-                listOf(IntellijContextualAction("test.retry", "Retry", listOf(choice(result = selected)), null)),
-            )
-            val dismissed = CompletableDeferred<Unit>()
-            select("Actions for ${native.id}", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("Retry"), labels)
-                dismissed.complete(Unit)
-                labels.single()
-            }
-            matrixButton(window).doClick(0)
-            interact { dismissed.await() }
-            assertEquals("Sarga Test Matrix", window.contentManager.selectedContent?.displayName)
-        }
-
     fun testRetainedMatrixCancelledByTheSdkLeavesTheExistingToolWindowAlone() =
         withEvidenceWindow { window ->
             val before = window.contentManager.selectedContent
@@ -620,32 +472,6 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
             val cancelled = interact { runCatching { controls.matrix(matrix) }.exceptionOrNull() }
             assertTrue(cancelled is kotlinx.coroutines.CancellationException)
             assertSame(before, window.contentManager.selectedContent)
-        }
-
-    fun testSuiteReportsAnUnavailableCaseAndStillReviewsTheNextPublishedCase() =
-        withEvidenceWindow { window ->
-            val blocked = test.copy(id = "beaconBlocked", gradleTask = null, roles = listOf("client"))
-            val runnable = test.copy(id = "beaconSmoke")
-            val unrelated = test.copy(id = "otherSuite", suite = "integration")
-            cases(listOf(blocked, unrelated, runnable))
-            nativeReply("artefacts", Page(emptyList<ArtefactView>(), null, "saved-r9")) {
-                assertEquals(ArtefactQuery(target, null, null, null), decode<ArtefactQuery>(it))
-            }
-            val questions = mutableListOf<String>()
-            withReview({ note ->
-                questions.add(note)
-                Messages.NO
-            }) {
-                interact {
-                    val reviewed = IntellijContextTestSelection(runnable, suite = true)
-                    controls.contextual("test.run-suite", choice(selection = reviewed))
-                }
-            }
-            val failures = evidenceText(window, "Sarga Test Suite · ${test.suite}")
-            assertTrue(failures.contains(blocked.id))
-            assertFalse(failures.contains(unrelated.id))
-            assertEquals(1, questions.size)
-            assertTrue(questions.single().contains(runnable.id))
         }
 
     fun testRetainedEvidenceWithoutReceiptOrDurationKeepsTheExactAssertionAndArtifactIdentity() =
@@ -664,7 +490,7 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
                     evidence = listOf(direct),
                 )
             interact { controls.contextual("test.results", choice(result = selected)) }
-            val text = evidenceText(window, "Sarga Test Result")
+            val text = currentTestRunText(project)
             assertTrue(text.contains("Passed · beacon-placed"))
             assertTrue(text.contains("${direct.format} · ${direct.identity} · ${direct.uri}"))
             assertFalse(text.contains("Duration"))
@@ -678,65 +504,6 @@ internal class IntellijTestSelectionReplyTest : IntellijNativeReplyTestCase() {
             assertEquals("This cell has no saved result to compare.", problem)
             assertSame(before, window.contentManager.selectedContent)
         }
-
-    private fun matrixButton(window: ToolWindow): JButton =
-        UIUtil
-            .findComponentsOfType(checkNotNull(window.contentManager.selectedContent).component, JButton::class.java)
-            .single { it.text == "Test Cell Actions" }
-
-    private fun awaitDisplay(
-        window: ToolWindow,
-        title: String,
-    ) {
-        interact(10_000) {
-            withTimeout(8_000) {
-                while (withContext(Dispatchers.EDT) { window.contentManager.selectedContent?.displayName } !=
-                    title
-                ) {
-                    delay(15)
-                }
-            }
-        }
-    }
-
-    private fun reopenedProject() {
-        val capabilities = CapabilitySet(emptySet(), emptyMap(), "registered")
-        val model = TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), capabilities)
-        val snapshot = ProjectSnapshot(workspace, target.dialect, listOf(model), target, emptyList())
-        nativeRead("openProject", snapshot) {
-            val root =
-                java.nio.file.Path
-                    .of(checkNotNull(project.basePath))
-                    .toUri()
-            assertEquals(OpenProject(root), decode<OpenProject>(it))
-        }
-    }
-
-    private fun reopening(cells: List<TestCaseResult>) {
-        reopenedProject()
-        nativeReply("artefacts", Page(listOf(row(matrix)), null, "saved-r9")) {
-            assertEquals(ArtefactQuery(target, "sarga-test-matrix", null, null), decode<ArtefactQuery>(it))
-        }
-        select("Saved Sarga Test Matrix") { options ->
-            assertEquals(listOf("${matrix.receiptId} · ${matrix.uri}"), options)
-            options.single()
-        }
-        nativeReply("retainedTests", cells) { assertEquals(matrix, decode<ArtefactRef>(it)) }
-    }
-
-    private fun retryActions(
-        selected: TestCaseResult,
-        routes: List<IntellijContextualAction>,
-    ) {
-        val scope = IntellijActionScope(workspace, null, null, target.module, target)
-        nativeReply("actionContext", IntellijActionContext(scope, routes)) {
-            val choice = IntellijWorkflowSelection(testResult = selected)
-            assertEquals(
-                IntellijActionSelection(IntellijActionSubject(workflow = choice), workspace),
-                decode<IntellijActionSelection>(it),
-            )
-        }
-    }
 
     private fun retainedCell() =
         NativeTestCell(

@@ -4,7 +4,7 @@ import { basename, isAbsolute, relative, sep } from "node:path";
 import { CancellationToken, CancellationTokenSource, Emitter } from "vscode-jsonrpc/node";
 import { URI, Utils } from "vscode-uri";
 import {
-    acceptPrompt, focusNext, notifications, resetPrompts, showInputBox, showMessage, showQuickPick, until,
+    acceptPrompt, focusNext, notifications, resetPrompts, showInputBox, showMessage, showQuickPick,
 } from "./EditorPrompts";
 import { EditorPanel, closeWebviews, webviewTabs } from "./EditorWebviews";
 import { debug } from "./EditorDebug";
@@ -17,7 +17,6 @@ export enum QuickPickItemKind { Separator = -1 }
 export enum ViewColumn { Beside = -2 }
 export enum TreeItemCollapsibleState { None = 0, Collapsed = 1, Expanded = 2 }
 export enum ProgressLocation { Notification = 15 }
-export enum TestRunProfileKind { Run = 1 }
 export enum DebugConfigurationProviderTriggerKind { Dynamic = 2 }
 export class CancellationError extends Error {}
 export class TreeItem {
@@ -303,58 +302,6 @@ function closeDocument(document: Document): void {
 
 export const env = { openExternal: async (_uri: URI) => true };
 
-type TestItem = { id: string; label: string; uri?: URI; description?: string };
-type RunHandler = (request: TestRunRequest, cancellation: CancellationToken) => Promise<void>;
-export class TestRunRequest {
-    constructor(readonly include?: readonly TestItem[], readonly exclude?: readonly TestItem[],
-        readonly profile?: { runHandler: RunHandler }) {}
-}
-export class TestMessage { constructor(readonly message: string) {} }
-const nativeTests = new Set<TestController>();
-
-class TestController {
-    private readonly entries = new Map<string, TestItem>();
-    readonly outcomes = new Map<string, string>();
-    defaultRun?: RunHandler;
-    refreshHandler?: () => Promise<void>;
-    readonly items = {
-        add: (item: TestItem) => this.entries.set(item.id, item),
-        get: (id: string) => this.entries.get(id),
-        delete: (id: string) => this.entries.delete(id),
-        forEach: (callback: (item: TestItem) => void) => this.entries.forEach(callback),
-    };
-    createTestItem(id: string, label: string, uri?: URI): TestItem { return { id, label, uri }; }
-    createRunProfile(label: string, _kind: number, runHandler: RunHandler, isDefault = false) {
-        if (isDefault) this.defaultRun = runHandler;
-        return { label, runHandler, dispose() {} };
-    }
-    createTestRun() {
-        const update = (state: string) => (item: TestItem) => this.outcomes.set(item.id, state);
-        return {
-            enqueued: update("enqueued"), started: update("started"), passed: update("passed"),
-            failed: update("failed"), errored: update("error"), skipped: update("skipped"), appendOutput() {}, end() {},
-        };
-    }
-    dispose() { nativeTests.delete(this); }
-}
-
-export const tests = {
-    createTestController: () => {
-        const controller = new TestController();
-        nativeTests.add(controller);
-        return controller;
-    },
-};
-
-export async function assertTestExplorerItem(_port: string, label: string, outcome?: string, absent?: string): Promise<void> {
-    await until(() => [...nativeTests].some(controller => {
-        const rows: TestItem[] = [];
-        controller.items.forEach(row => rows.push(row));
-        return (!absent || rows.every(row => row.label !== absent)) &&
-            rows.some(row => row.label === label && (!outcome || controller.outcomes.get(row.id) === outcome));
-    }) ? true : undefined, `test item ${label} ${outcome ?? ""}`);
-}
-
 export const commands = {
     registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => register(handlers, id, handler),
     async executeCommand(id: string, ...args: unknown[]): Promise<unknown> {
@@ -373,12 +320,6 @@ export const commands = {
                 const document = await workspace.openTextDocument(uri);
                 return links.get(uri.scheme)?.provideDocumentLinks(document) ?? [];
             }
-            case "testing.runAll":
-                for (const controller of nativeTests) await controller.defaultRun?.(new TestRunRequest(), CancellationToken.None);
-                return;
-            case "testing.refreshTests":
-                for (const controller of nativeTests) await controller.refreshHandler?.();
-                return;
             case "vscode.open": {
                 const resource = args[0] as URI;
                 await fileStat(resource);
@@ -387,7 +328,6 @@ export const commands = {
             }
             case "notifications.showList":
             case "notifications.hideList":
-            case "workbench.view.extension.test":
             case "vscode.openFolder":
             case "revealFileInOS": return;
             case "revealInExplorer": {

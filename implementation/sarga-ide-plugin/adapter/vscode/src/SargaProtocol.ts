@@ -339,6 +339,7 @@ export interface TestCaseRef {
         readonly catalogueRevision?: string;
         readonly modes: readonly string[];
         readonly destinationIds: readonly string[];
+        readonly eligibleBuildIds?: readonly string[];
         readonly cellChoices: readonly NativeTestChoice[];
         readonly destinations: readonly RunDestination[];
         readonly source?: string;

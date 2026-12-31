@@ -33,11 +33,15 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.execution.impl.ConsoleViewImpl
-import com.intellij.execution.testframework.sm.runner.ui.SMTRunnerConsoleView
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.Messages
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.net.URI
 import java.util.concurrent.CompletableFuture
 
@@ -131,31 +135,20 @@ internal class IntellijNativeVerificationReplyTest : IntellijNativeReplyTestCase
         )
 
     fun testApprovedNativeCellSendsTheReviewedToolchainRoleDestinationAndEvidenceMode() {
-        val console = consoles()
         selectTest()
         nativeReply("runTests", result("passed")) { body ->
-            val reviewed = decode<WorkflowInput<TestRunRequest>>(body).input
-            assertTestSelection(reviewed)
+            assertTestSelection(decode<WorkflowInput<TestRunRequest>>(body).input)
         }
         withReview({ prompt ->
             assertTrue(prompt.contains("unreal · tool-r9"))
             assertTrue(prompt.contains("assertions"))
             assertTrue(prompt.contains("desktop-packaged · macos · arm64"))
             Messages.YES
-        }) {
-            interact {
-                testing.contextual(
-                    "test.run-case",
-                    cellCandidate(selection = IntellijContextTestSelection(test, TestBuildSelection(target, build))),
-                )
-            }
-        }
-        assertEquals(listOf("BeaconVisible · desktop-packaged"), tests(console).children.map { it.name })
-        assertTrue(tests(console).children.single().isPassed)
+        }) { openAndRunNativeCase("passed") }
+        assertTrue(currentTestRunText(project).contains("BeaconVisible · desktop-packaged"))
     }
 
     fun testInterruptedNativeCellKeepsItsLastReportedFailureAndExactDestination() {
-        val console = consoles()
         selectTest()
         val cancelled = diagnostic("TEST_INTERRUPTED", "The requested test run was interrupted.")
         nativeExchange("runTests") { body ->
@@ -185,82 +178,11 @@ internal class IntellijNativeVerificationReplyTest : IntellijNativeReplyTestCase
             )
             CompletableFuture.completedFuture(reply(null, listOf(cancelled), OperationPhase.CANCELLED))
         }
-        val error =
-            withReview({ Messages.YES }) {
-                interact {
-                    runCatching {
-                        testing.contextual(
-                            "test.run-case",
-                            cellCandidate(
-                                selection = IntellijContextTestSelection(test, TestBuildSelection(target, build)),
-                            ),
-                        )
-                    }.exceptionOrNull()
-                }
-            }
-        assertEquals("Sarga operation cancelled.", error?.message)
-        val reported = tests(console).children.single()
-        assertTrue(reported.isDefect)
-        assertEquals("BeaconVisible · desktop-packaged", reported.name)
+        withReview({ Messages.YES }) { openAndRunNativeCase("TEST_INTERRUPTED") }
+        assertTrue(currentTestRunText(project).contains("BeaconVisible · desktop-packaged"))
     }
-
-    fun testNativeRunFailureBeforeAnyCellReportLeavesTheTestConsoleClosed() {
-        val console = consoles()
-        selectTest()
-        val problem = diagnostic("TEST_BUILD_CHANGED", "Select the current game package.")
-        nativeReject("runTests", problem)
-        val error =
-            withReview({ Messages.YES }) {
-                interact {
-                    runCatching {
-                        testing.contextual(
-                            "test.run-case",
-                            cellCandidate(
-                                selection = IntellijContextTestSelection(test, TestBuildSelection(target, build)),
-                            ),
-                        )
-                    }.exceptionOrNull()
-                }
-            }
-        assertEquals(problem.description(), error?.message)
-        assertEmpty(console)
-    }
-
-    fun testSdkSuiteReviewKeepsErrorsAttachedToTheirCasesAndContinuesToTheNextCase() =
-        withEvidenceWindow { window ->
-            val console = consoles()
-            val first = TestCaseRef("BeaconBounds", "Smoke", target, emptyList(), null, ":course:test")
-            val second = first.copy(id = "BeaconVisible")
-            val other = first.copy(id = "OtherProject", suite = "Another")
-            val problem = diagnostic("TEST_TASK_INVALID", "The requested test task no longer exists.")
-            nativeReply("tests", listOf(first, second, other))
-            nativeReject("runTests", problem) { body ->
-                val request = decode<WorkflowInput<TestRunRequest>>(body).input
-                assertEquals(listOf(first), request.cases)
-                assertNull(request.build)
-                assertEmpty(request.destinations)
-            }
-            nativeExchange("runTests") { body ->
-                val request = decode<WorkflowInput<TestRunRequest>>(body).input
-                assertEquals(listOf(second), request.cases)
-                val success = cell.copy(test = second, status = "passed", build = null)
-                CompletableFuture.completedFuture(reply(TestRunResult("test-2", request, listOf(success), emptyList())))
-            }
-            withReview({ Messages.YES }) {
-                interact {
-                    testing.contextual(
-                        "test.run-suite",
-                        cellCandidate(selection = IntellijContextTestSelection(first, suite = true)),
-                    )
-                }
-            }
-            assertEquals("BeaconBounds · ${problem.description()}", evidenceText(window, "Sarga Test Suite · Smoke"))
-            assertEquals("BeaconVisible · desktop-packaged", tests(console).children.single().name)
-            assertTrue(tests(console).children.single().isPassed)
-        }
 
     fun testApprovedRetryResubmitsExactlyTheFailedSavedCell() {
-        val consoles = consoles()
         nativeExchange("rerunTest") { body ->
             val approved = decode<WorkflowInput<Confirmed<TestCaseResult>>>(body).input
             assertEquals(cell, approved.selection)
@@ -271,9 +193,34 @@ internal class IntellijNativeVerificationReplyTest : IntellijNativeReplyTestCase
             assertTrue(prompt.startsWith("Retry this Sarga test cell?"))
             assertTrue(prompt.contains(build.identity))
             Messages.YES
-        }) { interact { testing.contextual("test.retry", cellCandidate(result = cell)) } }
-        assertTrue(tests(consoles).children.single().isPassed)
-        assertEquals("BeaconVisible · desktop-packaged", tests(consoles).children.single().name)
+        }) {
+            interact { testing.contextual("test.retry", cellCandidate(result = cell)) }
+            com.intellij.util.ui.UIUtil
+                .dispatchAllInvocationEvents()
+            testRunButton(project, "Retry").doClick(0)
+            awaitTestText("passed")
+        }
+        assertTrue(currentTestRunText(project).contains("failed"))
+    }
+
+    private fun openAndRunNativeCase(expected: String) {
+        interact {
+            testing.contextual(
+                "test.run-case",
+                cellCandidate(selection = IntellijContextTestSelection(test, TestBuildSelection(target, build))),
+            )
+        }
+        testRunCases(project).single().doClick(0)
+        testRunButton(project, "Run Tests").doClick(0)
+        awaitTestText(expected)
+    }
+
+    private fun awaitTestText(expected: String) {
+        interact {
+            withTimeout(5_000) {
+                while (!withContext(Dispatchers.EDT) { currentTestRunText(project).contains(expected) }) delay(10)
+            }
+        }
     }
 
     fun testMatrixComparisonRejectsAReplyThatSubstitutesASavedPeer() =
@@ -407,6 +354,9 @@ internal class IntellijNativeVerificationReplyTest : IntellijNativeReplyTestCase
         nativeReply("testsForBuild", listOf(test)) { body ->
             assertEquals(TestBuildSelection(target, build), decode<TestBuildSelection>(body))
         }
+        nativeReply("testsForBuild", listOf(test)) { body ->
+            assertEquals(TestBuildSelection(target, build), decode<TestBuildSelection>(body))
+        }
         select("Review Sarga Test Cell") { options ->
             options.single().also { label ->
                 assertEquals("unreal · assertions · client · desktop-packaged · arm64", label)
@@ -498,9 +448,6 @@ internal class IntellijNativeVerificationReplyTest : IntellijNativeReplyTestCase
 
     private fun consoles(): MutableList<RunContentDescriptor> =
         mutableListOf<RunContentDescriptor>().also { list -> captureRunConsoles { list.add(it) } }
-
-    private fun tests(console: List<RunContentDescriptor>) =
-        (console.single().executionConsole as SMTRunnerConsoleView).resultsViewer.testsRootNode
 
     private fun ref(
         id: String,

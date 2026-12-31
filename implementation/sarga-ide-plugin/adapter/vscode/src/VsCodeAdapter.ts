@@ -69,7 +69,7 @@ export class VsCodeAdapter {
         this.delivery = new VsCodeDeliveryViews(requests, this.views, context.workspaceState);
         this.creative = new VsCodeCreativeViews(requests, this.views, context.extensionUri,
             root => this.presentation.ensure(root), this.delivery, resultActions);
-        this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views, async ref => {
+        this.testing = new VsCodeTesting(requests, this.views, async ref => {
             await resultActions(ref, "results.open");
         });
         const preparation = new VsCodeActionPreparation(requests);
@@ -80,7 +80,7 @@ export class VsCodeAdapter {
 
     async activate(): Promise<void> {
         this.bindings.push(
-            this.tree, this.testing, this.newProject, this.newProject.bind(), this.newModule,
+            this.tree, this.newProject, this.newProject.bind(), this.newModule,
             vscode.commands.registerCommand("sarga.settings", () => this.settings.open(this.tree.activeProject)),
             ...this.moduleFormatting.bind(this.tree),
             ...this.sourceActions.bindNative(this.contextual),
@@ -162,9 +162,7 @@ export class VsCodeAdapter {
 
     private openResult(ref: ArtefactRef): Promise<void> {
         return ref.format === "sarga-test-matrix"
-            ? this.testing.openMatrix(ref, result => this.contextual.openSelection({
-                workspace: result.test.target.workspace, subject: { workflow: { testResult: result } },
-            }))
+            ? this.testing.openMatrix(ref)
             : this.creative.inspectSaved(ref);
     }
 

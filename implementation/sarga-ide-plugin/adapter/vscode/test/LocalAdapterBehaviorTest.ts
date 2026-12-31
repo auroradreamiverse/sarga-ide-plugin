@@ -35,7 +35,6 @@ const { verifyRunDebugHandoff } = require("./verifyRunDebugHandoff") as typeof i
 const { verifyRuntimeCaptureReview } = require("./verifyRuntimeCaptureReview") as typeof import("./verifyRuntimeCaptureReview");
 const { verifyRuntimeInspection } = require("./verifyRuntimeInspection") as typeof import("./verifyRuntimeInspection");
 const { verifyTestAdmission } = require("./verifyTestAdmission") as typeof import("./verifyTestAdmission");
-const { verifyNativeTestController } = require("./TestControllerHostEntry") as typeof import("./TestControllerHostEntry");
 const { ReadOnlyViews } = require("../src/ReadOnlyViews") as typeof import("../src/ReadOnlyViews");
 const { SargaRequests, reviewGrant } = require("../src/SargaRequests") as typeof import("../src/SargaRequests");
 const { VsCodeActionPreparation } = require("../src/VsCodeActionPreparation") as typeof import("../src/VsCodeActionPreparation");
@@ -264,7 +263,7 @@ test("shows the empty or unavailable test scope in Sarga Run", async () => {
     const ref = target("course");
     let unavailable = false;
     const views = new ReadOnlyViews();
-    const testing = new VsCodeTesting({ activeTarget: async () => ref }, {
+    const testing = new VsCodeTesting({
         read: async <T>(method: string, input: unknown): Promise<T> => {
             if (method === "sarga/artefacts/list") return { revision: "saved-1", items: [] } as T;
             assert.equal(method, "sarga/tests/discover");
@@ -273,7 +272,7 @@ test("shows the empty or unavailable test scope in Sarga Run", async () => {
             return [] as T;
         },
         run: async () => assert.fail("Discovery must not start a test."),
-    }, editor.window.createOutputChannel() as unknown as vscode.LogOutputChannel, views);
+    }, views);
     const handler = new Map(testing.contextualHandlers()).get("test.run")!;
     const invocation: ContextualActionInvocation = {
         selection: { workspace: ref.workspace, subject: { target: ref } },
@@ -289,7 +288,7 @@ test("shows the empty or unavailable test scope in Sarga Run", async () => {
             assert.ok(editor.window.activeTextEditor?.document.getText().includes(message));
             unavailable = true;
         }
-    } finally { testing.dispose(); views.dispose(); }
+    } finally { views.dispose(); }
 });
 
 test("exposes Run through scoped project actions after removing the legacy launchers", () => {
@@ -653,7 +652,6 @@ test("reviews the exact SDK package in Build and requires fresh approval after a
         log.dispose();
     }
 });
-test("keeps Test Explorer outcomes and retained retries on the reviewed cell", () => verifyNativeTestController(root, local));
 test("checks contextual test admission, retry rejection and saved comparison", () => verifyTestAdmission(root, local));
 test("reviews the exact package receipt and preserves delivery diagnostics", () => verifyDeliveryReviews(context, root, local));
 test("keeps evidence links local and selects only the requested source and stages", async () => {
