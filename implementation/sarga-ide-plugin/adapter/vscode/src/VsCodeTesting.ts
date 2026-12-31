@@ -133,8 +133,15 @@ export class VsCodeTesting implements vscode.Disposable {
     private async runTarget(target: TargetRef): Promise<void> {
         const source = await this.discoverySource(target);
         if (!source) return;
-        const cases = await this.catalogue(target, source.build);
-        if (!cases.length) throw new Error("Sarga reported no tests for the selected target and discovery source.");
+        const cases = await this.catalogue(target, source.build).catch(async failure => {
+            await this.views.open("Sarga Run", failure instanceof Error ? failure.message : String(failure));
+            return undefined;
+        });
+        if (!cases) return;
+        if (!cases.length) {
+            await this.views.open("Sarga Run", "No tests in this scope.");
+            return;
+        }
         const suites = new Map<string, TestCaseRef[]>();
         for (const test of cases) {
             const members = suites.get(test.suite) ?? [];
@@ -178,10 +185,11 @@ export class VsCodeTesting implements vscode.Disposable {
         ], { title: "Sarga test discovery source" });
     }
 
-    private catalogue(target: TargetRef, build?: ArtefactRef): Promise<readonly TestCaseRef[]> {
-        return build
-            ? this.requests.read("sarga/tests/discoverBuild", { target, build })
-            : this.requests.read("sarga/tests/discover", target);
+    private async catalogue(target: TargetRef, build?: ArtefactRef): Promise<readonly TestCaseRef[]> {
+        const tests = await (build
+            ? this.requests.read<readonly TestCaseRef[]>("sarga/tests/discoverBuild", { target, build })
+            : this.requests.read<readonly TestCaseRef[]>("sarga/tests/discover", target));
+        return tests.filter(test => isDeepStrictEqual(test.target, target));
     }
 
     private install(test: TestCaseRef): vscode.TestItem {

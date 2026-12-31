@@ -11,7 +11,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 internal class IntellijTestSelection(
     private val requests: IntellijRequests,
 ) {
-    suspend fun select(target: TargetRef): IntellijReviewedTest? {
+    suspend fun select(
+        target: TargetRef,
+        showEmpty: suspend () -> Unit = {},
+    ): IntellijReviewedTest? {
         val sources =
             listOf("Project tests" to null) +
                 testBuilds(target).map { build ->
@@ -19,12 +22,8 @@ internal class IntellijTestSelection(
                 }
         val selection = requests.choose("Sarga Test Discovery Source", sources) { it.first } ?: return null
         val build = selection.second
-        val tests =
-            if (build == null) {
-                requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests)
-            } else {
-                testsForBuild(target, build)
-            }
+        val tests = catalogue(target, build)
+        if (tests.isEmpty()) showEmpty()
         return requests.choose("Sarga Test Case", tests) { "${it.suite} · ${it.id}" }?.let { selected ->
             prepare(selected, build)
         }
@@ -39,8 +38,15 @@ internal class IntellijTestSelection(
     suspend fun catalogue(
         target: TargetRef,
         build: ArtefactRef?,
-    ): List<TestCaseRef> =
-        if (build == null) requests.query(target, SargaWorkflowServer::tests) else testsForBuild(target, build)
+    ): List<TestCaseRef> {
+        val tests =
+            if (build == null) {
+                requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests)
+            } else {
+                testsForBuild(target, build)
+            }
+        return tests.filter { it.target == target }
+    }
 
     private suspend fun selectNative(
         test: TestCaseRef,

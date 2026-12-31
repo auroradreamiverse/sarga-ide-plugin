@@ -81,7 +81,12 @@ internal class IntellijTesting(
     }
 
     private suspend fun runTarget(target: TargetRef) {
-        val prepared = selection.select(target) ?: return
+        val result =
+            runCatching {
+                selection.select(target) { views.editorText("Sarga Run", "No tests in this scope.") }
+            }.onFailure { if (it is CancellationException || it is Error) throw it }
+        result.exceptionOrNull()?.let { views.editorText("Sarga Run", it.message ?: "Sarga could not discover tests.") }
+        val prepared = result.getOrNull() ?: return
         reviewRun(prepared.test, prepared)
     }
 

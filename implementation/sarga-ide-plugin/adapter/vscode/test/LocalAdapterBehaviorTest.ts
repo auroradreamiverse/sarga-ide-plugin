@@ -258,6 +258,40 @@ test("offers only permitted source refactors through native editor code actions"
     }
 });
 
+test("shows the empty or unavailable test scope in Sarga Run", async () => {
+    const { VsCodeTesting } = require("../src/VsCodeTesting") as typeof import("../src/VsCodeTesting");
+    const { ReadOnlyViews } = require("../src/ReadOnlyViews") as typeof import("../src/ReadOnlyViews");
+    const ref = target("course");
+    let unavailable = false;
+    const views = new ReadOnlyViews();
+    const testing = new VsCodeTesting({ activeTarget: async () => ref }, {
+        read: async <T>(method: string, input: unknown): Promise<T> => {
+            if (method === "sarga/artefacts/list") return { revision: "saved-1", items: [] } as T;
+            assert.equal(method, "sarga/tests/discover");
+            assert.deepEqual(input, ref);
+            if (unavailable) throw new Error("The Unreal test provider requires a current editor build.");
+            return [] as T;
+        },
+        run: async () => assert.fail("Discovery must not start a test."),
+    }, editor.window.createOutputChannel() as unknown as vscode.LogOutputChannel, views);
+    const handler = new Map(testing.contextualHandlers()).get("test.run")!;
+    const invocation: ContextualActionInvocation = {
+        selection: { workspace: ref.workspace, subject: { target: ref } },
+        scope: { workspace: ref.workspace },
+        action: { id: "test.run", label: "Run Tests", candidates: [] },
+        candidate: { label: ref.target, target: ref, requiresGradlePreparation: false },
+    };
+    try {
+        for (const message of ["No tests in this scope.", "The Unreal test provider requires a current editor build."]) {
+            const opening = handler(invocation);
+            await chooseQuickPickItem(local, "Sarga test discovery source", "Project tests");
+            await opening;
+            assert.ok(editor.window.activeTextEditor?.document.getText().includes(message));
+            unavailable = true;
+        }
+    } finally { testing.dispose(); views.dispose(); }
+});
+
 test("exposes Run through scoped project actions after removing the legacy launchers", () => {
     const manifest = require("../../package.json") as {
         contributes: { commands: readonly { command: string }[]; menus: Record<string, readonly { command: string }[]> };

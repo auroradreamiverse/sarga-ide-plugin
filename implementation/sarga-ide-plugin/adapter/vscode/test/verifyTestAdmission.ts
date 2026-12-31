@@ -255,9 +255,10 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         const cancelSource = invoke("test.run", targetChoice);
         await dismissQuickInput(portFile, "Sarga test discovery source");
         await cancelSource;
-        const noTests = assert.rejects(invoke("test.run", targetChoice), /no tests for the selected target/u);
+        const noTests = invoke("test.run", targetChoice);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
         await noTests;
+        assert.ok(vscode.window.activeTextEditor?.document.getText().includes("No tests in this scope."));
         const cancelSuite = invoke("test.run", targetChoice);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
         await dismissQuickInput(portFile, "Select a Sarga test case or suite");

@@ -45,7 +45,8 @@ export function projectItemMenu(item: ProjectTreeItem, target?: TargetModel,
     }
     const canTest = ["project", "module", "target"].includes(item.kind) ||
         (item.kind === "section" && item.selection.section === "tests");
-    return canTest && scope.some(model => model.kind === "TEST" || model.capabilities.available.includes("tests.discover")) ? ["tests"] : [];
+    return canTest && scope.some(model => model.kind === "TEST" || model.capabilities.available.includes("tests.discover") ||
+        !!model.capabilities.unavailable?.["tests.discover"]) ? ["tests"] : [];
 }
 
 function ordered(enabled: Partial<Record<ProjectItemCommand, boolean>>): ProjectItemCommand[] {
