@@ -19,6 +19,7 @@ internal data class IntellijActionAnchor(
     val workspace: WorkspaceRef?,
     val source: IntellijActionSource? = null,
     val pipelineDefinition: PipelineSourceSelection? = null,
+    val sidebarSubject: IntellijActionSubject? = null,
 ) {
     fun stillCurrent(): Boolean =
         file?.isValid != false && (source == null || source.document.modificationStamp == source.stamp) &&
@@ -30,7 +31,7 @@ internal data class IntellijActionAnchor(
             return IntellijActionSelection(IntellijActionSubject(workflow = workflow), workspace)
         }
         val subject =
-            if (node != null) {
+            sidebarSubject ?: if (node != null) {
                 node.actionSubject()
             } else {
                 file?.localPathOrNull()?.toUri()?.let { uri ->

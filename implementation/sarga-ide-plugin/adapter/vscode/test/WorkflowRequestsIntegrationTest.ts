@@ -369,7 +369,12 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
         await expand("lotus-m1-ring");
         await expand("assembly");
         await until(() => sidebar.evaluate(`!!(${row("band")})`) ? true : undefined, "Band component");
-        sidebar.evaluate(`(${row("band")}).click()`);
+        const menu = sidebar.evaluate(`JSON.parse((${row("band")}).dataset.vscodeContext)`) as Record<string, unknown>;
+        assert.equal(menu["sargaItem.open"], true);
+        assert.equal(menu["sargaItem.source"], true);
+        assert.equal(menu.sargaActionable, false);
+        assert.equal(menu["sargaItem.tests"], undefined);
+        await editor.commands.executeCommand("sarga.projectItem.open", menu);
         const detail = await until(() => webviewTabs().find(panel => panel.label === "band"), "Band details");
         assert.equal(detail.evaluate(`document.querySelector("h1").textContent`), "band");
         assert.equal(detail.evaluate(`Array.from(document.querySelectorAll("button")).some(button =>

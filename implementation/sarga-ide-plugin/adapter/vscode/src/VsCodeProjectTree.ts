@@ -1,4 +1,4 @@
-import { basename, resolve } from "node:path";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import * as vscode from "vscode";
 import { gameEntrySelections, inventorySections, ProjectTreeInventory } from "./ProjectTreeInventory";
 import type { InventoryEntry, InventorySection, NativeGameEntry } from "./ProjectTreeInventory";
@@ -9,6 +9,7 @@ import { buildItemTitle, BuildHierarchyKind, type BuildHierarchyItem, type Build
 import type { BuildMeasurementBinding, BuildMeasurementQuery } from "./BuildMeasurementProtocol";
 import { VsCodeMeasurementView } from "./VsCodeMeasurementView";
 import { VsCodeBuildHierarchyView } from "./VsCodeBuildHierarchyView";
+import { projectItemMenu, projectItemProblem, type ProjectItemCommand } from "./ProjectItemMenu";
 import { VsCodeProjectSidebar } from "./VsCodeProjectSidebar";
 
 type TreeKind = "gameTargets" | "gameEntry" | "project" | "module" | "target" | "section" | "entry" | "next" | "notice" | "projectStoryboards" | "projectArtefacts" | "storyboardBranch" | "projectPipelines" | "buildItem" | "measurement";
@@ -77,8 +78,9 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     constructor(private readonly source: Pick<VsCodeSourceFeatures, "onProjectChanged"> & Partial<Pick<VsCodeSourceFeatures, "onInventoryChanged">>,
         private readonly inventory: ProjectTreeInventory, private readonly outputs: ProjectOutputs) {}
 
-    bind(extensionUri?: vscode.Uri, openNewModule?: (workspace: WorkspaceRef, label: string) => Promise<void>): void {
-        const sidebar = extensionUri && new VsCodeProjectSidebar(extensionUri, this, openNewModule);
+    bind(extensionUri?: vscode.Uri, openNewModule?: (workspace: WorkspaceRef, label: string) => Promise<void>,
+        runItemAction?: (item: ProjectTreeItem, action: ProjectItemCommand) => Promise<void>): void {
+        const sidebar = extensionUri && new VsCodeProjectSidebar(extensionUri, this, openNewModule, runItemAction);
         this.sidebar = sidebar;
         if (sidebar) this.bindings.push(sidebar, sidebar.register());
         const inventory = this.source.onInventoryChanged?.(change => this.inventoryChanged(change));
@@ -108,7 +110,43 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         return item;
     }
 
+    itemActions(item: ProjectTreeItem): readonly ProjectItemCommand[] {
+        const project = this.projects.get(item.selection.root)?.change.project;
+        const { target, module } = item.selection;
+        const scope = project?.targets.filter(model => target ? sameTreeTarget(model.ref, target) : !module || model.ref.module === module);
+        return projectItemMenu(item, this.itemTarget(item), scope);
+    }
+
+    itemActionProblem(item: ProjectTreeItem, action: ProjectItemCommand): string | undefined {
+        return projectItemProblem(item, action, this.itemTarget(item));
+    }
+
+    itemTarget(item: ProjectTreeItem): TargetModel | undefined {
+        const project = this.projects.get(item.selection.root)?.change.project;
+        const { target, buildItem } = item.selection;
+        if (!project) return undefined;
+        if (target) return project.targets.find(model => sameTreeTarget(model.ref, target));
+        if (buildItem?.kind !== BuildHierarchyKind.Pipeline || !buildItem.source) return undefined;
+        const source = vscode.Uri.parse(buildItem.source).fsPath;
+        const owners = Object.entries(project.declaredModules ?? {}).flatMap(([module, uri]) => {
+            const base = vscode.Uri.parse(uri).fsPath;
+            const path = relative(base, source);
+            return isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`) ? [] : [{ module, size: base.length }];
+        }).sort((left, right) => right.size - left.size);
+        const preferred = project.targets.filter(({ ref }) => ref.module === owners[0]?.module);
+        return preferred.length === 1 ? preferred[0] : undefined;
+    }
+
+    itemPipeline(target: TargetRef, selector: string) {
+        return this.inventory.pipeline(target, selector);
+    }
+
     get activeRoot(): string | undefined { return this.selectedRoot; }
+
+    itemWorkspace(item: ProjectTreeItem): WorkspaceRef | undefined {
+        const current = this.activeWorkspace;
+        return current?.root === item.selection.root ? current : undefined;
+    }
 
     get activeWorkspace(): WorkspaceRef | undefined {
         return this.selectedRoot ? this.projects.get(this.selectedRoot)?.change.project?.workspace : undefined;

@@ -142,6 +142,7 @@ internal class IntellijMenuContext(
     suspend fun invoke(
         selection: IntellijActionAnchor,
         actionId: String,
+        accepts: ((IntellijActionCandidate) -> Boolean)? = null,
     ) {
         val first = checkNotNull(read(selection)) { "The Sarga selection changed. Open the menu again." }
         val offered =
@@ -149,7 +150,19 @@ internal class IntellijMenuContext(
                 "The selected Sarga action is no longer available."
             }
         val wholeProjectView = first.context.scope.wholeProjectView(offered, selection)
-        val candidates = if (wholeProjectView) emptyList() else offered.candidates
+        val candidates =
+            if (wholeProjectView) {
+                emptyList()
+            } else {
+                offered.candidates.filter {
+                    accepts?.invoke(
+                        it,
+                    ) != false
+                }
+            }
+        check(accepts == null || candidates.isNotEmpty() || offered.diagnostic != null) {
+            "Sarga did not offer this action for the exact selected entry."
+        }
         if (!wholeProjectView) offered.unavailable()?.let { error(it) }
         val choice =
             when (candidates.size) {
@@ -164,17 +177,7 @@ internal class IntellijMenuContext(
             } else {
                 checkNotNull(read(selection)) { "The Sarga selection changed. Open the menu again." }
             }
-        val applicable =
-            checkNotNull(current.context.actions.singleOrNull { it.id == actionId }) {
-                "The selected Sarga action is no longer available."
-            }
-        if (!wholeProjectView) applicable.unavailable()?.let { error(it) }
-        val selected = choice?.let { original -> applicable.candidates.singleOrNull { it.sameSelection(original) } }
-        check(current.context.scope == first.context.scope && (choice == null || selected != null)) {
-            "The Sarga selection changed. Open the menu again."
-        }
-        selected?.diagnostic?.let { error(it.description()) }
-        val invocation = IntellijContextualInvocation(current.context.scope, applicable, selected)
+        val invocation = checkedInvocation(first.context, current.context, actionId, wholeProjectView, choice, accepts)
         val ready =
             IntellijActionPreparation(requests).prepare(current.request, invocation, selection::stillCurrent) ?: return
         SargaWorkflowAction.dispatchContextual(project, selection, ready.action.id, ready.scope, ready.candidate)
@@ -256,3 +259,27 @@ private fun IntellijActionScope.wholeProjectView(
     (action.id == "results.project" || action.id == "storyboard.gallery" &&
         action.candidates.none { it.workflow?.presentationWorkspace != null }) &&
         resource != null && resource == workspace?.root && anchor.node?.target == null
+
+private fun checkedInvocation(
+    initial: IntellijActionContext,
+    current: IntellijActionContext,
+    actionId: String,
+    wholeProjectView: Boolean,
+    choice: IntellijActionCandidate?,
+    accepts: ((IntellijActionCandidate) -> Boolean)?,
+): IntellijContextualInvocation {
+    val applicable =
+        checkNotNull(current.actions.singleOrNull { it.id == actionId }) {
+            "The selected Sarga action is no longer available."
+        }
+    if (!wholeProjectView) applicable.unavailable()?.let { error(it) }
+    val selected =
+        choice?.let { original ->
+            applicable.candidates.singleOrNull { it.sameSelection(original) && accepts?.invoke(it) != false }
+        }
+    check(current.scope == initial.scope && (choice == null || selected != null)) {
+        "The Sarga selection changed. Open the menu again."
+    }
+    selected?.diagnostic?.let { error(it.description()) }
+    return IntellijContextualInvocation(current.scope, applicable, selected)
+}

@@ -40,6 +40,23 @@ export class ProjectTreeInventory {
         return this.requests.read<BuildMeasurementSet>("sarga/project/measurements", query);
     }
 
+    async pipeline(target: TargetRef, id: string): Promise<PipelineEntry | undefined> {
+        let cursor: string | undefined;
+        let revision: string | undefined;
+        const seen = new Set<string>();
+        do {
+            const page = await this.requests.read<Page<PipelineEntry>>("sarga/pipelines/list", { target, cursor });
+            if (revision !== undefined && revision !== page.revision) throw new Error("The pipeline catalogue changed. Open the selected item again.");
+            revision = page.revision;
+            const entry = page.items.find(item => item.id === id);
+            if (entry) return entry;
+            cursor = page.next ?? undefined;
+            if (cursor && seen.has(cursor)) throw new Error("The Sarga pipeline catalogue repeated a page.");
+            if (cursor) seen.add(cursor);
+        } while (cursor);
+        return undefined;
+    }
+
     async gameEntries(target: TargetRef, token: CancellationToken): Promise<readonly NativeGameEntry[]> {
         return gameEntrySelections(await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target, token));
     }

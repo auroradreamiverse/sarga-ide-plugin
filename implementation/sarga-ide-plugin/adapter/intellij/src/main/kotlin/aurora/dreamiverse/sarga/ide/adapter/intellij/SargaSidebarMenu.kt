@@ -1,0 +1,471 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementBinding
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.ui.components.JBLabel
+import com.intellij.util.ui.JBUI
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.swing.BoxLayout
+import javax.swing.Icon
+import javax.swing.JPanel
+
+/** The Sarga tool window uses direct menu actions for the exact selected tree row. */
+internal class SargaSidebarMenu : DefaultActionGroup() {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+    override fun getChildren(event: AnActionEvent?): Array<AnAction> {
+        val project = event?.project
+        val node = event?.getData(inventoryNodeKey)
+        if (project == null || node == null) return AnAction.EMPTY_ARRAY
+        val actions = SidebarEligibility.actionsFor(node, itemTarget(node))
+        return if (actions.isEmpty()) {
+            SargaContextMenu().getChildren(event)
+        } else {
+            actions.map { ItemAction(project, node, it) }.toTypedArray()
+        }
+    }
+
+    private class ItemAction(
+        private val project: Project,
+        private val node: IntellijInventoryNode,
+        private val action: SidebarAction,
+    ) : AnAction(action.title, null, action.icon) {
+        override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+        override fun update(event: AnActionEvent) {
+            val problem = SidebarEligibility.problem(node, itemTarget(node), action)
+            event.presentation.description = problem
+            event.presentation.isEnabled =
+                problem == null &&
+                project.service<IntellijAdapter>().snapshots().any { it.workspace == node.project.workspace }
+        }
+
+        override fun actionPerformed(event: AnActionEvent) {
+            project.service<IntellijRequests>().action { IntellijSidebarActions(project).perform(node, action) }
+        }
+    }
+}
+
+private enum class SidebarAction(
+    val title: String,
+    val icon: Icon,
+    val capability: String? = null,
+) {
+    OPEN("Open", AllIcons.Actions.MenuOpen),
+    SOURCE("Open Source", AllIcons.FileTypes.Any_type),
+    BUILD("Build", AllIcons.Actions.BuildLoadChanges, "build.actions.list"),
+    RUN("Run", AllIcons.Actions.Execute, "run.plan"),
+    DEBUG("Debug", AllIcons.Actions.StartDebugger, "debug.launch"),
+    RUN_GAME("Run Game", AllIcons.Actions.Execute, "run.plan"),
+    DEBUG_GAME("Debug Game", AllIcons.Actions.StartDebugger, "debug.launch"),
+    ARTEFACTS("View Artefacts", AllIcons.Nodes.Artifact, "receipts.list"),
+    TESTS("Run Tests", AllIcons.RunConfigurations.TestState.Run, "tests.discover"),
+}
+
+private object SidebarEligibility {
+    fun problem(
+        node: IntellijInventoryNode,
+        target: TargetModel?,
+        action: SidebarAction,
+    ): String? {
+        val binding = node.measurement?.binding
+        val override = binding != null && !isDeclaredMeasurement(binding)
+        if (override && action in setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG)) {
+            return "This Sarga action does not admit a measurement override."
+        }
+        val fallback = action in setOf(SidebarAction.BUILD, SidebarAction.TESTS) && target?.exposes("gradle") == true
+        return action.capability?.takeUnless { fallback }?.let {
+            target
+                ?.capabilities
+                ?.unavailable
+                ?.get(it)
+                ?.message
+        }
+    }
+
+    fun actionsFor(
+        node: IntellijInventoryNode,
+        target: TargetModel?,
+    ): List<SidebarAction> {
+        val entry = node.entry?.selection
+        val game = target?.gameTarget != null && node.entry == null && node.section == null
+        return when {
+            entry is IntellijInventorySelection.Test -> {
+                listOf(SidebarAction.TESTS)
+            }
+
+            entry is IntellijInventorySelection.GameEntry || game -> {
+                gameActions(
+                    entry as? IntellijInventorySelection.GameEntry,
+                    target,
+                )
+            }
+
+            node.hierarchy != null || node.measurement != null -> {
+                buildItemActions(node, target)
+            }
+
+            else -> {
+                testScope(node, target)
+            }
+        }
+    }
+
+    private fun gameActions(
+        entry: IntellijInventorySelection.GameEntry?,
+        target: TargetModel?,
+    ): List<SidebarAction> {
+        val launchable = entry?.actions?.isNotEmpty() ?: (target?.gameTarget?.target?.role != "content")
+        val owner = entry == null && target != null
+        return listOfNotNull(
+            SidebarAction.OPEN,
+            SidebarAction.SOURCE.takeIf { owner },
+            SidebarAction.BUILD.takeIf { owner },
+            SidebarAction.RUN_GAME.takeIf { launchable && target.exposes("run.plan") },
+            SidebarAction.DEBUG_GAME.takeIf { launchable && target.exposes("debug.launch") },
+            SidebarAction.ARTEFACTS.takeIf { target.exposes("receipts.list") },
+            SidebarAction.TESTS.takeIf { owner && target.exposes("tests.discover") },
+        )
+    }
+
+    private fun buildItemActions(
+        node: IntellijInventoryNode,
+        target: TargetModel?,
+    ): List<SidebarAction> {
+        val item = node.hierarchy?.item
+        val pipeline = item?.kind == BuildHierarchyKind.PIPELINE
+        val scopedPipeline = pipeline && target != null
+        val source = node.measurement != null || item?.source != null || item?.sourceType != null
+        val build = target.exposes("build.actions.list") || target.exposes("gradle")
+        return listOfNotNull(
+            SidebarAction.OPEN,
+            SidebarAction.SOURCE.takeIf { source },
+            SidebarAction.BUILD.takeIf { build },
+            SidebarAction.RUN.takeIf { scopedPipeline || target.exposes("run.plan") },
+            SidebarAction.DEBUG.takeIf { !pipeline && target.exposes("debug.launch") },
+            SidebarAction.ARTEFACTS.takeIf { scopedPipeline || target.exposes("receipts.list") },
+        )
+    }
+
+    private fun testScope(
+        node: IntellijInventoryNode,
+        target: TargetModel?,
+    ): List<SidebarAction> {
+        val eligible =
+            if (node.target != null) {
+                target.exposes("tests.discover") || target?.kind == "TEST"
+            } else {
+                node.project.targets.any { model ->
+                    (node.module == null || model.ref.module == node.module) &&
+                        ("tests.discover" in model.capabilities.available || model.kind == "TEST")
+                }
+            }
+        return if (eligible && node.entry == null) listOf(SidebarAction.TESTS) else emptyList()
+    }
+
+    private fun TargetModel?.exposes(capability: String): Boolean =
+        this?.capabilities?.let { capability in it.available || capability in it.unavailable } == true
+}
+
+private class IntellijSidebarActions(
+    private val project: Project,
+) {
+    private val requests = project.service<IntellijRequests>()
+    private val adapter = project.service<IntellijAdapter>()
+
+    suspend fun perform(
+        node: IntellijInventoryNode,
+        action: SidebarAction,
+    ) {
+        check(
+            adapter.snapshots().any { it.workspace == node.project.workspace },
+        ) { "Select the current Sarga project." }
+        val target = itemTarget(node)
+        val entry = node.entry?.selection as? IntellijInventorySelection.GameEntry
+        if (action == SidebarAction.TESTS) {
+            val test = node.entry?.selection as? IntellijInventorySelection.Test
+            val id =
+                when (test?.suite) {
+                    true -> "test.run-suite"
+                    false -> "test.run-case"
+                    null -> "test.run"
+                }
+            project.service<IntellijMenuContext>().invoke(IntellijActionAnchor(null, node, node.project.workspace), id)
+            return
+        }
+        when (action) {
+            SidebarAction.OPEN -> {
+                open(node, target)
+            }
+
+            SidebarAction.SOURCE -> {
+                openSource(node, target)
+            }
+
+            else -> {
+                checkNotNull(target) { "The selected build item has no exact owning target." }
+                SidebarEligibility.problem(node, target, action)?.let { error(it) }
+                if (target.gameTarget != null || entry != null) {
+                    game(node, target, entry, action)
+                } else {
+                    execute(node, target, action)
+                }
+            }
+        }
+    }
+
+    private suspend fun open(
+        node: IntellijInventoryNode,
+        target: TargetModel?,
+    ) {
+        val workspace = node.project.workspace
+        val entry = node.entry?.selection as? IntellijInventorySelection.GameEntry
+        if (entry != null) {
+            withContext(Dispatchers.EDT) { showEntry(entry) }
+            return
+        }
+        node.measurement?.let {
+            openBuildMeasurement(project, adapter, it)
+            return
+        }
+        val branch =
+            node.hierarchy ?: target?.gameTarget?.let {
+                val hierarchy = requests.read { server -> server.buildHierarchy(workspace) }
+                val model =
+                    hierarchy.items.singleOrNull { item ->
+                        item.kind == BuildHierarchyKind.GAME_TARGET &&
+                            item.selector == it.target.targetId
+                    }
+                model?.let { item -> IntellijBuildBranch(item, hierarchy.items.associateBy { value -> value.id }) }
+            }
+        if (branch != null) withContext(Dispatchers.EDT) { openBuildHierarchyItem(project, workspace, branch) }
+    }
+
+    private fun showEntry(entry: IntellijInventorySelection.GameEntry) {
+        val title = entry.id.substringAfterLast(':')
+        val panel =
+            JPanel().apply {
+                layout = BoxLayout(this, BoxLayout.Y_AXIS)
+                border = JBUI.Borders.empty(16)
+                add(JBLabel(entry.id))
+                entry.actions.forEach { action ->
+                    add(
+                        moduleField(
+                            action.variant,
+                            JBLabel(
+                                listOf(action.native?.role, action.platform, action.architecture)
+                                    .filterNotNull()
+                                    .joinToString(" · "),
+                            ),
+                        ),
+                    )
+                }
+            }
+        FileEditorManager.getInstance(project).openFile(SargaEditorFile(title, panel, null), true)
+    }
+
+    private suspend fun openSource(
+        node: IntellijInventoryNode,
+        target: TargetModel?,
+    ) {
+        val path =
+            node.measurement?.let { selection ->
+                selection.binding?.variant?.let(Path::of)
+                    ?: Path.of(selection.query.workspace.root).resolve(selection.query.input)
+            } ?: if (node.hierarchy == null && target?.gameTarget != null) {
+                Path.of(node.project.workspace.root).resolve("sarga.project.json")
+            } else {
+                authoredFile(node, target)
+            }
+        withContext(Dispatchers.EDT) {
+            val source =
+                checkNotNull(VfsUtil.findFile(path, true)) { "The registered Sarga source could not be located." }
+            FileEditorManager.getInstance(project).openFile(source, true)
+        }
+    }
+
+    private suspend fun game(
+        node: IntellijInventoryNode,
+        target: TargetModel,
+        entry: IntellijInventorySelection.GameEntry?,
+        action: SidebarAction,
+    ) {
+        if (entry != null && action == SidebarAction.ARTEFACTS) {
+            val receipts = readScopedArtefacts(requests, ArtefactQuery(target.ref, null, null, null))
+            project.service<IntellijScopedResults>().present(
+                "Artefacts for ${entry.id}",
+                receipts.filter {
+                    entry.id in
+                        it.ref.launch
+                            ?.entries
+                            .orEmpty()
+                },
+            )
+            return
+        }
+        val actionId =
+            when (action) {
+                SidebarAction.BUILD -> "game.build"
+                SidebarAction.RUN_GAME -> "game.run"
+                SidebarAction.DEBUG_GAME -> "game.debug"
+                SidebarAction.ARTEFACTS -> "game.results"
+                SidebarAction.TESTS -> "test.run"
+                else -> return
+            }
+        val checkEntry: ((IntellijActionCandidate) -> Boolean)? =
+            entry?.takeUnless { action == SidebarAction.ARTEFACTS }?.let {
+                { candidate ->
+                    candidate.entryId == it.id &&
+                        it.actions.any { build ->
+                            candidate.buildAction?.id == build.id && candidate.buildAction.variant == build.variant &&
+                                candidate.buildAction.inputRevision == build.inputRevision
+                        }
+                }
+            }
+        val anchor =
+            IntellijActionAnchor(
+                null,
+                node,
+                target.ref.workspace,
+                sidebarSubject = IntellijActionSubject(target = target.ref),
+            )
+        project.service<IntellijMenuContext>().invoke(anchor, actionId, checkEntry)
+    }
+
+    private suspend fun execute(
+        node: IntellijInventoryNode,
+        target: TargetModel,
+        action: SidebarAction,
+    ) {
+        val buildItem = node.hierarchy?.item
+        val menu = project.service<IntellijMenuContext>()
+        val workspace = target.ref.workspace
+        val stage = node.hierarchy?.placement
+        if (action == SidebarAction.ARTEFACTS && stage != null) {
+            val receipts =
+                readScopedArtefacts(requests, ArtefactQuery(target.ref, null, null, null, stageId = stage.stage.id))
+            project.service<IntellijScopedResults>().present(
+                "Artefacts for ${stage.stage.id}",
+                receipts.filter {
+                    it.metadata["pipelineRef"] == stage.pipeline.selector &&
+                        it.metadata["stageId"] == stage.stage.id
+                },
+            )
+        } else if (action == SidebarAction.BUILD) {
+            menu.invoke(
+                IntellijActionAnchor(
+                    null,
+                    node,
+                    workspace,
+                    sidebarSubject = IntellijActionSubject(target = target.ref),
+                ),
+                "build.target",
+            )
+        } else if (buildItem?.kind == BuildHierarchyKind.PIPELINE) {
+            pipeline(node, target, buildItem.selector, action)
+        } else {
+            val subject = IntellijActionSubject(resource = authoredFile(node, target).toUri())
+            val anchor = IntellijActionAnchor(null, node, workspace, sidebarSubject = subject)
+            when (action) {
+                SidebarAction.ARTEFACTS -> {
+                    menu.invoke(anchor, "results.source")
+                }
+
+                SidebarAction.RUN -> {
+                    menu.invoke(anchor, "source.run-declared-operation") {
+                        it.sourceEntry?.selector ==
+                            buildItem?.selector
+                    }
+                }
+
+                SidebarAction.DEBUG -> {
+                    menu.invoke(anchor, "source.debug-entry") {
+                        it.sourceEntry?.selector ==
+                            buildItem?.selector
+                    }
+                }
+
+                else -> {
+                    Unit
+                }
+            }
+        }
+    }
+
+    private suspend fun pipeline(
+        node: IntellijInventoryNode,
+        target: TargetModel,
+        selector: String,
+        action: SidebarAction,
+    ) {
+        val reader = IntellijProjectInventory(requests, project.service())
+        val registration = checkNotNull(reader.pipeline(target.ref, selector))
+        val source = checkNotNull(registration.ref)
+        val request = PipelineRequest(target.ref, source, null, emptyList(), null, null, registration)
+        val subject =
+            IntellijActionSubject(workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(request)))
+        val anchor = IntellijActionAnchor(null, node, target.ref.workspace, sidebarSubject = subject)
+        val actionId = if (action == SidebarAction.ARTEFACTS) "pipeline.results" else "pipeline.run"
+        project.service<IntellijMenuContext>().invoke(anchor, actionId)
+    }
+}
+
+private fun itemTarget(node: IntellijInventoryNode): TargetModel? {
+    val project = node.project
+    val target = node.target
+    if (target != null) return project.targets.singleOrNull { it.ref == target }
+    val source =
+        node.hierarchy
+            ?.item
+            ?.source
+            ?.let(Path::of)
+    val owner =
+        source?.let { path ->
+            project.declaredModules.entries
+                .filter { (_, directory) -> path.startsWith(Path.of(directory)) }
+                .maxByOrNull { (_, directory) -> Path.of(directory).nameCount }
+                ?.key
+        }
+    return project.targets.singleOrNull { it.ref.module == owner }
+}
+
+private fun authoredFile(
+    node: IntellijInventoryNode,
+    target: TargetModel?,
+): Path {
+    val item = node.hierarchy?.item
+    item?.source?.let { return Path.of(it) }
+    val name = checkNotNull(item?.sourceType) { "Sarga did not expose a source for the selected item." }
+    val parts = name.split('.')
+    val sources = target?.sources.orEmpty()
+    val candidates =
+        sources
+            .flatMap { root ->
+                parts.indices.map { offset ->
+                    Path.of(root).resolve((parts.drop(offset).dropLast(1) + "${parts.last()}.sarga").joinToString("/"))
+                }
+            }.distinct()
+    return checkNotNull(candidates.firstOrNull { Files.isRegularFile(it) && it.toRealPath() == it }) {
+        "The registered Sarga source could not be located."
+    }
+}
+
+private fun isDeclaredMeasurement(binding: BuildMeasurementBinding): Boolean =
+    Path.of(binding.variant) == Path.of(binding.query.workspace.root).resolve(binding.query.input)

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { SidebarContext, SidebarEvent, SidebarRow, SidebarUpdate } from "./ProjectSidebarProtocol";
+import { projectItemCommands, type ProjectItemCommand } from "./ProjectItemMenu";
 import { escapeHtml } from "./ReadOnlyViews";
 import type { WorkspaceRef } from "./SargaProtocol";
 import type { ProjectTreeItem, VsCodeProjectTree } from "./VsCodeProjectTree";
@@ -17,7 +18,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
     private revealed?: { path: readonly string[]; select: boolean };
 
     constructor(private readonly extension: vscode.Uri, private readonly tree: VsCodeProjectTree,
-        private readonly openNewModule?: (workspace: WorkspaceRef, label: string) => Promise<void>) {}
+        private readonly openNewModule?: (workspace: WorkspaceRef, label: string) => Promise<void>,
+        private readonly runItemAction?: (item: ProjectTreeItem, action: ProjectItemCommand) => Promise<void>) {}
 
     register(): vscode.Disposable {
         const subscriptions = [
@@ -32,8 +34,12 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
             vscode.commands.registerCommand("sarga.collapseProjectTree", () => this.post({ type: "collapse", revision: this.revision })),
             vscode.commands.registerCommand("sarga.projectViewActions", (context: SidebarContext) => {
                 const item = this.item(context?.sargaRevision, context?.sargaRow);
-                if (item && actionable(item)) return vscode.commands.executeCommand("sarga.resourceActions", item);
+                if (item && actionable(item) && !this.tree.itemActions(item).length) {
+                    return vscode.commands.executeCommand("sarga.resourceActions", item);
+                }
             }),
+            ...projectItemCommands.map(action => vscode.commands.registerCommand(`sarga.projectItem.${action}`,
+                (context: SidebarContext) => this.invokeItemAction(context, action))),
         ];
         return { dispose: () => subscriptions.forEach(subscription => subscription.dispose()) };
     }
@@ -87,7 +93,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
         if (revision !== this.revision) return;
         if (project?.id) this.rows.set(project.id, project);
         this.post({ type: "project", revision, root, choices: this.tree.choices(), rows: this.describe(rows), project: project?.id,
-            canAddModule: !!this.openNewModule && !!this.tree.activeWorkspace });
+            canAddModule: !!this.openNewModule && !!this.tree.activeWorkspace,
+            projectActions: project && this.tree.itemActions(project) });
         const reveal = this.revealed;
         if (reveal?.path[0] && this.rows.has(reveal.path[0])) this.post({ type: "reveal", revision, ...reveal });
         this.revealed = undefined;
@@ -136,6 +143,18 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
         }
     }
 
+    private async invokeItemAction(context: SidebarContext, action: ProjectItemCommand): Promise<void> {
+        const item = this.item(context?.sargaRevision, context?.sargaRow);
+        if (!item || !this.tree.itemActions(item).includes(action)) return;
+        try {
+            const problem = this.tree.itemActionProblem(item, action);
+            if (problem) throw new Error(problem);
+            await this.runItemAction?.(item, action);
+        } catch (failure) {
+            await vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure));
+        }
+    }
+
     private invalidate(item: ProjectTreeItem): void {
         const id = item.id;
         if (!id || this.item(this.revision, id) !== item) return;
@@ -157,17 +176,23 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
         const rows = items.flatMap(item => {
             if (!item.id) return [];
             this.rows.set(item.id, item);
+            const actions = this.tree.itemActions(item);
+            const blocked = actions.map(action => [action, this.tree.itemActionProblem(item, action)] as const)
+                .filter(row => !!row[1]);
+            const tooltip = [item.tooltip, ...new Set(blocked.map(row => row[1]))].filter(Boolean).join("\n");
             return [{
                 id: item.id,
                 label: typeof item.label === "string" ? item.label : item.label?.label ?? "",
                 description: typeof item.description === "string" ? item.description : undefined,
-                tooltip: typeof item.tooltip === "string" ? item.tooltip : undefined,
+                tooltip: tooltip || undefined,
                 icon: item.iconPath instanceof vscode.ThemeIcon ? item.iconPath.id : undefined,
                 expandable: item.collapsibleState !== vscode.TreeItemCollapsibleState.None,
                 paged: item.kind === "next",
                 expanded: item.collapsibleState === vscode.TreeItemCollapsibleState.Expanded,
                 openable: !!item.command,
                 actionable: actionable(item),
+                actions,
+                blockedActions: blocked.map(row => row[0]),
             }];
         });
         if (parent) this.children.set(parent, new Set(rows.map(row => row.id)));

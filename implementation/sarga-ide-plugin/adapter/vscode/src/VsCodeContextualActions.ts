@@ -54,8 +54,14 @@ export class VsCodeContextualActions implements vscode.Disposable {
         this.active?.cancel();
     }
 
-    openSelection(selection: ActionContextSelection): Promise<void> {
-        return this.open(undefined, "workflow", selection);
+    openSelection(selection: ActionContextSelection, actionId?: string,
+        accepts?: (candidate: ContextualActionCandidate) => boolean): Promise<void> {
+        return this.open(undefined, "workflow", selection, actionId, accepts);
+    }
+
+    async openTreeScope(item: ProjectTreeItem, actionId: string): Promise<void> {
+        const selection = await this.treeSelection(item);
+        if (selection) await this.openSelection(selection, actionId);
     }
 
     private async openPipelineSource(location: unknown): Promise<void> {
@@ -72,7 +78,8 @@ export class VsCodeContextualActions implements vscode.Disposable {
     }
 
     private async open(location: unknown, origin: "editor" | "resource" | "debug" | "operation" | "workflow",
-        selection?: ActionContextSelection): Promise<void> {
+        selection?: ActionContextSelection, actionId?: string,
+        accepts?: (candidate: ContextualActionCandidate) => boolean): Promise<void> {
         if (origin === "resource" && !(location instanceof ProjectTreeItem) && !(location instanceof vscode.Uri)) return;
         this.active?.cancel();
         const cancellation = new vscode.CancellationTokenSource();
@@ -108,7 +115,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
                 selected = await this.selection(location, uri, captured);
             }
             if (!selected || !unchanged() || cancellation.token.isCancellationRequested) return;
-            dispatch = await this.choose(selected, cancellation.token, unchanged);
+            dispatch = await this.choose(selected, cancellation.token, unchanged, actionId, accepts);
         } catch (failure) {
             if (!cancellation.token.isCancellationRequested) throw failure;
         } finally {
@@ -146,20 +153,29 @@ export class VsCodeContextualActions implements vscode.Disposable {
     }
 
     private async choose(selection: ActionContextSelection, token: vscode.CancellationToken,
-        unchanged: () => boolean): Promise<(() => Promise<void>) | undefined> {
+        unchanged: () => boolean, actionId?: string,
+        accepts?: (candidate: ContextualActionCandidate) => boolean): Promise<(() => Promise<void>) | undefined> {
         const initial = await this.read(selection, token);
         if (token.isCancellationRequested || !unchanged()) return;
-        const applicable = initial.actions.filter(action => action.id === resolveDependenciesAction || this.handlers.has(action.id));
+        const applicable = initial.actions.filter(action => (!actionId || action.id === actionId) &&
+            (action.id === resolveDependenciesAction || this.handlers.has(action.id)));
         if (!applicable.length) {
-            void vscode.window.showInformationMessage("No Sarga actions apply to this selection.");
+            void vscode.window.showInformationMessage(actionId
+                ? "This Sarga action is unavailable for the selected item."
+                : "No Sarga actions apply to this selection.");
             return;
         }
-        const selected = await vscode.window.showQuickPick(applicable.map(action => ({
-            ...choiceLabel(action.label, action.diagnostic), action,
-        })), { title: "Sarga Actions", matchOnDetail: true }, token);
+        const choices = applicable.map(action => ({ ...choiceLabel(action.label, action.diagnostic), action }));
+        const selected = actionId ? choices[0]
+            : await vscode.window.showQuickPick(choices, { title: "Sarga Actions", matchOnDetail: true }, token);
         if (!selected) return;
 
-        const options = candidatesAtScope(selected.action, initial.scope, selection.subject);
+        const candidates = candidatesAtScope(selected.action, initial.scope, selection.subject);
+        const options = accepts ? candidates.filter(accepts) : candidates;
+        if (accepts && !options.length && !selected.action.diagnostic) {
+            void vscode.window.showInformationMessage("Sarga did not offer this action for the exact selected entry.");
+            return;
+        }
         if (isSourceEditorAction(selected.action.id) && !options.length && !selected.action.diagnostic) {
             void vscode.window.showInformationMessage("Select the active Sarga target for this document before using its editing actions.");
             return;

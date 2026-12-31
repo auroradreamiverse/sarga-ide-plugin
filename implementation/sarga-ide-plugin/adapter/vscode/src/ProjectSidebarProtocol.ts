@@ -1,3 +1,5 @@
+import type { ProjectItemCommand } from "./ProjectItemMenu";
+
 export interface SidebarRow {
     readonly id: string;
     readonly label: string;
@@ -9,6 +11,8 @@ export interface SidebarRow {
     readonly expanded: boolean;
     readonly openable: boolean;
     readonly actionable: boolean;
+    readonly actions: readonly ProjectItemCommand[];
+    readonly blockedActions?: readonly ProjectItemCommand[];
 }
 
 export type SidebarEvent =
@@ -32,6 +36,7 @@ export type SidebarUpdate =
         readonly rows: readonly SidebarRow[];
         readonly project?: string;
         readonly canAddModule: boolean;
+        readonly projectActions?: readonly ProjectItemCommand[];
     }
     | { readonly type: "children"; readonly revision: number; readonly id: string; readonly rows: readonly SidebarRow[] }
     | { readonly type: "choices"; readonly revision: number; readonly choices: readonly SidebarProjectChoice[] }

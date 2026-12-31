@@ -33,7 +33,6 @@ internal class IntellijBuildBranch(
             DefaultMutableTreeNode(
                 parent.copy(
                     title = measurementName(input),
-                    hierarchy = null,
                     measurement = measurement(parent.project.workspace, input),
                 ),
             )

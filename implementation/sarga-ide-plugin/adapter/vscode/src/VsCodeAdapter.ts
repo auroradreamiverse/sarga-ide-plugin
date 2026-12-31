@@ -4,6 +4,7 @@ import { VsCodeScaffoldProjectForm } from "./VsCodeScaffoldProjectForm";
 import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 import { VsCodeSourceActions } from "./VsCodeSourceActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
+import { VsCodeProjectItemActions } from "./VsCodeProjectItemActions";
 import { SargaRequests } from "./SargaRequests";
 import { VsCodeRunDebugViews } from "./VsCodeRunDebugViews";
 import { VsCodeCreativeViews } from "./VsCodeCreativeViews";
@@ -71,7 +72,9 @@ export class VsCodeAdapter {
 
     async activate(): Promise<void> {
         this.bindings.push(this.tree, this.testing, this.newProject, this.newProject.bind(), this.newModule);
-        this.tree.bind(this.context.extensionUri, (workspace, label) => this.newModule.open(workspace, label));
+        const itemActions = new VsCodeProjectItemActions(this.tree, this.contextual, this.views, this.targetDetails, this.creative);
+        this.tree.bind(this.context.extensionUri, (workspace, label) => this.newModule.open(workspace, label),
+            (item, action) => itemActions.open(item, action));
         await this.source.start();
         this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
             ...this.creative.bind(selection => this.contextual.openSelection(selection)),

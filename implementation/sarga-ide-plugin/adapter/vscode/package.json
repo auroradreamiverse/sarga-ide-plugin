@@ -53,6 +53,15 @@
       { "command": "sarga.openStoryboardSource", "title": "Open This Storyboard", "category": "Sarga" },
       { "command": "sarga.resourceActions", "title": "Actions" },
       { "command": "sarga.projectViewActions", "title": "Actions" },
+      { "command": "sarga.projectItem.open", "title": "Open", "icon": "$(go-to-file)", "enablement": "!sargaBlocked.open" },
+      { "command": "sarga.projectItem.source", "title": "Open Source", "icon": "$(file-code)", "enablement": "!sargaBlocked.source" },
+      { "command": "sarga.projectItem.build", "title": "Build", "icon": "$(tools)", "enablement": "!sargaBlocked.build" },
+      { "command": "sarga.projectItem.run", "title": "Run", "icon": "$(play)", "enablement": "!sargaBlocked.run" },
+      { "command": "sarga.projectItem.debug", "title": "Debug", "icon": "$(debug-start)", "enablement": "!sargaBlocked.debug" },
+      { "command": "sarga.projectItem.runGame", "title": "Run Game", "icon": "$(play)", "enablement": "!sargaBlocked.runGame" },
+      { "command": "sarga.projectItem.debugGame", "title": "Debug Game", "icon": "$(debug-start)", "enablement": "!sargaBlocked.debugGame" },
+      { "command": "sarga.projectItem.artefacts", "title": "View Artefacts", "icon": "$(package)", "enablement": "!sargaBlocked.artefacts" },
+      { "command": "sarga.projectItem.tests", "title": "Run Tests", "icon": "$(beaker)", "enablement": "!sargaBlocked.tests" },
       { "command": "sarga.collapseProjectTree", "title": "Collapse All", "icon": "$(collapse-all)" },
       { "command": "sarga.debugActions", "title": "Sarga Actions", "icon": "$(list-selection)" },
       { "command": "sarga.operationActions", "title": "Active Operations", "category": "Sarga" },
@@ -106,6 +115,15 @@
       "commandPalette": [
         { "command": "sarga.resourceActions", "when": "false" },
         { "command": "sarga.projectViewActions", "when": "false" },
+        { "command": "sarga.projectItem.open", "when": "false" },
+        { "command": "sarga.projectItem.source", "when": "false" },
+        { "command": "sarga.projectItem.build", "when": "false" },
+        { "command": "sarga.projectItem.run", "when": "false" },
+        { "command": "sarga.projectItem.debug", "when": "false" },
+        { "command": "sarga.projectItem.runGame", "when": "false" },
+        { "command": "sarga.projectItem.debugGame", "when": "false" },
+        { "command": "sarga.projectItem.artefacts", "when": "false" },
+        { "command": "sarga.projectItem.tests", "when": "false" },
         { "command": "sarga.collapseProjectTree", "when": "false" },
         { "command": "sarga.debugActions", "when": "false" }
       ],
@@ -121,7 +139,16 @@
         { "command": "sarga.debugActions", "when": "debugType == sarga", "group": "navigation" }
       ],
       "webview/context": [
-        { "command": "sarga.projectViewActions", "when": "webviewId == sarga.projects && sargaActionable", "group": "sarga@1" }
+        { "command": "sarga.projectViewActions", "when": "webviewId == sarga.projects && sargaActionable", "group": "sarga@1" },
+        { "command": "sarga.projectItem.open", "when": "webviewId == sarga.projects && sargaItem.open", "group": "sarga@1" },
+        { "command": "sarga.projectItem.source", "when": "webviewId == sarga.projects && sargaItem.source", "group": "sarga@2" },
+        { "command": "sarga.projectItem.build", "when": "webviewId == sarga.projects && sargaItem.build", "group": "sarga@3" },
+        { "command": "sarga.projectItem.run", "when": "webviewId == sarga.projects && sargaItem.run", "group": "sarga@4" },
+        { "command": "sarga.projectItem.debug", "when": "webviewId == sarga.projects && sargaItem.debug", "group": "sarga@5" },
+        { "command": "sarga.projectItem.runGame", "when": "webviewId == sarga.projects && sargaItem.runGame", "group": "sarga@6" },
+        { "command": "sarga.projectItem.debugGame", "when": "webviewId == sarga.projects && sargaItem.debugGame", "group": "sarga@7" },
+        { "command": "sarga.projectItem.artefacts", "when": "webviewId == sarga.projects && sargaItem.artefacts", "group": "sarga@8" },
+        { "command": "sarga.projectItem.tests", "when": "webviewId == sarga.projects && sargaItem.tests", "group": "sarga@9" }
       ],
       "explorer/context": [
         { "submenu": "sarga.resourceContext", "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /^\\.sarga$/i || resourceFilename =~ /^(sarga\\.(project|build|run)\\.json|gradle\\.properties|(build|settings)\\.gradle(\\.kts)?)$/)", "group": "sarga@1" },

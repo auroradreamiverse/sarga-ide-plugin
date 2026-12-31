@@ -1,5 +1,10 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -12,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import java.awt.event.MouseEvent
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.tree.DefaultMutableTreeNode
@@ -33,20 +37,20 @@ internal class IntellijBuildHierarchyViewTest : IntellijSdkPlatformTestCase() {
             val packageNode = openBranch(tree, "beacon-package", pipeline)
             val assembly = openBranch(tree, "beacon-course", packageNode)
             await { findNode(tree, "beacon-prop", assembly) != null }
-            val bounds = checkNotNull(tree.getPathBounds(TreePath(assembly.path)))
-            tree.dispatchEvent(
-                MouseEvent(
-                    tree,
-                    MouseEvent.MOUSE_CLICKED,
-                    0,
-                    0,
-                    bounds.x + 5,
-                    bounds.y + 3,
-                    1,
-                    false,
-                    MouseEvent.BUTTON1,
-                ),
-            )
+            val context =
+                SimpleDataContext
+                    .builder()
+                    .add(CommonDataKeys.PROJECT, project)
+                    .add(inventoryNodeKey, assembly.userObject as IntellijInventoryNode)
+                    .build()
+            val event = AnActionEvent.createFromDataContext(ActionPlaces.TOOLWINDOW_POPUP, null, context)
+            val group = ActionManager.getInstance().getAction("Sarga.SidebarActions") as SargaSidebarMenu
+            val actions = group.getChildren(event)
+            assertEquals(listOf("Open"), actions.map { it.templatePresentation.text })
+            actions.single().actionPerformed(event)
+            await {
+                editor.selectedFiles.filterIsInstance<SargaEditorFile>().any { it.view is IntellijBuildHierarchyView }
+            }
             val file = editor.selectedFiles.filterIsInstance<SargaEditorFile>().single()
             val view = file.view as IntellijBuildHierarchyView
             assertTrue(labels(view).contains(":assemblies:beacon-course:main"))

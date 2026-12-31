@@ -97,6 +97,14 @@ internal class IntellijProjectInventory(
 ) {
     suspend fun hierarchy(workspace: WorkspaceRef) = requests.read { it.buildHierarchy(workspace) }
 
+    suspend fun pipeline(
+        target: TargetRef,
+        id: String,
+    ): PipelineEntry? =
+        pages { cursor ->
+            requests.query<Page<PipelineEntry>>(BoardList(target, cursor), SargaWorkflowServer::listedPipelines)
+        }.singleOrNull { it.id == id }
+
     suspend fun gameEntries(target: TargetRef): List<IntellijInventoryEntry> =
         gameEntrySelections(requests.read { it.buildActions(target) })
 

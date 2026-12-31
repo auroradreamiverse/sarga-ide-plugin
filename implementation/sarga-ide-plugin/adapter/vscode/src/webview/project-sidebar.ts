@@ -80,9 +80,12 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
         return element;
     }
 
-    function context(element: HTMLElement, id: string | undefined, actionable: boolean): void {
-        const value: ProjectSidebarContext = { sargaRow: id, sargaRevision: revision, sargaActionable: actionable };
-        element.dataset.vscodeContext = JSON.stringify({ ...value, preventDefaultContextMenuItems: true });
+    function context(element: HTMLElement, id: string | undefined, actionable: boolean,
+        actions: readonly string[] = [], blocked: readonly string[] = []): void {
+        const value: ProjectSidebarContext = { sargaRow: id, sargaRevision: revision, sargaActionable: actionable && !actions.length };
+        const items = Object.fromEntries(actions.map(action => [`sargaItem.${action}`, true]));
+        const unavailable = Object.fromEntries(blocked.map(action => [`sargaBlocked.${action}`, true]));
+        element.dataset.vscodeContext = JSON.stringify({ ...value, ...items, ...unavailable, preventDefaultContextMenuItems: true });
     }
 
     function populate(parent: HTMLUListElement, rows: readonly ProjectSidebarRow[], depth: number): void {
@@ -100,7 +103,7 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             row.setAttribute("aria-level", String(depth + 1));
             row.setAttribute("aria-selected", "false");
             row.tabIndex = -1;
-            context(row, model.id, model.actionable);
+            context(row, model.id, model.actionable, model.actions, model.blockedActions);
             const disclosure = icon();
             disclosure.classList.add("disclosure");
             const label = document.createElement("span");
@@ -226,7 +229,7 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             root = update.root;
             updateChoices(update.choices);
             newModule.disabled = !update.canAddModule;
-            context(projects, update.project, !!update.project);
+            context(projects, update.project, !!update.project, update.projectActions);
             empty.hidden = !!root;
             clearRows(tree);
             populate(tree, update.rows, 0);

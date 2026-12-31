@@ -179,7 +179,7 @@ internal class IntellijInventoryTree(
         picker.addActionListener {
             if (!refreshing) showSelectedProject()
         }
-        PopupHandler.installPopupMenu(tree, "Sarga.ProjectActions", ActionPlaces.TOOLWINDOW_POPUP)
+        PopupHandler.installPopupMenu(tree, "Sarga.SidebarActions", ActionPlaces.TOOLWINDOW_POPUP)
         tree.addTreeWillExpandListener(
             object : TreeWillExpandListener {
                 override fun treeWillExpand(event: TreeExpansionEvent) {
