@@ -20,6 +20,11 @@ internal interface IntellijInventoryListener {
 
     fun scaffoldCreated(root: URI) {}
 
+    fun moduleCreated(
+        root: URI,
+        module: String,
+    ) {}
+
     fun inventoryChanged(change: WorkspaceInventoryChange) {}
 
     fun activeRunsChanged(target: TargetRef) {}

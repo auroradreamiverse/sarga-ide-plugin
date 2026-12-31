@@ -188,7 +188,7 @@ test("reads the bundled project types without opening any SDK workspace", async 
     }
 });
 
-test("opens New Module on the selected project and preserves its declared parent and syntax", async () => {
+test("reviews and creates a module under the selected project parent and reveals it from the workspace watcher", async () => {
     const chosen = join(sandbox, "Beacon Java Game");
     const parent = join(chosen, "worlds", "course");
     await mkdir(parent, { recursive: true });
@@ -270,6 +270,33 @@ test("opens New Module on the selected project and preserves its declared parent
         assert.equal(await readFile(join(chosen, "sarga.project.json"), "utf8"), declaration);
         assert.equal(await readFile(join(chosen, "settings.gradle.kts"), "utf8"), settings);
         await assert.rejects(access(join(parent, "gameplay")), { code: "ENOENT" });
+
+        sidebar.evaluate(`document.querySelector("#new-module").click()`);
+        const approved = await until(() => webviewTabs().find(panel => panel.label === "New Sarga Module"), "new module retry");
+        approved.evaluate(`(() => {
+            const input = document.querySelector("#module-name");
+            const picker = document.querySelector("#module-parent");
+            input.value = "gameplay";
+            input.dispatchEvent(new Event("input"));
+            picker.value = ":worlds:course";
+            picker.dispatchEvent(new Event("change"));
+            document.querySelector("#review-files").click();
+        })()`);
+        await until(() => approved.evaluate(`!document.querySelector("#create-module").disabled`) ? true : undefined, "module approval");
+        approved.evaluate(`document.querySelector("#create-module").click()`);
+        await until(() => !webviewTabs().some(panel => panel.label === "New Sarga Module") ? true : undefined, "module creation completes");
+        assert.match(await readFile(join(chosen, "settings.gradle.kts"), "utf8"), /include\(":worlds:course:gameplay"\)/u);
+        assert.equal(await readFile(join(parent, "gameplay", "build.gradle.kts"), "utf8"), "plugins { base }\n");
+        assert.equal(JSON.parse(await readFile(join(chosen, "sarga.project.json"), "utf8")).projects.at(-1).directory,
+            "worlds/course/gameplay");
+        await connection.sendNotification("workspace/didChangeWatchedFiles", {
+            changes: [{ uri: uri(join(chosen, "sarga.project.json")), type: 2 }],
+        });
+        await until(() => sidebar.evaluate(`(() => {
+            const item = document.querySelector('[aria-selected="true"]');
+            return item?.textContent.includes(":worlds:course:gameplay") &&
+                item.parentElement.parentElement.previousElementSibling?.textContent.includes(":worlds:course");
+        })()`) ? true : undefined, "watched module is selected under its declared parent");
     } finally {
         await plugin.deactivate();
         useLanguageConnection(undefined);

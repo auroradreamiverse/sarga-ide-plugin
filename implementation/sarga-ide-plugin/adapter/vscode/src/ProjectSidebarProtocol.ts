@@ -36,7 +36,7 @@ export type SidebarUpdate =
     | { readonly type: "children"; readonly revision: number; readonly id: string; readonly rows: readonly SidebarRow[] }
     | { readonly type: "choices"; readonly revision: number; readonly choices: readonly SidebarProjectChoice[] }
     | { readonly type: "invalidate"; readonly revision: number; readonly id: string }
-    | { readonly type: "reveal"; readonly revision: number; readonly id: string }
+    | { readonly type: "reveal"; readonly revision: number; readonly path: readonly string[]; readonly select: boolean }
     | { readonly type: "collapse"; readonly revision: number };
 
 export interface SidebarContext {

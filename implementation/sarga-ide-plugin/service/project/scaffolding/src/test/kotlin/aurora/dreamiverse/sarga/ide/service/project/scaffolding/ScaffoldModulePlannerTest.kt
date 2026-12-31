@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -162,6 +164,52 @@ internal class ScaffoldModulePlannerTest {
         assertThrows(IllegalArgumentException::class.java) { planner.prepare(project, draft) }
         assertEquals("existing authored notes", Files.readString(owned))
         assertFalse(Files.exists(path.resolve("sarga.project.json")))
+    }
+
+    @Test
+    fun createsTheReviewedModuleAndRetainsUnrelatedProjectFiles() {
+        val project = game()
+        val path = Path.of(project.workspace.root)
+        val wrapper = Files.writeString(path.resolve("gradlew"), "# exact existing launcher")
+        val unrelated = Files.writeString(path.resolve("alias/maps/README.md"), "Course notes")
+        val service = ScaffoldingService()
+        val selection = draft(project).copy(layoutId = "content-assembly")
+        val plan = (service.reviewModule(project, selection) as Result.Success).value
+
+        val created = service.createModule(project, ScaffoldModuleApproval(selection, plan.revision))
+        assertEquals(plan.destination, (created as Result.Success).value)
+        for (change in plan.files) {
+            assertEquals(change.after, ScaffoldValidator.hash(path.resolve(change.relativePath)))
+        }
+        assertTrue(plan.directories.all { Files.isDirectory(path.resolve(it)) })
+        assertEquals("# exact existing launcher", Files.readString(wrapper))
+        assertEquals("Course notes", Files.readString(unrelated))
+        assertTrue(service.createModule(project, ScaffoldModuleApproval(selection, plan.revision)) is Result.Failure)
+    }
+
+    @Test
+    fun leavesTheWorkspaceUntouchedWhenSettingsChangedAfterReview() {
+        val project = game()
+        val path = Path.of(project.workspace.root)
+        val service = ScaffoldingService()
+        val selection = draft(project)
+        val plan = (service.reviewModule(project, selection) as Result.Success).value
+        val settings = path.resolve("settings.gradle")
+        val earlier = Files.readString(settings)
+        val updated = earlier + "// authored after review"
+        Files.writeString(settings, updated)
+
+        val failure = service.createModule(project, ScaffoldModuleApproval(selection, plan.revision)) as Result.Failure
+        assertTrue(failure.diagnostics.any { "preview changed" in it.message })
+        assertEquals(updated, Files.readString(settings))
+        assertEquals(
+            plan.files
+                .single {
+                    it.relativePath == "sarga.project.json"
+                }.before,
+            ScaffoldValidator.hash(path.resolve("sarga.project.json")),
+        )
+        assertFalse(Files.exists(Path.of(plan.destination)))
     }
 
     private fun game(): ProjectSnapshot {

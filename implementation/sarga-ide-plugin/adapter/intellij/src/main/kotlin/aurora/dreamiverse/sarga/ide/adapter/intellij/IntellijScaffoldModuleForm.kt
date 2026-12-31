@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleParent
@@ -13,6 +14,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTabbedPane
@@ -26,6 +28,7 @@ import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Dimension
 import java.awt.FlowLayout
+import java.net.URI
 import java.nio.file.Path
 import javax.swing.BoxLayout
 import javax.swing.DefaultListCellRenderer
@@ -48,17 +51,18 @@ internal fun openScaffoldModuleForm(
         check(options.workspace == workspace) { "The selected Sarga project changed. Open New Module again." }
         withContext(Dispatchers.EDT) {
             if (project.isDisposed) return@withContext
-            showModuleForm(FileEditorManager.getInstance(project), requests, options, label)
+            showModuleForm(project, requests, options, label)
         }
     }
 }
 
 private fun showModuleForm(
-    manager: FileEditorManager,
+    project: Project,
     requests: IntellijRequests,
     options: ScaffoldModuleContext,
     label: String,
 ) {
+    val manager = FileEditorManager.getInstance(project)
     val previous =
         manager.openFiles.filterIsInstance<SargaEditorFile>().firstOrNull { editor ->
             (editor.view as? IntellijScaffoldModuleForm)?.workspace?.root == options.workspace.root
@@ -72,7 +76,16 @@ private fun showModuleForm(
         manager.closeFile(previous)
     }
     lateinit var file: SargaEditorFile
-    val form = IntellijScaffoldModuleForm(requests, options, label) { manager.closeFile(file) }
+    val form =
+        IntellijScaffoldModuleForm(requests, options, label, { manager.closeFile(file) }) { module, destination ->
+            project.messageBus
+                .syncPublisher(
+                    IntellijInventoryListener.TOPIC,
+                ).moduleCreated(options.workspace.root, module)
+            val root = Path.of(options.workspace.root)
+            VfsUtil.markDirtyAndRefresh(true, false, true, root.toFile(), Path.of(destination).parent.toFile())
+            manager.closeFile(file)
+        }
     file = SargaEditorFile("New Sarga Module", form, form)
     manager.openFile(file, true)
 }
@@ -82,6 +95,7 @@ internal class IntellijScaffoldModuleForm(
     private val options: ScaffoldModuleContext,
     label: String,
     cancel: () -> Unit,
+    private val created: (String, URI) -> Unit,
 ) : JPanel(BorderLayout()),
     Disposable {
     val workspace = options.workspace
@@ -103,7 +117,8 @@ internal class IntellijScaffoldModuleForm(
     private val problem = JBLabel().apply { foreground = UIManager.getColor("Component.errorFocusOutlineColor") }
 
     private val tabs = JBTabbedPane()
-    private val preview = IntellijModuleReview { tabs.selectedIndex = 0 }
+    private val preview = IntellijModuleReview({ tabs.selectedIndex = 0 }, ::createModule)
+    private var reviewed: ScaffoldModulePlan? = null
     private val reviewButton = JButton("Review Files")
     private val detailsActions = JPanel(FlowLayout(FlowLayout.TRAILING, JBUI.scale(FIELD_SPACING), 0))
     private var pending: Job? = null
@@ -159,6 +174,8 @@ internal class IntellijScaffoldModuleForm(
         pending?.cancel()
         tabs.selectedIndex = 0
         tabs.setEnabledAt(REVIEW_TAB, false)
+        reviewed = null
+        preview.creating(false)
         showDestination()
     }
 
@@ -176,6 +193,8 @@ internal class IntellijScaffoldModuleForm(
             )
         val revision = ++draftRevision
         pending?.cancel()
+        reviewed = null
+        tabs.setEnabledAt(REVIEW_TAB, false)
         problem.text = ""
         reviewButton.isEnabled = false
         pending =
@@ -195,6 +214,7 @@ internal class IntellijScaffoldModuleForm(
         reviewButton.isEnabled = true
         result.fold(
             onSuccess = { plan ->
+                reviewed = plan
                 preview.show(plan, starter.label, dialect)
                 tabs.setEnabledAt(REVIEW_TAB, true)
                 tabs.selectedIndex = REVIEW_TAB
@@ -205,6 +225,34 @@ internal class IntellijScaffoldModuleForm(
                 problem.text = failure.message ?: "Sarga could not review the module."
             },
         )
+    }
+
+    private fun createModule() {
+        val plan = reviewed ?: return
+        reviewed = null
+        val revision = ++draftRevision
+        tabs.setEnabledAt(0, false)
+        preview.creating(true)
+        pending =
+            requests.launchOperation {
+                val result =
+                    runCatching {
+                        requests.requireTrust()
+                        val approval = ScaffoldModuleApproval(plan.selection, plan.revision)
+                        requests.read { it.createModule(approval) }.also {
+                            check(it == plan.destination) { "Sarga returned a different module destination." }
+                        }
+                    }
+                result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                withContext(Dispatchers.EDT) {
+                    if (draftRevision != revision) return@withContext
+                    result.fold({ created(plan.module.id, it) }) { failure ->
+                        tabs.setEnabledAt(0, true)
+                        invalidatePreview()
+                        problem.text = failure.message ?: "Sarga could not create the module."
+                    }
+                }
+            }
     }
 
     override fun dispose() {

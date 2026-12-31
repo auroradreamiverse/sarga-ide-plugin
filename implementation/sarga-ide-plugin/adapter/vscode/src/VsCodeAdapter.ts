@@ -56,7 +56,8 @@ export class VsCodeAdapter {
             openArtefact: ref => this.creative.inspectProjectArtefact(ref),
         });
         this.newProject = new VsCodeScaffoldProjectForm(requests, context.extensionUri, destination => this.tree.selectWhenDiscovered(destination));
-        this.newModule = new VsCodeScaffoldModuleForm(requests, context.extensionUri);
+        this.newModule = new VsCodeScaffoldModuleForm(requests, context.extensionUri,
+            (workspace, module) => this.tree.revealCreatedModule(workspace.root, module));
         this.presentation = new VsCodePresentationActivation(context);
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri,
             root => this.presentation.ensure(root));

@@ -14,7 +14,7 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
     private view?: vscode.WebviewView;
     private ready = false;
     private revision = 0;
-    private revealed?: string;
+    private revealed?: { path: readonly string[]; select: boolean };
 
     constructor(private readonly extension: vscode.Uri, private readonly tree: VsCodeProjectTree,
         private readonly openNewModule?: (workspace: WorkspaceRef, label: string) => Promise<void>) {}
@@ -54,7 +54,11 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
     }
 
     reveal(item: ProjectTreeItem): void {
-        this.revealed = item.id;
+        if (item.id) this.revealPath([item.id], false);
+    }
+
+    revealPath(path: readonly string[], select = true): void {
+        this.revealed = { path, select };
         this.view?.show(true);
         void this.publish();
     }
@@ -84,7 +88,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
         if (project?.id) this.rows.set(project.id, project);
         this.post({ type: "project", revision, root, choices: this.tree.choices(), rows: this.describe(rows), project: project?.id,
             canAddModule: !!this.openNewModule && !!this.tree.activeWorkspace });
-        if (this.revealed && this.rows.has(this.revealed)) this.post({ type: "reveal", revision, id: this.revealed });
+        const reveal = this.revealed;
+        if (reveal?.path[0] && this.rows.has(reveal.path[0])) this.post({ type: "reveal", revision, ...reveal });
         this.revealed = undefined;
     }
 

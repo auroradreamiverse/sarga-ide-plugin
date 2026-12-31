@@ -6,8 +6,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.table.JBTable
@@ -20,9 +22,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.JTree
+import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijScaffoldModuleFormTest : IntellijSdkPlatformTestCase() {
-    fun testOpensNewModuleForTheSelectedGameAndOffersItsTargetlessParent() {
+    fun testCreatesReviewedModuleForTheSelectedGameAndRevealsItsDeclaredParent() {
         val scratch = Files.createTempDirectory("sarga-intellij-module-choices-").toRealPath()
         val legacy = writeProject(scratch.resolve("Animation Legacy"))
         val chosen = writeProject(scratch.resolve("Beacon Java Game"))
@@ -31,6 +35,9 @@ internal class IntellijScaffoldModuleFormTest : IntellijSdkPlatformTestCase() {
             "schemaVersion: 1\nprojectType: game\nlayout: game\nlayoutRevision: 1\n",
         )
         val adapter = project.service<IntellijAdapter>()
+        val nativeRoot = checkNotNull(VfsUtil.findFile(chosen, true))
+        adapter.observeProjectRoots()
+        ModuleRootModificationUtil.addContentRoot(module, nativeRoot)
         val inventory = IntellijInventoryTree(project)
         val manager = FileEditorManager.getInstance(project)
         try {
@@ -56,9 +63,10 @@ internal class IntellijScaffoldModuleFormTest : IntellijSdkPlatformTestCase() {
             assertEquals(SourceDialect.JAVA, game.dialect)
             checkModuleFields(form)
             reviewModuleFiles(form)
-            button(form, "Cancel").doClick()
-            await { file !in manager.openFiles }
             assertFalse(Files.exists(chosen.resolve("worlds/course/gameplay")))
+            button(form, "Create Module").doClick()
+            await { file !in manager.openFiles }
+            verifyCreatedModule(inventory.component, chosen)
         } finally {
             manager.openFiles
                 .filterIsInstance<SargaEditorFile>()
@@ -66,6 +74,9 @@ internal class IntellijScaffoldModuleFormTest : IntellijSdkPlatformTestCase() {
                     it.view is IntellijScaffoldModuleForm
                 }.forEach(manager::closeFile)
             Disposer.dispose(inventory)
+            ModuleRootModificationUtil.updateModel(module) { model ->
+                model.contentEntries.firstOrNull { it.file == nativeRoot }?.let(model::removeContentEntry)
+            }
             for (root in listOf(legacy, chosen)) adapter.projectChanged(ProjectChange(root.toUri(), null, false))
             UIUtil.dispatchAllInvocationEvents()
             scratch.toFile().deleteRecursively()
@@ -106,7 +117,24 @@ internal class IntellijScaffoldModuleFormTest : IntellijSdkPlatformTestCase() {
         await { (0 until table.rowCount).any { table.getValueAt(it, 1) == path } }
         assertTrue((0 until table.rowCount).any { table.getValueAt(it, 1) == "sarga.project.json" })
         assertTrue(UIUtil.findComponentsOfType(form, JBLabel::class.java).any { it.text == ":worlds:course:gameplay" })
-        button(form, "Back").doClick()
+    }
+
+    private fun verifyCreatedModule(
+        sidebar: JComponent,
+        root: Path,
+    ) {
+        val module = root.resolve("worlds/course/gameplay")
+        assertEquals("plugins { base }\n", Files.readString(module.resolve("build.gradle.kts")))
+        assertTrue(
+            Files.readString(root.resolve("settings.gradle.kts")).contains("include(\":worlds:course:gameplay\")"),
+        )
+        val tree = checkNotNull(UIUtil.findComponentOfType(sidebar, JTree::class.java))
+        await {
+            val selected = tree.lastSelectedPathComponent as? DefaultMutableTreeNode
+            (selected?.userObject as? IntellijInventoryNode)?.module == ":worlds:course:gameplay"
+        }
+        val parent = tree.selectionPath.parentPath.lastPathComponent as DefaultMutableTreeNode
+        assertEquals(":worlds:course", (parent.userObject as IntellijInventoryNode).module)
     }
 
     private fun writeProject(root: Path): Path {

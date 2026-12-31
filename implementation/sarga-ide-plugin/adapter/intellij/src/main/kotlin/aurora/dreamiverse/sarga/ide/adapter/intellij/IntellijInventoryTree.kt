@@ -164,6 +164,7 @@ internal class IntellijInventoryTree(
         }
     private var refreshing = false
     private var createdProject: URI? = null
+    private val createdModules = mutableMapOf<URI, String>()
     private val projects = mutableMapOf<URI, DefaultMutableTreeNode>()
     private val loading = mutableMapOf<DefaultMutableTreeNode, Job>()
     private val loaded = mutableSetOf<DefaultMutableTreeNode>()
@@ -197,6 +198,14 @@ internal class IntellijInventoryTree(
                 override fun scaffoldCreated(root: URI) {
                     createdProject = root
                     refreshPicker()
+                }
+
+                override fun moduleCreated(
+                    root: URI,
+                    module: String,
+                ) {
+                    createdModules[root] = module
+                    revealCreatedModule(tree, (picker.selectedItem as? ProjectChoice)?.root, createdModules)
                 }
 
                 override fun inventoryChanged(change: WorkspaceInventoryChange) {
@@ -245,6 +254,7 @@ internal class IntellijInventoryTree(
         }
         refreshPicker()
         state.applyTo(tree)
+        revealCreatedModule(tree, (picker.selectedItem as? ProjectChoice)?.root, createdModules)
     }
 
     private fun addProject(snapshot: ProjectSnapshot) {
@@ -260,10 +270,17 @@ internal class IntellijInventoryTree(
             project.insert(games, 0)
         }
         val targets = snapshot.targets.filter { it.gameTarget == null }.groupBy { it.ref.module }
-        for (module in (snapshot.declaredModules.keys + targets.keys).sorted()) {
-            val moduleNode = DefaultMutableTreeNode(IntellijInventoryNode(module, snapshot, module))
-            targets[module].orEmpty().sortedBy { it.ref.target }.forEach { moduleNode.add(targetNode(snapshot, it)) }
-            project.add(moduleNode)
+        val modules =
+            (snapshot.declaredModules.keys + targets.keys).sorted().associateWith { module ->
+                DefaultMutableTreeNode(IntellijInventoryNode(module, snapshot, module))
+            }
+        for ((module, node) in modules) {
+            val parent =
+                generateSequence(module) { candidate ->
+                    if (candidate == ":") null else candidate.substringBeforeLast(':').ifEmpty { ":" }
+                }.drop(1).firstNotNullOfOrNull(modules::get) ?: project
+            parent.add(node)
+            targets[module].orEmpty().sortedBy { it.ref.target }.forEach { node.add(targetNode(snapshot, it)) }
         }
         projects[key] = project
     }
@@ -311,11 +328,15 @@ internal class IntellijInventoryTree(
         artefactsAction.isEnabled = selected?.selection() != null
         newModuleAction.isEnabled = selected?.selection() != null
         val next = selected ?: emptyRoot
-        if (next === model.root) return
+        if (next === model.root) {
+            revealCreatedModule(tree, (picker.selectedItem as? ProjectChoice)?.root, createdModules)
+            return
+        }
         loading.values.forEach { it.cancel() }
         loading.clear()
         model.setRoot(next)
         tree.expandPath(TreePath(next.path))
+        revealCreatedModule(tree, (picker.selectedItem as? ProjectChoice)?.root, createdModules)
     }
 
     private data class ProjectChoice(
@@ -629,4 +650,32 @@ private sealed class OutputItem(
     ) : OutputItem(title)
 
     override fun toString(): String = title
+}
+
+private fun revealCreatedModule(
+    tree: Tree,
+    project: URI?,
+    pending: MutableMap<URI, String>,
+) {
+    val root = tree.model.root as? DefaultMutableTreeNode ?: return
+    val workspace = (root.userObject as? IntellijInventoryNode)?.project
+    val module = pending[project]
+    if (workspace?.declaredModules?.containsKey(module) != true ||
+        workspace.workspace.root != project
+    ) {
+        return
+    }
+    root
+        .depthFirstEnumeration()
+        .toList()
+        .filterIsInstance<DefaultMutableTreeNode>()
+        .firstOrNull {
+            val node = it.userObject as? IntellijInventoryNode
+            node != null && node.module == module && node.target == null
+        }?.let {
+            pending.remove(project)
+            val path = TreePath(it.path)
+            tree.selectionPath = path
+            tree.scrollPathToVisible(path)
+        }
 }

@@ -11,7 +11,11 @@ type ModuleFormHostUpdate = import("../ScaffoldModuleFormProtocol").ModuleFormUp
     const review = document.querySelector<HTMLElement>("#module-review");
     const reviewTab = document.querySelector<HTMLButtonElement>("#review-tab");
     const reviewFiles = document.querySelector<HTMLButtonElement>("#review-files");
-    if (!parent || !name || !layout || !destination || !error || !details || !review || !reviewTab || !reviewFiles) return;
+    const create = document.querySelector<HTMLButtonElement>("#create-module");
+    const back = document.querySelector<HTMLButtonElement>("#review-back");
+    const detailsTab = document.querySelector<HTMLButtonElement>("#details-tab");
+    if (!parent || !name || !layout || !destination || !error || !details || !review ||
+        !reviewTab || !reviewFiles || !create || !back || !detailsTab) return;
     const host = acquireVsCodeApi<ModuleFormHostRequest>();
     let request = 0;
 
@@ -39,6 +43,7 @@ type ModuleFormHostUpdate = import("../ScaffoldModuleFormProtocol").ModuleFormUp
     const invalidate = (): void => {
         request++;
         reviewTab.disabled = true;
+        create.disabled = true;
         host.postMessage({ type: "invalidate" });
         showDestination();
     };
@@ -46,8 +51,12 @@ type ModuleFormHostUpdate = import("../ScaffoldModuleFormProtocol").ModuleFormUp
     layout.addEventListener("change", invalidate);
     name.addEventListener("input", invalidate);
     document.querySelector("#cancel")?.addEventListener("click", () => host.postMessage({ type: "cancel" }));
-    document.querySelector("#details-tab")?.addEventListener("click", () => showReview(false));
-    document.querySelector("#review-back")?.addEventListener("click", () => showReview(false));
+    detailsTab.addEventListener("click", () => showReview(false));
+    back.addEventListener("click", () => showReview(false));
+    create.addEventListener("click", () => {
+        create.disabled = back.disabled = detailsTab.disabled = true;
+        host.postMessage({ type: "create", request });
+    });
     reviewTab.addEventListener("click", () => showReview(true));
     reviewFiles.addEventListener("click", () => {
         error.hidden = true;
@@ -59,6 +68,7 @@ type ModuleFormHostUpdate = import("../ScaffoldModuleFormProtocol").ModuleFormUp
         const reply = event.data;
         if (reply.request !== request) return;
         reviewFiles.disabled = false;
+        back.disabled = detailsTab.disabled = false;
         if (reply.type === "problem") {
             reviewTab.disabled = true;
             error.textContent = reply.message;
@@ -91,7 +101,7 @@ type ModuleFormHostUpdate = import("../ScaffoldModuleFormProtocol").ModuleFormUp
         const directories = plan.directories.map(path => row("Folder", path));
         const targets = plan.module.targetId ? [row("Register", plan.module.targetId)] : [];
         document.querySelector("#module-changes")?.replaceChildren(...changeRows, ...directories, ...targets);
-        reviewTab.disabled = false;
+        reviewTab.disabled = create.disabled = false;
         showReview(true);
     });
     showDestination();

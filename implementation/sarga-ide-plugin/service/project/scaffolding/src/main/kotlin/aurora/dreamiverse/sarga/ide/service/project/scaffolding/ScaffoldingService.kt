@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
@@ -11,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectRev
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldingPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
+import java.nio.file.Path
 
 /** Reviews and creates projects from the local IDE catalogue. */
 class ScaffoldingService : ScaffoldingPort {
@@ -36,6 +38,24 @@ class ScaffoldingService : ScaffoldingPort {
 
     override fun moduleChoices(project: ProjectSnapshot): Result<ScaffoldModuleContext> =
         scaffoldResult("scaffold.module-choices") { Result.success(ScaffoldModuleChoices(catalogue).context(project)) }
+
+    override fun createModule(
+        project: ProjectSnapshot,
+        approval: ScaffoldModuleApproval,
+    ): Result<Uri> =
+        scaffoldResult("scaffold.module-create") {
+            val planner = ScaffoldModulePlanner(catalogue)
+
+            fun prepared(): LocalModulePlan =
+                planner.prepare(project, approval.selection).also {
+                    require(it.review.revision == approval.revision) {
+                        "The module preview changed. Review the files again."
+                    }
+                }
+            val root = Path.of(project.workspace.root).toRealPath()
+            val created = ScaffoldModuleLock(root).use { writer.apply(root, prepared()) { prepared() } }
+            Result.success(created)
+        }
 
     @Synchronized
     override fun createProject(approval: ScaffoldProjectApproval): Result<Uri> =

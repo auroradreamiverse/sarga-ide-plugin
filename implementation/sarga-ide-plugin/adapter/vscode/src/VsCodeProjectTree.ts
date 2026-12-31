@@ -51,6 +51,8 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     private readonly projects = new Map<string, { change: ProjectChange; item: ProjectTreeItem }>();
     private selectedRoot?: string;
     private createdProject?: string;
+    private readonly createdModules = new Map<string, string>();
+    private sidebar?: VsCodeProjectSidebar;
     private readonly sections = new Map<string, ProjectTreeItem>();
     private readonly reads = new Map<ProjectTreeItem, vscode.CancellationTokenSource>();
     private readonly bindings: vscode.Disposable[] = [];
@@ -60,6 +62,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     bind(extensionUri?: vscode.Uri, openNewModule?: (workspace: WorkspaceRef, label: string) => Promise<void>): void {
         const sidebar = extensionUri && new VsCodeProjectSidebar(extensionUri, this, openNewModule);
+        this.sidebar = sidebar;
         if (sidebar) this.bindings.push(sidebar, sidebar.register());
         const inventory = this.source.onInventoryChanged?.(change => this.inventoryChanged(change));
         if (inventory) this.bindings.push(inventory);
@@ -105,11 +108,28 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         else this.createdProject = path;
     }
 
+    revealCreatedModule(root: string, module: string): void {
+        this.createdModules.set(root, module);
+        this.revealModuleWhenPresent(root);
+    }
+
+    private revealModuleWhenPresent(root: string): void {
+        const module = this.createdModules.get(root);
+        const snapshot = this.projects.get(root)?.change.project;
+        if (!module || root !== this.selectedRoot || !snapshot?.declaredModules?.[module] || !this.sidebar) return;
+        const ids = this.moduleIds(snapshot);
+        const path = [module];
+        for (let parent = moduleParent(module, ids); parent; parent = moduleParent(parent, ids)) path.unshift(parent);
+        this.createdModules.delete(root);
+        this.sidebar.revealPath(path.map(id => treeId(root, id)));
+    }
+
     select(root: string): void {
         if (!this.projects.has(root) || root === this.selectedRoot) return;
         this.invalidate(this.selectedRoot);
         this.selectedRoot = root;
         this.changes.fire(undefined);
+        this.revealModuleWhenPresent(root);
     }
 
     async getChildren(item?: ProjectTreeItem): Promise<ProjectTreeItem[]> {
@@ -150,7 +170,8 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             case "module": {
                 if (!project) return [];
                 const targets = project.targets.filter(target => target.ref.module === item.selection.module && !target.gameTarget);
-                return targets.length ? targets.map(target => this.target(project, target)) : [this.notice(item, "No declared targets")];
+                const entries = [...this.modules(project, item.selection.module), ...targets.map(target => this.target(project, target))];
+                return entries.length ? entries : [this.notice(item, "No declared targets")];
             }
             case "target": {
                 const categories = this.categories(item).filter(child => !presentation || child.selection.section !== "storyboards");
@@ -186,6 +207,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         if (!change.project && !change.presentation && !change.diagnostics.length) {
             if (this.projects.delete(change.root)) {
                 this.invalidate(change.root);
+                this.createdModules.delete(change.root);
                 if (this.selectedRoot === change.root) {
                     this.selectedRoot = this.projects.keys().next().value;
                     this.changes.fire(undefined);
@@ -210,6 +232,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         this.invalidate(change.root);
         if (this.selectedRoot === change.root) this.changes.fire(previous?.item === item ? item : undefined);
         else if (!previous) this.choiceChanges.fire();
+        this.revealModuleWhenPresent(change.root);
     }
 
     private inventoryChanged(change: WorkspaceInventoryChange): void {
@@ -236,10 +259,14 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         return section;
     }
 
-    private modules(project: ProjectSnapshot): ProjectTreeItem[] {
+    private moduleIds(project: ProjectSnapshot): Set<string> {
+        return new Set([...Object.keys(project.declaredModules ?? {}), ...project.targets.map(target => target.ref.module)]);
+    }
+
+    private modules(project: ProjectSnapshot, parent?: string): ProjectTreeItem[] {
         const { root } = project.workspace;
-        const moduleIds = new Set([...Object.keys(project.declaredModules ?? {}), ...project.targets.map(target => target.ref.module)]);
-        return [...moduleIds].map(module => {
+        const ids = this.moduleIds(project);
+        return [...ids].filter(module => moduleParent(module, ids) === parent).map(module => {
             const item = new ProjectTreeItem("module", treeId(root, module), module === ":" ? "Root module" : module,
                 { root, module }, vscode.TreeItemCollapsibleState.Expanded);
             const resource = project.declaredModules?.[module] ?? project.targets.find(target => target.ref.module === module)?.ref.moduleRoot;
@@ -431,6 +458,15 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             if (!root || item.selection.root === root) this.sections.delete(id);
         }
     }
+}
+
+function moduleParent(module: string, ids: ReadonlySet<string>): string | undefined {
+    if (module === ":") return undefined;
+    for (let index = module.lastIndexOf(":"); index > 0; index = module.lastIndexOf(":", index - 1)) {
+        const parent = module.slice(0, index);
+        if (ids.has(parent)) return parent;
+    }
+    return ids.has(":") ? ":" : undefined;
 }
 
 function treeId(...parts: readonly (string | undefined)[]): string {

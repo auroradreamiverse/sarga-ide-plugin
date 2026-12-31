@@ -15,7 +15,8 @@ import javax.swing.JPanel
 import javax.swing.table.DefaultTableModel
 
 internal class IntellijModuleReview(
-    back: () -> Unit,
+    goBack: () -> Unit,
+    create: () -> Unit,
 ) : JPanel(BorderLayout()) {
     private val reviewParent = JBLabel()
     private val starter = JBLabel()
@@ -30,6 +31,8 @@ internal class IntellijModuleReview(
             ) = false
         }
     private val fingerprints = mutableListOf<String?>()
+    private val back = JButton("Back").apply { addActionListener { goBack() } }
+    private val createModule = JButton("Create Module").apply { addActionListener { create() } }
 
     init {
         add(
@@ -53,8 +56,8 @@ internal class IntellijModuleReview(
         add(JBScrollPane(table), BorderLayout.CENTER)
         add(
             JPanel(FlowLayout(FlowLayout.LEADING)).apply {
-                add(JButton("Back").apply { addActionListener { back() } })
-                add(JButton("Create Module").apply { isEnabled = false })
+                add(back)
+                add(createModule.apply { isEnabled = false })
             },
             BorderLayout.SOUTH,
         )
@@ -65,6 +68,7 @@ internal class IntellijModuleReview(
         starterLabel: String,
         syntax: String,
     ) {
+        creating(false)
         reviewParent.text = if (plan.selection.parent.id == ":") "Project root" else plan.selection.parent.id
         starter.text = starterLabel
         reviewName.text = plan.selection.name
@@ -85,6 +89,11 @@ internal class IntellijModuleReview(
             rows.addRow(arrayOf("Register", it))
             fingerprints.add(null)
         }
+    }
+
+    fun creating(value: Boolean) {
+        back.isEnabled = !value
+        createModule.isEnabled = !value
     }
 
     private fun FileHash.display() = "$algorithm $digest"

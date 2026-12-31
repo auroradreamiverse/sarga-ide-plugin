@@ -189,6 +189,29 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
         event.preventDefault();
     });
 
+    let reveal: { path: readonly string[]; select: boolean } | undefined;
+
+    function advanceReveal(): void {
+        if (!reveal) return;
+        const { path, select: choose } = reveal;
+        const next = path.findIndex(id => !branches.has(id));
+        if (next > 0) expand(path[next - 1]!, true);
+        else if (next === -1) {
+            reveal = undefined;
+            const id = path.at(-1);
+            if (!id) return;
+            if (choose) {
+                const row = branches.get(id)?.row;
+                if (row) {
+                    select(row, false);
+                    row.scrollIntoView?.({ block: "nearest" });
+                }
+            } else {
+                expand(id, true);
+            }
+        }
+    }
+
     window.addEventListener("message", (event: MessageEvent<ProjectSidebarUpdate>) => {
         const update = event.data;
         if (update.type === "project") {
@@ -197,6 +220,7 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
                 focused = undefined;
                 restoreFocus = undefined;
                 expanded.clear();
+                reveal = undefined;
             }
             revision = update.revision;
             root = update.root;
@@ -206,8 +230,12 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             empty.hidden = !!root;
             clearRows(tree);
             populate(tree, update.rows, 0);
+            advanceReveal();
         } else if (update.revision === revision) {
-            if (update.type === "reveal") expand(update.id, true);
+            if (update.type === "reveal") {
+                reveal = update;
+                advanceReveal();
+            }
             else if (update.type === "choices") updateChoices(update.choices);
             else if (update.type === "collapse") {
                 for (const id of branches.keys()) expand(id, false);
@@ -217,6 +245,7 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
                     clearRows(branch.group);
                     if (update.type === "invalidate") load(update.id, branch);
                     else populate(branch.group, update.rows, branch.depth);
+                    advanceReveal();
                 }
             }
         }

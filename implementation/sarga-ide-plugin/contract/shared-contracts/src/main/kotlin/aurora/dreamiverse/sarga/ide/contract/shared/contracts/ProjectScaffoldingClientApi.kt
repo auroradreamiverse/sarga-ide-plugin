@@ -16,4 +16,7 @@ interface ProjectScaffoldingClientApi {
 
     /** Resolves exact module files without writing to the workspace. */
     fun reviewModule(selection: ScaffoldModuleSelection): Result<ScaffoldModulePlan>
+
+    /** Applies the exact approved module preview under the selected project. */
+    fun createModule(approval: ScaffoldModuleApproval): Result<Uri>
 }

@@ -19,6 +19,16 @@ data class ScaffoldModuleSelection(
 )
 
 /**
+ * Approval of an exact local module preview.
+ * @property selection Inputs reviewed in the editor.
+ * @property revision Fingerprint returned for those inputs and the reviewed edits.
+ */
+data class ScaffoldModuleApproval(
+    val selection: ScaffoldModuleSelection,
+    val revision: String,
+)
+
+/**
  * The read-only module preview shown by the editor.
  * @property selection Inputs approved for the exact workspace and layout.
  * @property module Planned Gradle module and optional Sarga target.

@@ -11,7 +11,8 @@ export class VsCodeScaffoldModuleForm implements vscode.Disposable {
     private readonly pending = new Map<string, Promise<void>>();
     private disposed = false;
 
-    constructor(private readonly requests: Pick<SargaRequests, "read">, private readonly extension: vscode.Uri) {}
+    constructor(private readonly requests: Pick<SargaRequests, "read">, private readonly extension: vscode.Uri,
+        private readonly revealModule: (workspace: WorkspaceRef, module: string) => void = () => {}) {}
 
     async open(workspace: WorkspaceRef, label: string): Promise<void> {
         if (this.disposed) return;
@@ -43,7 +44,7 @@ export class VsCodeScaffoldModuleForm implements vscode.Disposable {
         const panel = vscode.window.createWebviewPanel("sarga.module.create", "New Sarga Module",
             vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [scripts], retainContextWhenHidden: true });
         this.forms.set(workspace.root, { workspace, panel });
-        this.bindReview(panel, context);
+        this.bindForm(panel, context);
         panel.onDidDispose(() => {
             if (this.forms.get(workspace.root)?.panel === panel) this.forms.delete(workspace.root);
         });
@@ -51,11 +52,30 @@ export class VsCodeScaffoldModuleForm implements vscode.Disposable {
         panel.webview.html = moduleFormMarkup(context, label, script.toString());
     }
 
-    private bindReview(panel: vscode.WebviewPanel, context: ScaffoldModuleContext): void {
+    private bindForm(panel: vscode.WebviewPanel, context: ScaffoldModuleContext): void {
         let pending: vscode.CancellationTokenSource | undefined;
+        let reviewed: { request: number; plan: ScaffoldModulePlan } | undefined;
+        let creating = false;
         const send = (update: ModuleFormUpdate) => { void panel.webview.postMessage(update); };
         const messages = panel.webview.onDidReceiveMessage(async (event: ModuleFormRequest) => {
+            if (creating) return;
+            if (event.type === "create") {
+                if (reviewed?.request !== event.request) return;
+                const { plan } = reviewed;
+                reviewed = undefined;
+                creating = true;
+                try {
+                    await this.createApproved(plan);
+                    panel.dispose();
+                } catch (failure) {
+                    send({ type: "problem", request: event.request, message: errorMessage(failure) });
+                } finally {
+                    creating = false;
+                }
+                return;
+            }
             pending?.cancel();
+            reviewed = undefined;
             if (event.type === "cancel") { panel.dispose(); return; }
             if (event.type !== "review") return;
             const source = new vscode.CancellationTokenSource();
@@ -69,10 +89,13 @@ export class VsCodeScaffoldModuleForm implements vscode.Disposable {
                     workspace: context.workspace, catalogueRevision: context.catalogueRevision, declarationRevision: context.declarationRevision,
                     parent, name: event.name, layoutId: event.layoutId,
                 }, source.token);
-                if (!source.token.isCancellationRequested) send({ type: "plan", request: event.request, plan });
+                if (!source.token.isCancellationRequested) {
+                    reviewed = { request: event.request, plan };
+                    send({ type: "plan", request: event.request, plan });
+                }
             } catch (failure) {
                 if (!source.token.isCancellationRequested) {
-                    send({ type: "problem", request: event.request, message: failure instanceof Error ? failure.message : String(failure) });
+                    send({ type: "problem", request: event.request, message: errorMessage(failure) });
                 }
             } finally {
                 if (pending === source) pending = undefined;
@@ -82,10 +105,23 @@ export class VsCodeScaffoldModuleForm implements vscode.Disposable {
         panel.onDidDispose(() => { pending?.cancel(); messages.dispose(); });
     }
 
+    private async createApproved(plan: ScaffoldModulePlan): Promise<void> {
+        if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before creating a Sarga module.");
+        const destination = await this.requests.read<string>("sarga/project/createModule", {
+            selection: plan.selection, revision: plan.revision,
+        });
+        if (destination !== plan.destination) throw new Error("Sarga returned a different module destination.");
+        this.revealModule(plan.selection.workspace, plan.module.id);
+    }
+
     dispose(): void {
         this.disposed = true;
         for (const { panel } of this.forms.values()) panel.dispose();
     }
+}
+
+function errorMessage(failure: unknown): string {
+    return failure instanceof Error ? failure.message : String(failure);
 }
 
 function moduleFormMarkup(context: ScaffoldModuleContext, label: string, script: string): string {

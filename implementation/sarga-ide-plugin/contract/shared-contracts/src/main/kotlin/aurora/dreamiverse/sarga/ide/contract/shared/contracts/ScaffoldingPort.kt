@@ -19,4 +19,10 @@ interface ScaffoldingPort {
         project: ProjectSnapshot,
         selection: ScaffoldModuleSelection,
     ): Result<ScaffoldModulePlan>
+
+    /** Applies the exact approved module preview under the declared project. */
+    fun createModule(
+        project: ProjectSnapshot,
+        approval: ScaffoldModuleApproval,
+    ): Result<Uri>
 }
