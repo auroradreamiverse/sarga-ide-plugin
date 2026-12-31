@@ -477,7 +477,15 @@ private class IntellijSidebarActions(
                     } else {
                         requests.query<PipelineGraph>(request, SargaWorkflowServer::pipelineGraph)
                     }
-                val current = request.copy(graphRevision = graph?.revision)
+                val current =
+                    request.copy(
+                        graphRevision = graph?.revision,
+                        itemReview =
+                            review.takeIf {
+                                placement !=
+                                    null
+                            },
+                    )
                 val workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(current, graph))
                 IntellijActionSubject(workflow = workflow)
             }

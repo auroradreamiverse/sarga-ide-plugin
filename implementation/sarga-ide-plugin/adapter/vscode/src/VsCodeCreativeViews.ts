@@ -532,8 +532,9 @@ export class VsCodeCreativeViews {
         const inputBindings = await this.pipelineInputs(target, entry.id, graph, stageId, fixed, request.inputBindings);
         if (!inputBindings) return;
         const reviewed = Object.entries(inputBindings).map(([slot, receipt]) => `${slot} · ${receipt.receiptId} · ${receipt.identity}`);
+        const measurements = request.itemReview?.measurements.map(input => `${input.query.input} · ${input.variant} · ${input.digest.digest}`) ?? [];
         const grant = await reviewGrant(target.workspace, stageId ? "pipeline.stage" : "pipeline.run", target.graphFingerprint,
-            "Run this pipeline selection?", [`${entry.id} · ${stage.label}`, graph.revision, ...reviewed].join("\n"));
+            "Run this pipeline selection?", [`${entry.id} · ${stage.label}`, graph.revision, ...measurements, ...reviewed].join("\n"));
         if (!grant) return;
         let result: PipelineRun | undefined;
         const observed = new Map<string, ArtefactRef>();

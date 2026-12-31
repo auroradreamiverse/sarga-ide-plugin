@@ -138,7 +138,12 @@ internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
             }
         }
         val review = editor.selectedFiles.filterIsInstance<SargaEditorFile>().single { it.name == "Sarga Run" }
-        val text = checkNotNull(UIUtil.findComponentOfType(review.view, JBTextArea::class.java))
+        val text =
+            UIUtil
+                .findComponentsOfType(
+                    review.view,
+                    JBTextArea::class.java,
+                ).single { it.text.contains("Target ·") }
         assertTrue(text.text.contains("does not admit a measurement override"))
         val run = UIUtil.findComponentsOfType(review.view, JButton::class.java).single { it.text == "Run" }
         assertFalse(run.isEnabled)

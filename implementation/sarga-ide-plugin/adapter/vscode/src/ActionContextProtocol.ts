@@ -1,3 +1,4 @@
+import type { BuildItemReview } from "./BuildHierarchyProtocol";
 import type {
     ActionGrant, ArtefactRef, BuildAction, Diagnostic, OperationPhase, RunDestination, RunRef, TargetRef,
     ProjectSnapshot, RuntimeCaptureOption, RuntimeObservation, TargetModel, TestCaseRef, TestCaseResult, WorkspaceRef,
@@ -189,6 +190,7 @@ export interface PipelineSelection {
     readonly graphRevision?: string;
     readonly inputBindings?: Readonly<Record<string, ArtefactRef>>;
     readonly authoredPreview?: boolean;
+    readonly itemReview?: BuildItemReview;
 }
 
 export interface PipelineSourceSelection {

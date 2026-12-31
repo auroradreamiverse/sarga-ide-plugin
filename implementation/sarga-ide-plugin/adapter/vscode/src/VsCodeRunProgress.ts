@@ -13,6 +13,7 @@ type Stage = {
     readonly percent?: number;
     readonly outputs: Map<string, ArtefactRef>;
     readonly diagnostics: Map<string, Diagnostic>;
+    readonly status: string[];
 };
 
 export class VsCodeRunProgress {
@@ -25,7 +26,7 @@ export class VsCodeRunProgress {
     private selected?: string;
     private actions: readonly BuildResultAction[] = [];
 
-    constructor(private readonly resultActions?: BuildResultActions) {}
+    constructor(private readonly resultActions?: BuildResultActions, private readonly action = "Build") {}
 
     reset(): void {
         this.stages.clear();
@@ -38,7 +39,7 @@ export class VsCodeRunProgress {
         this.actions = [];
     }
 
-    report(event: OperationProgress<BuildOutput>): void {
+    report(event: OperationProgress<unknown>): void {
         if ((this.operation && this.operation !== event.operationId) || this.sequence >= event.sequence) return;
         this.operation = event.operationId;
         this.sequence = event.sequence;
@@ -50,7 +51,14 @@ export class VsCodeRunProgress {
             diagnostics.set(JSON.stringify(diagnostic), diagnostic);
             if (diagnostic.log) outputs.set(key(diagnostic.log), diagnostic.log);
         }
-        this.stages.set(event.stage, { id: event.stage, phase: event.phase, percent: event.progress ?? previous?.percent, outputs, diagnostics });
+        const status = previous?.status ?? [];
+        if (event.detail) {
+            status.push(event.detail);
+            if (status.length > 100) status.shift();
+        }
+        this.stages.set(event.stage, {
+            id: event.stage, phase: event.phase, percent: event.progress ?? previous?.percent, outputs, diagnostics, status,
+        });
     }
 
     complete(output: BuildOutput | undefined): void {
@@ -104,7 +112,9 @@ export class VsCodeRunProgress {
             return `<button data-action="step:${index}" aria-pressed="${stage === chosen}" class="run-node${marker}"
 title="${escapeHtml(stage.id + " · " + details)}"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(details)}</small></button>`;
         }).join("");
-        const diagnostics = [...(chosen || stages.at(-1))?.diagnostics.values() ?? []];
+        const stage = chosen || stages.at(-1);
+        const diagnostics = [...stage?.diagnostics.values() ?? []];
+        const status = stage?.status ?? [];
         const logs = [...new Set(diagnostics.flatMap(item => [...item.logReferences ?? [], ...item.log ? [item.log.uri] : []]))];
         const refs = this.visibleOutputs();
         return `<style>
@@ -118,10 +128,12 @@ background:var(--vscode-progressBar-background);margin-inline-end:.4rem;animatio
 @keyframes sarga-progress{from{opacity:.35}to{opacity:1}}@media(prefers-reduced-motion:reduce){.run-node.running strong::before{animation:none}}
 .run-step{overflow-wrap:anywhere;border-inline-start:2px solid var(--vscode-panel-border);padding-inline-start:.85rem}
 .run-step ul{padding-inline-start:1.2rem}.run-step button{margin:.2rem .25rem .25rem 0}
-</style><section aria-label="Build progress"><h2>Progress</h2><div class="run-graph" role="group" aria-label="Build stages">${graph}</div></section>
-<section class="run-step" aria-label="Selected build step">${chosen ? `<h3>${escapeHtml(chosen.id)}</h3>` : ""}
+</style><section aria-label="${this.action} progress"><h2>Progress</h2>
+<div class="run-graph" role="group" aria-label="${this.action} stages">${graph}</div></section>
+<section class="run-step" aria-label="Selected ${this.action.toLowerCase()} step">${chosen ? `<h3>${escapeHtml(chosen.id)}</h3>` : ""}
 ${list(diagnostics.map(item => `${item.code} · ${item.message}`))}
 ${logs.length ? "<h3>Logs</h3>" + list(logs) : ""}
+${status.length ? `<h3>SDK status</h3><pre>${escapeHtml(status.join("\n"))}</pre>` : ""}
 ${refs.length ? `<h3>Run Results</h3><ul>${refs.map((ref, index) => `<li><button data-action="result:${index}" title="${escapeHtml(ref.uri)}">
 ${escapeHtml(ref.format + " · " + (ref.receiptId ?? ref.identity))}</button>${key(ref) === this.primary ? " · Primary" : ""}</li>`).join("")}</ul>` : ""}
 ${this.actions.map((action, index) => `<button data-action="result-action:${index}">${escapeHtml(action.title)}</button>`).join("")}</section>`;

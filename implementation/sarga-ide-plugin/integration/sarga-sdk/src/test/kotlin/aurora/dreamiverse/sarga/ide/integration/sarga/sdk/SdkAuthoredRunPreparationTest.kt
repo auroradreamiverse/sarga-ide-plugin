@@ -1,17 +1,22 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunOutcome
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunItemScope
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -67,11 +72,59 @@ class SdkAuthoredRunPreparationTest {
         }
     }
 
+    @Test
+    fun keepsConcurrentChildStatusAndSavedLogsWithTheirOwnOperations() {
+        SdkRequestReplay(root, "band", commands = setOf("run")).use { provider ->
+            val owner = provider.scope.root
+            val program =
+                Files.writeString(
+                    owner.resolve("cli-process"),
+                    """
+                    #!/bin/sh
+                    for arg in "${'$'}@"; do selector="${'$'}arg"; done
+                    printf 'Prepare %s\n' "${'$'}selector" >&2
+                    printf 'Reuse %s\n' "${'$'}selector" >&2
+                    printf '%s/output%s.blend\n' "${'$'}PWD" "${'$'}selector"
+                    """.trimIndent(),
+                )
+            assertTrue(program.toFile().setExecutable(true))
+            val source = Files.writeString(owner.resolve("RingBand.sarga"), "class RingBand")
+            channel(provider, advertisesRefresh = true, launcher = program).use { sdk ->
+                val providerRun = SdkAuthoredRun(sdk, SdkResultMapper())
+                val band = review(provider, source, Producer(BuildHierarchyKind.COMPONENT, ":band", "--component"))
+                val cup = review(provider, source, Producer(BuildHierarchyKind.ASSEMBLY, ":cup", "--assembly"))
+                val first = providerRun.run(approve(band, null))
+                val second = providerRun.run(approve(cup, owner.toUri()))
+                assertNotEquals(first.id, second.id)
+                assertOperation(first, ":band", null)
+                assertOperation(second, ":cup", owner.toUri())
+            }
+        }
+    }
+
+    private fun assertOperation(
+        operation: Operation<AuthoredRunOutcome>,
+        selector: String,
+        scope: Uri?,
+    ) {
+        val events = operation.events().use { it.toList() }
+        assertTrue(events.all { it.operationId == operation.id })
+        assertEquals(events.indices.map(Int::toLong), events.map { it.sequence })
+        assertEquals(listOf("Prepare $selector", "Reuse $selector"), events.mapNotNull { it.detail })
+        assertEquals(OperationPhase.COMPLETED, events.last().phase)
+        val outcome = (events.last().terminal as Result.Success).value
+        assertEquals(scope, outcome.refreshScope)
+        assertEquals(listOf(root.toRealPath().resolve("output$selector.blend").toUri()), outcome.outputPaths)
+        assertTrue(Files.readString(Path.of(outcome.log.uri)).contains("Reuse $selector"))
+        assertEquals(operation.id, outcome.log.producer)
+    }
+
     private fun channel(
         provider: SdkRequestReplay,
         advertisesRefresh: Boolean,
+        launcher: Path = Path.of(provider.channel.handle),
     ) = SdkConnection(
-        Path.of(provider.channel.handle),
+        launcher,
         provider.target.workspace,
         provider.channel.revision,
         setOf("run"),

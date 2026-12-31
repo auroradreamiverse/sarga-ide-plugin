@@ -20,7 +20,10 @@ internal class SdkAuthoredRun(
         SdkOperation("run") {
             val command = prepare(request)
             if (command is Result.Failure) return@SdkOperation command
-            val reply = execute(channel, (command as Result.Success).value)
+            val reply =
+                execute(channel, (command as Result.Success).value, onErrorLine = { line ->
+                    if (line.isNotBlank()) publish("run", OperationPhase.RUNNING, detail = line.take(4096))
+                })
             val directory = channel.outputDirectory("build/sarga/ide")
             val path = Files.createTempFile(directory, "run-$id-", ".log")
             Files.writeString(path, listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n"))

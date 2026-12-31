@@ -35,9 +35,14 @@ internal suspend fun openAuthoredRunReview(
     val choices = review.measurements.map { binding -> requests.read { it.measurements(binding.query) } }
     withContext(Dispatchers.EDT) {
         val view =
-            IntellijAuthoredRunReview(requests, review, choices) { current, scope ->
+            IntellijAuthoredRunReview(
+                requests,
+                review,
+                choices,
+                IntellijRunProgressView(project),
+            ) { current, scope, observe ->
                 if (current.publicRun) {
-                    startAuthoredRun(requests, current, scope)
+                    startAuthoredRun(requests, current, scope, observe)
                 } else {
                     run(current)
                     null
@@ -51,6 +56,7 @@ private suspend fun startAuthoredRun(
     requests: IntellijRequests,
     review: BuildItemReview,
     scope: Uri?,
+    observe: (SargaProgress) -> Unit,
 ): AuthoredRunOutcome? {
     val target = review.query.target
     val action = "run.authored"
@@ -65,7 +71,7 @@ private suspend fun startAuthoredRun(
     return requests.run(
         "Running the selected Sarga item",
         draft.copy(grant = grant),
-        {},
+        observe,
         SargaWorkflowServer::runAuthored,
     )
 }
@@ -74,7 +80,8 @@ private class IntellijAuthoredRunReview(
     private val requests: IntellijRequests,
     original: BuildItemReview,
     initialChoices: List<BuildMeasurementSet>,
-    private val run: suspend (BuildItemReview, Uri?) -> AuthoredRunOutcome?,
+    private val progress: IntellijRunProgressView,
+    private val run: suspend (BuildItemReview, Uri?, (SargaProgress) -> Unit) -> AuthoredRunOutcome?,
 ) : JPanel(BorderLayout()),
     Disposable {
     private var review = original
@@ -96,8 +103,15 @@ private class IntellijAuthoredRunReview(
             },
             BorderLayout.NORTH,
         )
-        add(fields, BorderLayout.CENTER)
-        add(summary, BorderLayout.SOUTH)
+        add(
+            JPanel().apply {
+                layout = BoxLayout(this, BoxLayout.Y_AXIS)
+                add(fields)
+                add(progress)
+                add(summary)
+            },
+            BorderLayout.CENTER,
+        )
         runButton.addActionListener {
             if (review.diagnostics.isEmpty()) update(review.query, executing = true)
         }
@@ -106,6 +120,7 @@ private class IntellijAuthoredRunReview(
 
     override fun dispose() {
         job?.cancel()
+        progress.close()
     }
 
     private fun render(running: Boolean = false) {
@@ -188,7 +203,8 @@ private class IntellijAuthoredRunReview(
                     }
                     if (executing && !changed && current.diagnostics.isEmpty()) {
                         val scope = withContext(Dispatchers.EDT) { current.refreshScope.takeIf { cold } }
-                        val output = run(current, scope)
+                        val observe = withContext(Dispatchers.EDT) { progress.begin() }
+                        val output = run(current, scope, observe)
                         withContext(Dispatchers.EDT) { result = output }
                     }
                 } catch (cancelled: CancellationException) {

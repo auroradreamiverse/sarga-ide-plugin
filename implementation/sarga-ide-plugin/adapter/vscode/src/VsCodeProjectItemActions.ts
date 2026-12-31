@@ -114,7 +114,7 @@ export class VsCodeProjectItemActions {
             const request: PipelineSelection = { target, pipeline: registration.ref, registration, inputs: [], stageId: placement?.stage.id };
             const graph = placement && await this.creative.pipelineGraph(request);
             const stageId = request.stageId;
-            const selected = { ...request, graphRevision: graph?.revision };
+            const selected = { ...request, graphRevision: graph?.revision, itemReview: placement ? review : undefined };
             await this.contextual.openSelection({ workspace, subject: { workflow: { pipeline: { request: selected, graph } } } },
                 stageId ? "pipeline.run-stage" : "pipeline.run");
             return;

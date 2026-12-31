@@ -314,17 +314,18 @@ export class VsCodeRunDebugViews {
         return showAuthoredRunReview(this.views, query,
             selected => this.requests.read<BuildItemReview>("sarga/run/reviewItem", selected),
             binding => this.requests.read<BuildMeasurementSet>("sarga/project/measurements", binding.query),
-            (review, scope) => review.publicRun ? this.startAuthoredRun(review, scope) : invoke(review));
+            (review, scope, observe) => review.publicRun ? this.startAuthoredRun(review, scope, observe) : invoke(review));
     }
 
-    private async startAuthoredRun(review: BuildItemReview, refreshScope?: string): Promise<AuthoredRunOutcome | undefined> {
+    private async startAuthoredRun(review: BuildItemReview, refreshScope: string | undefined,
+        observe: (event: OperationProgress<AuthoredRunOutcome>) => void): Promise<AuthoredRunOutcome | undefined> {
         const { target } = review.query;
         const detail = `${review.item.selector}\n${review.source.uri}\n${cacheSummary(refreshScope)}`;
         const grant = await reviewGrant(target.workspace, "run.authored", cacheApproval(review.fingerprint, refreshScope),
             "Run the selected Sarga item?", detail);
         if (!grant) return undefined;
         return this.requests.run<AuthoredRunOutcome>("sarga/run/authored", { review, grant, refreshScope },
-            "Running the selected Sarga item");
+            "Running the selected Sarga item", observe);
     }
 
     async gameBuild(target: TargetRef, label: string, entry?: string): Promise<void> {

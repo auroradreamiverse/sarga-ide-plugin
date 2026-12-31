@@ -415,6 +415,12 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
                 review: component, grant: forged, refreshScope: differentProject,
             }), /run\.refresh-scope/u);
             assert.equal(review.diagnostics[0]?.code, "build.measurement-override-unavailable");
+            await assert.rejects(operation("sarga/pipelines/run", {
+                target: owner.ref,
+                pipeline: { target: owner.ref, uri: review.placement!.source.uri, format: "yaml",
+                    identity: review.placement!.source.contentDigest },
+                inputs: [], itemReview: review, stageId: "assembly",
+            }), /run\.item-selection/u);
             await assert.rejects(requestWorkflow(connection, "sarga/run/reviewItem", {
                 ...runReview, runScope: { pipelineId: pipeline.id, stageId: "assembly" },
             }, ignoreDiagnostics), /no longer uses this producer/u);

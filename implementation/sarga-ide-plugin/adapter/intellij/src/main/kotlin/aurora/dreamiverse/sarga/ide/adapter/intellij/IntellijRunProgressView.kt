@@ -21,6 +21,8 @@ import javax.swing.JButton
 import javax.swing.JPanel
 import javax.swing.JProgressBar
 
+private const val MAX_STATUS_LINES = 100
+
 /** Displays only stages and evidence reported by the selected operation. */
 internal class IntellijRunProgressView(
     private val project: Project,
@@ -102,6 +104,7 @@ internal class IntellijRunProgressView(
         stage.percent = event.progress ?: stage.percent
         event.outputs.forEach { stage.receipts[it.identity to it.uri] = it }
         stage.diagnostics += event.diagnostics
+        event.detail?.let(stage::recordStatus)
         event.diagnostics.mapNotNull(Diagnostic::log).forEach { stage.receipts[it.identity to it.uri] = it }
         render()
     }
@@ -116,9 +119,13 @@ internal class IntellijRunProgressView(
         val highlighted = active?.let(stages::get)
         val stage = highlighted ?: stages.values.lastOrNull()
         details.text =
-            stage?.diagnostics.orEmpty().joinToString("\n") { issue ->
-                (listOf(issue.description()) + issue.logReferences).joinToString("\n")
-            }
+            buildList {
+                stage?.diagnostics.orEmpty().forEach { issue ->
+                    add(issue.description())
+                    addAll(issue.logReferences)
+                }
+                addAll(stage?.status.orEmpty())
+            }.joinToString("\n")
         details.isVisible = details.text.isNotBlank()
         results.removeAll()
         val receipts = highlighted?.receipts?.values?.toList() ?: outputs
@@ -220,7 +227,13 @@ internal class IntellijRunProgressView(
         var percent: Int? = null,
         val receipts: MutableMap<Pair<String, java.net.URI>, ArtefactRef> = linkedMapOf(),
         val diagnostics: MutableSet<Diagnostic> = linkedSetOf(),
-    )
+        val status: ArrayDeque<String> = ArrayDeque(),
+    ) {
+        fun recordStatus(line: String) {
+            if (status.size == MAX_STATUS_LINES) status.removeFirst()
+            status.addLast(line)
+        }
+    }
 
     private companion object {
         val resultActions =

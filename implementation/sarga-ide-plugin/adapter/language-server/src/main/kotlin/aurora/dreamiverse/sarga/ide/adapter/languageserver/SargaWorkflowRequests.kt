@@ -350,7 +350,12 @@ internal class SargaWorkflowRequests(
     @JsonRequest("pipelines/run")
     fun runPipeline(request: WorkflowRequest<PipelineRequest>) =
         operations.run(request.progressToken, workspace = request.input.target.workspace) {
-            creative(request.input.target) { Result.success(it.runPipeline(request.input)) }
+            creative(request.input.target) { client ->
+                when (val current = reviewedPipelineRun(request.input)) {
+                    is Result.Failure -> current
+                    is Result.Success -> Result.success(client.runPipeline(request.input))
+                }
+            }
         }
 
     @JsonRequest("pipelines/listRuns")
@@ -533,6 +538,41 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("operations/cancel")
     fun cancel(request: CancelOperation) = operations.read { operations.cancel(request.id) }
+
+    private fun reviewedPipelineRun(request: PipelineRequest): Result<Unit> {
+        val review = request.itemReview ?: return Result.success(Unit)
+        val stage = review.placement
+        val matchingOrigin =
+            stage?.source?.let { it.uri == request.pipeline.uri && it.contentDigest == request.pipeline.identity } ==
+                true
+        val matchingStage =
+            stage?.let { it.stage.id == request.stageId && it.pipeline.selector == request.registration?.id } == true
+        return if (!matchingOrigin || !matchingStage || review.query.target != request.target) {
+            workspaceFailure("run.item-selection", "Review the same pipeline stage and its inputs.")
+        } else {
+            when (val current = clients.project.buildItemReview.review(review.query)) {
+                is Result.Failure -> {
+                    current
+                }
+
+                is Result.Success -> {
+                    when {
+                        current.value != review -> {
+                            workspaceFailure("run.item-stale", "The authored selection changed. Review it again.")
+                        }
+
+                        review.diagnostics.isNotEmpty() -> {
+                            Result.failure(review.diagnostics)
+                        }
+
+                        else -> {
+                            Result.success(Unit)
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private inline fun <T> reviewedBuild(
         request: BuildRequest,

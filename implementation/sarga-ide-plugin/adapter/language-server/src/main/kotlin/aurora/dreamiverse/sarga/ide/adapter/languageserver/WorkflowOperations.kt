@@ -42,6 +42,7 @@ internal data class WorkflowProgress<T>(
     val diagnostics: List<Diagnostic>,
     val snapshot: T?,
     val elapsed: Duration?,
+    val detail: String?,
 )
 
 internal data class ActiveWorkflowView(
@@ -209,9 +210,23 @@ internal class WorkflowOperations(
         )
     }
 
-    private fun <T> progress(token: String, event: OperationEvent<T>) {
-        val payload = WorkflowProgress(event.operationId, event.sequence, event.stage, event.phase, event.progress,
-            event.outputs, event.diagnostics, event.snapshot, event.elapsed)
+    private fun <T> progress(
+        token: String,
+        event: OperationEvent<T>,
+    ) {
+        val payload =
+            WorkflowProgress(
+                event.operationId,
+                event.sequence,
+                event.stage,
+                event.phase,
+                event.progress,
+                event.outputs,
+                event.diagnostics,
+                event.snapshot,
+                event.elapsed,
+                event.detail,
+            )
         client()?.notifyProgress(ProgressParams(Either.forLeft(token), Either.forRight(payload)))
     }
 

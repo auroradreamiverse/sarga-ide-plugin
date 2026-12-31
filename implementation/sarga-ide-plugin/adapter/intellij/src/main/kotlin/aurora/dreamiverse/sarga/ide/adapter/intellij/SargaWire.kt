@@ -40,4 +40,5 @@ internal data class SargaProgress(
     val phase: OperationPhase? = null,
     val operationId: String? = null,
     val sequence: Long? = null,
+    val detail: String? = null,
 )

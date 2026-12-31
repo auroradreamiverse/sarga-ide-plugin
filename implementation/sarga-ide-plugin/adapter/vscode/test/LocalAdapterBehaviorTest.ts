@@ -94,6 +94,23 @@ test("opens the exact standalone Presentation board through the project tree", (
     return verifyPresentationWorkbench(root, local, project({ ...sdk, workspace: { ...sdk.workspace, root: root.toString() } }));
 });
 test("pins destination-bound native builds and launches the exact primary receipt", () => verifyDestinationBuild(context, root, local));
+test("keeps live SDK status with the Run operation that reported it", () => {
+    const { VsCodeRunProgress } = require("../src/VsCodeRunProgress") as typeof import("../src/VsCodeRunProgress");
+    const panel = new VsCodeRunProgress(undefined, "Run");
+    const first = { operationId: "reviewed-band", sequence: 1, stage: "run", phase: OperationPhase.Running,
+        outputs: [], diagnostics: [], detail: "Prepare :band <reviewed>" };
+    panel.report(first);
+    panel.report({ ...first, operationId: "another-band", sequence: 2, detail: "Other invocation" });
+    panel.report({ ...first, detail: "Duplicate event" });
+    panel.report({ ...first, sequence: 2, detail: "Reuse :band" });
+    panel.report({ ...first, sequence: 3, phase: OperationPhase.Completed, detail: undefined });
+    const output = panel.render();
+    assert.match(output, /aria-label="Run progress"/u);
+    assert.match(output, /Prepare :band &lt;reviewed&gt;\nReuse :band/u);
+    assert.match(output, /Completed/u);
+    assert.doesNotMatch(output, /Other invocation|Duplicate event/u);
+});
+
 test("forwards run, role, Stop and reviewed attach to the native adapter", () => verifyRunDebugHandoff(context, root, local));
 // The installed SDK has no scoped native package action for the Beacon Run fixture.
 test("reviews the exact SDK package in Build and requires fresh approval after a stale selection", async () => {

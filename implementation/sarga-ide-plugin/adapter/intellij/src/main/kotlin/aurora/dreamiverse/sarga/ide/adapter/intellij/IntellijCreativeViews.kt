@@ -408,13 +408,17 @@ private suspend fun runPipeline(
     val inputs = pipelineInputs(requests, target, entry.id, graph, stageId, fixed, selection.inputBindings) ?: return
     val action = if (stageId == null) "pipeline.run" else "pipeline.stage"
     val node = graph.nodes.singleOrNull { it.id == stageId }
-    val review = listOfNotNull(
-        "Run $label at ${graph.revision}?",
-        "Pipeline · ${entry.id} · ${selection.pipeline.identity}",
-        "Target · ${target.module} · ${target.target}",
-        (node?.sdkStage?.profile ?: graph.profile ?: selection.profile)?.let { "Profile · $it" },
-        node?.let(::stageSummary),
-    ) + inputs.map { (slot, receipt) -> "$slot · ${receipt.receiptId} · ${receipt.identity}" }
+    val review =
+        listOfNotNull(
+            "Run $label at ${graph.revision}?",
+            "Pipeline · ${entry.id} · ${selection.pipeline.identity}",
+            "Target · ${target.module} · ${target.target}",
+            (node?.sdkStage?.profile ?: graph.profile ?: selection.profile)?.let { "Profile · $it" },
+            node?.let(::stageSummary),
+        ) +
+            selection.itemReview?.measurements.orEmpty().map { input ->
+                "${input.query.input} · ${input.variant} · ${input.digest.digest}"
+            } + inputs.map { (slot, receipt) -> "$slot · ${receipt.receiptId} · ${receipt.identity}" }
     requests.review(target.workspace, action, target.graphFingerprint, review.joinToString("\n"))?.let { grant ->
         val reviewed =
             selection.copy(

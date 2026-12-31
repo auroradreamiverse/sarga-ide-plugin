@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
-import type { ArtefactRef } from "./SargaProtocol";
+import type { ArtefactRef, OperationProgress } from "./SargaProtocol";
+import { VsCodeRunProgress } from "./VsCodeRunProgress";
 import { cacheSummary, warmCache } from "./VsCodeBuildItemReviewView";
 import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
@@ -14,12 +15,14 @@ export interface AuthoredRunOutcome {
 export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildItemReviewQuery,
     load: (query: BuildItemReviewQuery) => Promise<BuildItemReview>,
     measurements: (binding: BuildItemReview["measurements"][number]) => Promise<BuildMeasurementSet>,
-    run: (review: BuildItemReview, scope?: string) => Promise<AuthoredRunOutcome | void>): Promise<void> {
+    run: (review: BuildItemReview, scope: string | undefined,
+        observe: (event: OperationProgress<AuthoredRunOutcome>) => void) => Promise<AuthoredRunOutcome | void>): Promise<void> {
     let review = await load(query);
     let choices = await Promise.all(review.measurements.map(measurements));
     let message = "";
     let cold = false;
     let result: AuthoredRunOutcome | void;
+    const progress = new VsCodeRunProgress(undefined, "Run");
     let busy = false;
     let closed = false;
     const script = `document.addEventListener("change", event => {
@@ -30,7 +33,8 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
         }
     });`;
     const panel = views.presentationPanel("Sarga Run", render(), [], true, event => {
-        if (!busy) void select(event);
+        if (event.startsWith("step:")) void progress.select(event, update);
+        else if (!busy) void select(event);
     }, script);
     panel.onDidDispose(() => { closed = true; });
     const update = () => {
@@ -64,7 +68,11 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
                     cold = cold && !!review.refreshScope;
                     message = "The authored inputs changed. Review the current selection.";
                 } else if (!closed) {
-                    result = await run(current, cold ? current.refreshScope : undefined);
+                    progress.reset();
+                    result = await run(current, cold ? current.refreshScope : undefined, event => {
+                        progress.report(event);
+                        update();
+                    });
                 }
             }
         } catch (failure) {
@@ -112,6 +120,7 @@ border:1px solid var(--vscode-dropdown-border)}button:disabled{opacity:.55}[role
 </select><small>${escapeHtml(cacheDetail)}</small></label>
 ${fields ? `<section><h2>Measurement inputs</h2>${fields}</section>` : ""}
 <article aria-label="Run inputs">${detail.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</article>
+${progress.render()}
 ${results ? `<section><h2>Results</h2>${results.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}
 ${problems.length ? `<section role="status">${problems.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}`;
     }
