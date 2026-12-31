@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationViewRef
@@ -35,12 +36,13 @@ internal class IntellijPresentationView(private val project: Project) {
         player: IntellijStoryboardWorkspace,
         selection: IntellijStoryboardWorkspace.Selection,
         title: String,
-        workspace: WorkspaceRef,
+        board: PresentationBoardRef,
         lease: PresentationViewRef,
     ) {
         var attached = false
         try {
-            validatePresentationLease(workspace, lease)
+            validatePresentationLease(board.session.workspace, lease)
+            require(lease.board == board) { "Presentation returned a playback view for a different storyboard." }
             attached = withContext(Dispatchers.EDT + NonCancellable) {
                 player.replace(selection) {
                     val separator = if (lease.viewUri.rawQuery == null) "?" else "&"

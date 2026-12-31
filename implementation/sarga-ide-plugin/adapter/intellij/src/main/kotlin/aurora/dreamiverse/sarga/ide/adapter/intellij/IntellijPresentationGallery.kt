@@ -183,7 +183,7 @@ internal class IntellijPresentationGallery(
                 IntellijPresentationViewQuery(exact, ref.entryId, true),
                 SargaWorkflowServer::presentationView,
             )
-            hosted.replace(player, selection, board.title, exact.session.workspace, lease)
+            hosted.replace(player, selection, board.title, exact.copy(entryId = null, entryRevision = null), lease)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -293,7 +293,13 @@ internal class IntellijPresentationGallery(
     private suspend fun board(ref: PresentationBoardRef): StoryboardView =
         requests.query<StoryboardView>(ref, SargaWorkflowServer::presentationBoard).also {
             val current = checkNotNull(it.presentationBoard)
-            check(current.boardId == ref.boardId && current.session == ref.session) {
+            val expected =
+                ref.copy(
+                    boardRevision = ref.boardRevision ?: current.boardRevision,
+                    sourceDigest = ref.sourceDigest ?: current.sourceDigest,
+                    entryRevision = ref.entryRevision ?: current.entryRevision,
+                )
+            check(current == expected) {
                 "Presentation returned a different storyboard selection."
             }
         }

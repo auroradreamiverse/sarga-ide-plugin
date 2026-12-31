@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type { PresentationBoardRef, PresentationReceiptOutput, PresentationReceiptRef, PresentationTimingSelection,
     PresentationViewRef, PresentationWorkspaceSnapshot, StoryboardView } from "./CreativeProtocol";
@@ -197,9 +198,7 @@ export class VsCodePresentationGallery {
         try {
             const board = await this.requests.read<StoryboardView>("sarga/storyboards/board", ref);
             const exact = board.presentationBoard;
-            if (!exact || exact.boardId !== ref.boardId || exact.session.hostGeneration !== ref.session.hostGeneration ||
-                exact.session.workspace.id !== workspace.id || exact.session.workspace.root !== workspace.root ||
-                exact.session.workspace.revision !== workspace.revision) {
+            if (!exact || !matchesBoard(ref, exact)) {
                 throw new Error("Presentation returned a different storyboard selection.");
             }
             if (!board.presentationTiming) {
@@ -209,11 +208,16 @@ export class VsCodePresentationGallery {
             const lease = await this.requests.read<PresentationViewRef>("sarga/storyboards/presentation", {
                 board: exact, entryId: ref.entryId, playback: true,
             });
-            if (lease.board.boardId !== exact.boardId || lease.board.session.hostGeneration !== exact.session.hostGeneration) {
+            try {
+                const expected = { ...exact, entryId: undefined, entryRevision: undefined };
+                if (!matchesBoard(expected, lease.board) || (lease.playback && !matchesBoard(lease.board, lease.playback.ref.board))) {
+                    throw new Error("Presentation returned a playback view for a different storyboard.");
+                }
+                player.replace(generation, this.leases.playback(board.title, lease));
+            } catch (failure) {
                 if (lease.playback) this.leases.release(lease.playback);
-                throw new Error("Presentation returned a playback view for a different storyboard.");
+                throw failure;
             }
-            player.replace(generation, this.leases.playback(board.title, lease));
         } catch (failure) {
             player.replace(generation, { html: `<p role="alert">${escapeHtml(failure instanceof Error ? failure.message : String(failure))}</p>` });
         }
@@ -329,4 +333,13 @@ function sameDocument(left: string, right: string): boolean {
     const a = vscode.Uri.parse(left);
     const b = vscode.Uri.parse(right);
     return a.scheme === "file" && b.scheme === "file" && a.fsPath === b.fsPath;
+}
+
+function matchesBoard(selected: PresentationBoardRef, actual: PresentationBoardRef): boolean {
+    return isDeepStrictEqual(selected.session, actual.session) &&
+        selected.boardId === actual.boardId && selected.catalogueRevision === actual.catalogueRevision &&
+        (selected.entryId ?? undefined) === (actual.entryId ?? undefined) &&
+        (selected.boardRevision ?? actual.boardRevision) === actual.boardRevision &&
+        (selected.sourceDigest ?? actual.sourceDigest) === actual.sourceDigest &&
+        (selected.entryRevision ?? actual.entryRevision) === actual.entryRevision;
 }

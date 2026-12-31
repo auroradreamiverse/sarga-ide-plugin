@@ -521,8 +521,15 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
             for ((identity, diagnostic) in listOf(
                 null to "Required value was null",
                 departure to "different storyboard selection",
+                exact.copy(boardRevision = "e".repeat(64)) to "different storyboard selection",
             )) {
-                boardReply(board.copy(presentationBoard = identity, presentationTiming = null))
+                boardReply(
+                    board.copy(
+                        revision = identity?.boardRevision ?: board.revision,
+                        presentationBoard = identity,
+                        presentationTiming = null,
+                    ),
+                )
                 assertFailure(diagnostic) { gallery.open(exact) }
                 assertSame(previous, editorContent("Storyboard Player"))
                 assertTrue(find<JBLabel>(previous).any { it.text.contains("1 boards") })

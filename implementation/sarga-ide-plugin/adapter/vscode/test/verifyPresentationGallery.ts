@@ -350,6 +350,7 @@ export async function verifyPresentationReceipts(root: vscode.Uri, port: string)
 
 export async function verifyPresentationWorkbench(root: vscode.Uri, port: string, sdk: ProjectSnapshot): Promise<void> {
     let owner: ProjectChange;
+    let mode: "timed" | "stills" | "revision changed" = "timed";
     let sdkTarget: TargetRef | undefined;
     const native: ArtefactRef = { identity: "street-frame", format: "png", uri: Utils.joinPath(root, "street.png").toString() };
     const fixture = setup(root, (method, input) => {
@@ -366,6 +367,13 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
                 return { revision: "gallery-3", items: [fixture.board], next: "second" };
             case "sarga/storyboards/board":
                 assert.deepEqual(input, fixture.exact);
+                if (mode === "stills") {
+                    return { ...fixture.board, presentationTiming: undefined,
+                        shots: [...fixture.board.shots, { ...fixture.board.shots[0], id: "roof", title: "Rooftop" }] };
+                }
+                if (mode === "revision changed") {
+                    return { ...fixture.board, presentationBoard: { ...fixture.exact, boardRevision: "arrival-9" } };
+                }
                 return { ...fixture.board, presentationPreviews: [{
                     receipt: { ownerKind: "SDK", workspace: fixture.workspace.id, receiptId: "street-8", digest: "e".repeat(64) },
                     board: fixture.exact,
@@ -412,6 +420,22 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         assert.ok(board.command);
         await commands.executeCommand(board.command.command, ...board.command.arguments ?? []);
         await assertWebview(port, "Storyboard Player", `document.querySelector("iframe")?.src === ${JSON.stringify(player + "&layout=standalone&surface=immersive")}`);
+
+        mode = "stills";
+        await commands.executeCommand(board.command.command, ...board.command.arguments ?? []);
+        await assertWebview(port, "Storyboard Player", `(() => {
+            if (document.querySelector("output")?.textContent !== "1 / 2") return false;
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+            return true;
+        })()`);
+        await assertWebview(port, "Storyboard Player",
+            'document.querySelector("output")?.textContent === "2 / 2" && document.querySelector("img")?.alt === "Rooftop"');
+        assert.equal(webviewTabs().filter(panel => panel.label === "Storyboard Player").length, 1);
+        mode = "revision changed";
+        await commands.executeCommand(board.command.command, ...board.command.arguments ?? []);
+        await assertWebview(port, "Storyboard Player",
+            'document.querySelector("[role=alert]")?.textContent.includes("different storyboard selection")');
+        mode = "timed";
 
         sdkTarget = sdk.targets[0].ref;
         owner = { ...owner, presentation: undefined, project: { ...sdk, active: sdkTarget, presentation } };
