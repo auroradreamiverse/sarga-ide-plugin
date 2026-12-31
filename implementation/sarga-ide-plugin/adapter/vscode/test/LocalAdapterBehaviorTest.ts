@@ -278,7 +278,11 @@ test("keeps the selected SDK pipeline node and its exact verified receipt in Run
     panel.reportPipeline(update);
     await panel.select("step:0", () => {});
     await panel.select("logs", () => {});
-    await panel.select("result:0", () => {});
+    assert.match(panel.render(), /band\.log/u);
+    await panel.select("details", () => {});
+    const action = panel.render().match(/data-action="(result:[^"]+)"/u)?.[1];
+    assert.ok(action);
+    await panel.select(action, () => {});
     await panel.select("result-action:0", () => {});
     panel.reportPipeline({ ...update, sequence: 2, stage: "ring", phase: OperationPhase.Completed });
     const output = panel.render();
@@ -287,6 +291,24 @@ test("keeps the selected SDK pipeline node and its exact verified receipt in Run
     assert.match(output, /band-receipt|band\.log/u);
     assert.doesNotMatch(output, /diamond-receipt/u);
     assert.match(output, /data-action="step:0" aria-pressed="true"/u);
+});
+
+test("keeps a completed run with only a log in its own empty Run Results", async () => {
+    const { VsCodeRunProgress } = require("../src/VsCodeRunProgress") as typeof import("../src/VsCodeRunProgress");
+    const first = new VsCodeRunProgress(undefined, "Run");
+    const second = new VsCodeRunProgress(undefined, "Run");
+    const log: ArtefactRef = { target: target("course"), format: "log", uri: root.toString() + "client.log", identity: "log-digest" };
+    first.completeOutputs([log], undefined, "beacon-client");
+    second.completeOutputs([], undefined, "beacon-editor");
+    await first.select("results", () => {});
+    assert.match(first.render(), /Artefacts from this run/u);
+    assert.match(first.render(), /No artefacts for this run/u);
+    assert.match(first.render(), /beacon-client/u);
+    assert.doesNotMatch(first.render(), /client\.log|beacon-editor/u);
+    assert.doesNotMatch(second.render(), /beacon-client/u);
+    await first.select("logs", () => {});
+    assert.match(first.render(), /client\.log/u);
+    assert.doesNotMatch(first.render(), /No artefacts for this run/u);
 });
 
 test("shows the selected producer's exact saved and stale artefacts", async () => {
@@ -396,7 +418,7 @@ test("reviews the exact SDK package in Build and requires fresh approval after a
         assert.equal(form.evaluate('document.querySelector(".run-step").textContent.includes("course-package")'), false);
         form.evaluate(`document.querySelector('[data-action="step:1"]').click()`);
         assert.equal(form.evaluate('document.querySelector(".run-step").textContent.includes("compile.log")'), false);
-        form.evaluate(`document.querySelector('[data-action="result:0"]').click()`);
+        form.evaluate(`document.querySelector('[data-action^="result:"]').click()`);
         await assertWebview(local, "Sarga Run", `document.querySelector('[data-action="result-action:0"]')?.textContent === "Run Saved Build"`);
         assert.equal(form.evaluate('document.querySelector(".run-step").textContent.includes("Review Delivery")'), false);
         form.evaluate(`document.querySelector('[data-action="result-action:0"]').click()`);

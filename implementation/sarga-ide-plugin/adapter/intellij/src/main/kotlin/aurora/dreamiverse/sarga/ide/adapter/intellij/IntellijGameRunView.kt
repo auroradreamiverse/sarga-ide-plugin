@@ -280,8 +280,7 @@ private class IntellijGameRunView(
             if (result != null) {
                 withContext(Dispatchers.EDT) {
                     session = result
-                    val primary = result.roles.firstOrNull()?.build
-                    progress.completeOutputs(result.outputs + result.logs + listOfNotNull(primary), primary)
+                    progress.completeOutputs(result.outputs + result.logs, runId = result.id)
                 }
             }
         }

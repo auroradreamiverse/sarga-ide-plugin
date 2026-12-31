@@ -519,7 +519,7 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         await assertDialog(portFile, "Run this pipeline selection?", mesh.receiptId!);
         await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
         await assertWebview(portFile, "Sarga Run",
-            `document.querySelector('[data-action="result:0"]')?.title === ${JSON.stringify(content.uri)}`);
+            `document.querySelector('[data-action^="result:"]')?.title === ${JSON.stringify(content.uri)}`);
         await clickRunView(portFile, "step:1");
         await assertWebview(portFile, "Sarga Run",
             'document.querySelector(".run-step h3")?.textContent === "import-beacon"');
@@ -571,7 +571,7 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         await clickRunView(portFile, "run");
         await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
         await assertWebview(portFile, "Sarga Run",
-            `document.querySelector('[data-action="result:0"]')?.title === ${JSON.stringify(content.uri)} &&
+            `document.querySelector('[data-action^="result:"]')?.title === ${JSON.stringify(content.uri)} &&
             document.querySelector('[data-action="step:0"]')?.textContent.includes("Reused")`);
         const stopped = runReviewed(creative, graphSelection);
         await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
@@ -579,7 +579,7 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         await clickRunView(portFile, "run");
         await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
         await assertWebview(portFile, "Sarga Run",
-            `document.querySelector('[data-action="result:0"]')?.title === ${JSON.stringify(mesh.uri)} &&
+            `document.querySelector('[data-action^="result:"]')?.title === ${JSON.stringify(mesh.uri)} &&
             document.querySelector("[role=status]")?.textContent.includes("stopped after the export")`);
     });
 }

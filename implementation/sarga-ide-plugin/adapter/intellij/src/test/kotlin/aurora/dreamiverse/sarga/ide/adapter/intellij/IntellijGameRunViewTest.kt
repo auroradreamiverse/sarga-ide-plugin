@@ -139,6 +139,25 @@ internal class IntellijGameRunViewTest : IntellijSdkPlatformTestCase() {
         evidence.close()
     }
 
+    fun testRunResultsDistinguishTheEmptyInvocationFromItsLog() {
+        val first = IntellijRunProgressView(project, interactiveLogs = true)
+        val second = IntellijRunProgressView(project, interactiveLogs = true)
+        val log = stageReceipts().getValue("band").single().copy(format = "log")
+        first.completeOutputs(listOf(log), runId = "beacon-client")
+        second.completeOutputs(emptyList(), runId = "beacon-editor")
+        UIUtil.findComponentsOfType(first, JButton::class.java).single { it.text == "Run Results" }.doClick()
+        val labels = UIUtil.findComponentsOfType(first, JBLabel::class.java).map(JBLabel::getText)
+        val other = UIUtil.findComponentsOfType(second, JBLabel::class.java).map(JBLabel::getText)
+        assertTrue("Artefacts from this run" in labels)
+        assertTrue("No artefacts for this run." in labels)
+        assertTrue("Invocation · beacon-client" in labels)
+        assertFalse("Invocation · beacon-editor" in labels)
+        assertFalse("Invocation · beacon-client" in other)
+        UIUtil.findComponentsOfType(first, JButton::class.java).single { it.text == "Logs" }.doClick()
+        val logText = UIUtil.findComponentsOfType(first, JBTextArea::class.java).single().text
+        assertTrue(logText.contains(log.uri.toString()))
+    }
+
     fun testKeepsSdkGraphDependenciesAndStageReceiptsTogether() {
         val view = IntellijRunProgressView(project, interactiveLogs = true)
         val observe = view.begin(observesPipeline = true)

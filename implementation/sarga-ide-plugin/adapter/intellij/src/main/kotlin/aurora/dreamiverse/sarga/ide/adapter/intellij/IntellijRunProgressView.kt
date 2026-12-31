@@ -31,6 +31,62 @@ import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.JProgressBar
 
+private fun resultIdentity(ref: ArtefactRef) = Triple(ref.receiptId, ref.identity, ref.uri)
+
+private fun isLog(ref: ArtefactRef): Boolean = ref.format == "log" || ref.format == "sarga-unreal-log"
+
+private fun runResultButton(
+    ref: ArtefactRef,
+    primary: Boolean,
+    producer: String,
+    open: () -> Unit,
+): JButton {
+    val tag = if (primary) "Primary · " else ""
+    val rawPath = ref.uri.path.orEmpty()
+    val path = rawPath.trimEnd('/')
+    val file = path.substringAfterLast('/').ifBlank { ref.format }
+    val parts = listOfNotNull(file, ref.format, ref.receiptId, producer)
+    val label = parts.filter(String::isNotBlank).joinToString(" · ")
+    return JButton("$tag$label").apply {
+        toolTipText = ref.uri.toString()
+        addActionListener { open() }
+    }
+}
+
+private fun runProgressDetails(
+    diagnostics: Collection<Diagnostic>,
+    status: List<String>,
+    showDiagnostics: Boolean,
+    showLogReferences: Boolean,
+    logUris: List<String>,
+): String =
+    buildList {
+        for (issue in diagnostics) {
+            if (showDiagnostics) add(issue.description())
+            if (showLogReferences) {
+                addAll(issue.logReferences)
+                issue.log?.uri?.let { add(it.toString()) }
+            }
+        }
+        addAll(status)
+        addAll(logUris)
+    }.distinct().joinToString("\n")
+
+private fun runResultLabels(
+    run: Boolean,
+    empty: Boolean,
+    invocation: String?,
+): List<String> =
+    if (run) {
+        listOfNotNull(
+            "Artefacts from this run",
+            invocation?.let { "Invocation · $it" },
+            "No artefacts for this run.".takeIf { empty },
+        )
+    } else {
+        listOfNotNull("Build Results".takeUnless { empty })
+    }
+
 private const val MAX_STATUS_LINES = 100
 
 /** Displays only stages and evidence reported by the selected operation. */
@@ -48,6 +104,8 @@ internal class IntellijRunProgressView(
     private var selected: ArtefactRef? = null
     private var sequence = -1L
     private var operation: String? = null
+    private var invocation: String? = null
+    private var completed = false
     private var outputs = emptyList<ArtefactRef>()
     private var primary: ArtefactRef? = null
     private var generation = 0
@@ -87,6 +145,17 @@ internal class IntellijRunProgressView(
                                     }
                                 },
                             )
+                            add(
+                                JButton("Run Results").apply {
+                                    addActionListener {
+                                        viewingLogs = false
+                                        active = null
+                                        selected = null
+                                        actions.removeAll()
+                                        render()
+                                    }
+                                },
+                            )
                         },
                     )
                 }
@@ -109,6 +178,8 @@ internal class IntellijRunProgressView(
         primary = null
         sequence = -1
         operation = null
+        invocation = null
+        completed = false
         pipeline = null
         viewingLogs = false
         observingShared = false
@@ -120,17 +191,22 @@ internal class IntellijRunProgressView(
         }
     }
 
-    fun complete(result: BuildOutput?) = completeOutputs(result?.produced.orEmpty(), result?.primary)
+    fun complete(result: BuildOutput?) {
+        if (result != null) completeOutputs(result.produced, result.primary)
+    }
 
     fun completeOutputs(
         reported: List<ArtefactRef>,
         main: ArtefactRef? = null,
+        runId: String? = null,
     ) {
-        outputs = reported.distinctBy { it.identity to it.uri }
+        completed = true
+        invocation = runId ?: invocation
+        outputs = reported.distinctBy(::resultIdentity)
         primary = main
         for (ref in outputs) {
             val stage = ref.buildEvidence?.stageId ?: stages.keys.singleOrNull()
-            stages[stage]?.receipts?.set(ref.identity to ref.uri, ref)
+            stages[stage]?.receipts?.set(resultIdentity(ref), ref)
         }
         render()
     }
@@ -151,10 +227,10 @@ internal class IntellijRunProgressView(
         stage.phase = event.phase
         stage.percent = event.progress ?: stage.percent
         stage.elapsed = event.elapsed ?: stage.elapsed
-        event.outputs.forEach { stage.receipts[it.identity to it.uri] = it }
+        event.outputs.forEach { stage.receipts[resultIdentity(it)] = it }
         stage.diagnostics += event.diagnostics
         event.detail?.let(stage::recordStatus)
-        event.diagnostics.mapNotNull(Diagnostic::log).forEach { stage.receipts[it.identity to it.uri] = it }
+        event.diagnostics.mapNotNull(Diagnostic::log).forEach { stage.receipts[resultIdentity(it)] = it }
         if (observesPipeline) event.snapshot?.let { showPipeline(decode<PipelineRun>(it)) }
         render()
     }
@@ -164,16 +240,19 @@ internal class IntellijRunProgressView(
         val next = snapshot.graph
         if (current != null && next != null && current.revision != next.revision) return
         pipeline = next?.layout() ?: current
+        val identity = snapshot.launch?.observation?.runId
+        invocation = identity?.toString() ?: invocation
         pipeline?.labels.orEmpty().keys.forEach { id ->
             val stage = stages.getOrPut(id) { Stage() }
             stage.phase = snapshot.states[id] ?: stage.phase ?: OperationPhase.QUEUED
-            snapshot.stageReceipts[id].orEmpty().forEach { stage.receipts[it.identity to it.uri] = it }
+            snapshot.stageReceipts[id].orEmpty().forEach { stage.receipts[resultIdentity(it)] = it }
         }
-        outputs = (snapshot.stageReceipts.values.flatten() + snapshot.evidence).distinctBy { it.identity to it.uri }
+        outputs = (snapshot.stageReceipts.values.flatten() + snapshot.evidence).distinctBy(::resultIdentity)
     }
 
     fun showShared(snapshot: SharedRunGraph) {
         observingShared = true
+        invocation = snapshot.runId.toString()
         val known = snapshot.stages.map { it.declaration.id }.toSet()
         stages.keys.retainAll(known)
         active = active?.takeIf(known::contains)
@@ -236,37 +315,42 @@ internal class IntellijRunProgressView(
     }
 
     private fun render() {
-        isVisible = stages.isNotEmpty() || outputs.isNotEmpty()
+        isVisible = stages.isNotEmpty() || outputs.isNotEmpty() || completed
         renderGraph()
         val highlighted = active?.let(stages::get)
         val stage = highlighted ?: stages.values.lastOrNull()
         details.text =
-            buildList {
-                stage?.diagnostics.orEmpty().forEach { issue ->
-                    if (!viewingLogs) add(issue.description())
-                    if (!interactiveLogs || viewingLogs) {
-                        addAll(issue.logReferences)
-                        issue.log?.uri?.let { add(it.toString()) }
-                    }
-                }
-                addAll(stage?.status.orEmpty())
-            }.joinToString("\n")
+            runProgressDetails(
+                stage?.diagnostics.orEmpty(),
+                stage?.status.orEmpty(),
+                showDiagnostics = !viewingLogs,
+                showLogReferences = !interactiveLogs || viewingLogs,
+                logUris = reportedOutputs.filter { viewingLogs && isLog(it) }.map { it.uri.toString() },
+            )
         details.isVisible = details.text.isNotBlank()
         results.removeAll()
-        val receipts = highlighted?.receipts?.values?.toList() ?: outputs
-        if (receipts.isNotEmpty()) results.add(JBLabel("Run Results"))
-        receipts.forEach { ref ->
-            val tag = if (ref == primary) "Primary · " else ""
-            results.add(
-                JButton("$tag${ref.format} · ${ref.receiptId ?: ref.identity}").apply {
-                    toolTipText = ref.uri.toString()
-                    addActionListener { choose(ref) }
-                },
-            )
+        results.isVisible = !viewingLogs
+        actions.isVisible = !viewingLogs
+        if (!viewingLogs) {
+            val receipts = reportedOutputs.filterNot(::isLog)
+            val labels = runResultLabels(interactiveLogs, receipts.isEmpty(), invocation ?: operation)
+            labels.forEach { results.add(JBLabel(it)) }
+            for (ref in receipts) {
+                val origins = stages.filterValues { resultIdentity(ref) in it.receipts }.keys
+                val producer = ref.buildEvidence?.stageId ?: origins.joinToString(", ")
+                results.add(runResultButton(ref, ref == primary, producer) { choose(ref) })
+            }
         }
         revalidate()
         repaint()
     }
+
+    private val reportedOutputs: List<ArtefactRef>
+        get() {
+            val scoped = active?.let(stages::get)?.receipts
+            val seen = outputs + stages.values.flatMap { it.receipts.values }
+            return scoped?.values?.toList() ?: seen.distinctBy(::resultIdentity)
+        }
 
     private fun node(
         id: String,
@@ -314,7 +398,9 @@ internal class IntellijRunProgressView(
 
     private fun choose(ref: ArtefactRef) {
         selected = ref
+        val owner = generation
         actions.removeAll()
+        actions.add(JBLabel("${ref.uri} · ${ref.receiptId ?: ref.identity}"))
         val workspace = ref.target?.workspace ?: return
         val subject = IntellijActionSubject(evidence = IntellijEvidenceSelection(result = ref))
         val anchor = IntellijActionAnchor(null, null, workspace, sidebarSubject = subject)
@@ -331,7 +417,7 @@ internal class IntellijRunProgressView(
                         it.candidates.any(exact)
                 }
             withContext(Dispatchers.EDT) {
-                if (selected == ref) {
+                if (selected == ref && owner == generation) {
                     admitted.forEach { offer ->
                         actions.add(
                             JButton(resultActions.getValue(offer.id)).apply {
@@ -359,7 +445,7 @@ internal class IntellijRunProgressView(
         var percent: Int? = null,
         var elapsed: Duration? = null,
         var reportedState: String? = null,
-        val receipts: MutableMap<Pair<String, java.net.URI>, ArtefactRef> = linkedMapOf(),
+        val receipts: MutableMap<Triple<String?, String, java.net.URI>, ArtefactRef> = linkedMapOf(),
         val diagnostics: MutableSet<Diagnostic> = linkedSetOf(),
         val status: ArrayDeque<String> = ArrayDeque(),
     ) {

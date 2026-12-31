@@ -175,8 +175,7 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
             const completed = await run();
             if (completed) {
                 session = completed;
-                const primary = completed.roles[0]?.build;
-                progress.completeOutputs([...completed.outputs, ...completed.logs, ...primary ? [primary] : []], primary);
+                progress.completeOutputs([...completed.outputs, ...completed.logs], undefined, completed.id);
             }
         } finally {
             busy = false;

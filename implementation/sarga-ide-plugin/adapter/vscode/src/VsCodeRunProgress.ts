@@ -6,7 +6,8 @@ const phaseLabels = ["Queued", "Running", "Reused", "Skipped", "Failed", "Cancel
 const savedActions = ["results.open", "run.saved-build", "results.delivery"] as const;
 type SavedAction = typeof savedActions[number];
 export function isRunProgressAction(event: string): boolean {
-    return event === "logs" || event === "details" || /^(step|result|result-action):\d+$/u.test(event);
+    return event === "logs" || event === "details" || event === "results" || event.startsWith("result:") ||
+        /^(step|result-action):\d+$/u.test(event);
 }
 
 export type BuildResultAction = { readonly id: SavedAction; readonly title: string };
@@ -30,6 +31,10 @@ export class VsCodeRunProgress {
     private active?: string;
     private sequence = -1;
     private operation?: string;
+    private invocation?: string;
+    private completed = false;
+    private generation = 0;
+    private resultIssue = "";
     private selected?: string;
     private actions: readonly BuildResultAction[] = [];
     private graph?: PipelineGraph;
@@ -46,6 +51,10 @@ export class VsCodeRunProgress {
         this.active = undefined;
         this.sequence = -1;
         this.operation = undefined;
+        this.invocation = undefined;
+        this.completed = false;
+        this.generation++;
+        this.resultIssue = "";
         this.selected = undefined;
         this.actions = [];
         this.graph = undefined;
@@ -84,6 +93,7 @@ export class VsCodeRunProgress {
     showPipeline(snapshot: PipelineRun): void {
         if (snapshot.graph && this.graph && this.graph.revision !== snapshot.graph.revision) return;
         this.graph = snapshot.graph ?? this.graph;
+        this.invocation = snapshot.launch?.observation?.runId ?? this.invocation;
         for (const node of this.graph?.nodes ?? []) {
             const previous = this.stages.get(node.id);
             const state = pipelinePhase(snapshot.states[node.id]) ?? previous?.phase ?? OperationPhase.Queued;
@@ -100,6 +110,7 @@ export class VsCodeRunProgress {
 
     showShared(snapshot: SharedRunGraph): void {
         this.observingShared = true;
+        this.invocation = snapshot.runId;
         const ids = new Set(snapshot.stages.map(stage => stage.declaration.id));
         if (this.active && !ids.has(this.active)) this.active = undefined;
         for (const id of this.stages.keys()) if (!ids.has(id)) this.stages.delete(id);
@@ -126,10 +137,12 @@ export class VsCodeRunProgress {
     }
 
     complete(output: BuildOutput | undefined): void {
-        this.completeOutputs(output?.produced ?? [], output?.primary);
+        if (output) this.completeOutputs(output.produced, output.primary);
     }
 
-    completeOutputs(outputs: readonly ArtefactRef[], primary?: ArtefactRef): void {
+    completeOutputs(outputs: readonly ArtefactRef[], primary?: ArtefactRef, invocation?: string): void {
+        this.completed = true;
+        this.invocation = invocation ?? this.invocation;
         this.outputs = [...new Map(outputs.map(ref => [key(ref), ref])).values()];
         this.primary = primary && key(primary);
         for (const ref of this.outputs) {
@@ -139,8 +152,13 @@ export class VsCodeRunProgress {
     }
 
     async select(event: string, render: () => void): Promise<void> {
-        if (event === "details" || event === "logs") {
+        if (event === "details" || event === "logs" || event === "results") {
             this.showLogs = event === "logs";
+            if (event === "results") {
+                this.active = undefined;
+                this.selected = undefined;
+                this.actions = [];
+            }
             render();
             return;
         }
@@ -156,15 +174,23 @@ export class VsCodeRunProgress {
         }
         const refs = this.visibleOutputs();
         if (event.startsWith("result:")) {
-            const ref = refs[Number(event.slice("result:".length))];
+            const receiptKey = event.slice("result:".length);
+            const ref = refs.find(item => encodeURIComponent(key(item)) === receiptKey);
             if (!ref) return;
             const selected = key(ref);
+            const generation = this.generation;
             this.selected = selected;
             this.actions = [];
+            this.resultIssue = "";
             render();
-            const offered = await this.resultActions?.(ref) ?? [];
-            if (this.selected !== selected) return;
-            this.actions = offered.filter(action => savedActions.includes(action.id));
+            try {
+                const offered = await this.resultActions?.(ref) ?? [];
+                if (this.selected !== selected || this.generation !== generation) return;
+                this.actions = offered.filter(action => savedActions.includes(action.id));
+            } catch (failure) {
+                if (this.selected !== selected || this.generation !== generation) return;
+                this.resultIssue = failure instanceof Error ? failure.message : String(failure);
+            }
             render();
         } else if (event.startsWith("result-action:")) {
             const ref = refs.find(ref => key(ref) === this.selected);
@@ -175,7 +201,7 @@ export class VsCodeRunProgress {
 
     render(): string {
         const stages = this.graphStages();
-        if (!stages.length && !this.outputs.length) return "";
+        if (!stages.length && !this.outputs.length && !this.completed) return "";
         const chosen = this.active && this.stages.get(this.active);
         const levels = graphLevels(this.graph);
         const graph = stages.map((stage, index) => {
@@ -198,8 +224,10 @@ title="${escapeHtml(title)}"><strong>${escapeHtml(name)}</strong><small>${escape
         const stage = chosen || stages.at(-1);
         const diagnostics = [...stage?.diagnostics.values() ?? []];
         const status = stage?.status ?? [];
-        const logs = [...new Set(diagnostics.flatMap(item => [...item.logReferences ?? [], ...item.log ? [item.log.uri] : []]))];
-        const refs = this.visibleOutputs();
+        const logs = [...new Set([
+            ...diagnostics.flatMap(item => [...item.logReferences ?? [], ...item.log ? [item.log.uri] : []]),
+            ...this.reportedOutputs().filter(logRef).map(ref => ref.uri),
+        ])];
         return `<style>
 .run-graph{display:flex;align-items:center;gap:1.35rem;overflow:auto;padding:.45rem .15rem 1rem}
 .run-node{position:relative;min-width:8rem;border:1px solid var(--vscode-panel-border);border-radius:.5rem;
@@ -216,13 +244,35 @@ background:var(--vscode-progressBar-background);margin-inline-end:.4rem;animatio
 </style><section aria-label="${this.action} progress"><h2>Progress</h2>
 <div class="run-graph${this.graph ? " has-dependencies" : ""}" role="group" aria-label="${this.action} stages">${graph}</div></section>
 <section class="run-step" aria-label="Selected ${this.action.toLowerCase()} step">${chosen ? `<h3>${escapeHtml(chosen.id)}</h3>` : ""}
-${this.action === "Run" && stage ? `<nav><button data-action="details" aria-pressed="${!this.showLogs}">Details</button>
-<button data-action="logs" aria-pressed="${this.showLogs}">Logs</button></nav>` : ""}
+${this.action === "Run" ? `<nav><button data-action="details">Details</button>
+<button data-action="logs" aria-pressed="${this.showLogs}">Logs</button>
+<button data-action="results">Run Results</button></nav>` : ""}
 ${this.showLogs ? "" : list(diagnostics.map(item => `${item.code} · ${item.message}`))}
 ${(this.showLogs || this.action === "Build") && logs.length ? "<h3>Logs</h3>" + list(logs) : ""}
 ${status.length ? `<h3>SDK status</h3><pre>${escapeHtml(status.join("\n"))}</pre>` : ""}
-${refs.length ? `<h3>Run Results</h3><ul>${refs.map((ref, index) => `<li><button data-action="result:${index}" title="${escapeHtml(ref.uri)}">
-${escapeHtml(ref.format + " · " + (ref.receiptId ?? ref.identity))}</button>${key(ref) === this.primary ? " · Primary" : ""}</li>`).join("")}</ul>` : ""}
+${this.showLogs ? "" : this.renderResults()}</section>`;
+    }
+
+    private renderResults(): string {
+        const refs = this.visibleOutputs();
+        if (this.action !== "Run" && !refs.length) return "";
+        const heading = this.action === "Run" ? "Artefacts from this run" : "Build Results";
+        const invocation = this.invocation ?? this.operation;
+        const chosen = refs.find(ref => key(ref) === this.selected);
+        const rows = refs.map(ref => {
+            const id = key(ref);
+            const stages = this.graphStages().filter(stage => stage.outputs.has(id)).map(stage => stage.id);
+            const producer = ref.buildEvidence?.stageId ?? stages.join(", ");
+            const file = ref.uri.replace(/\/$/u, "").split("/").at(-1) ?? ref.format;
+            return `<li><button data-action="result:${encodeURIComponent(id)}" title="${escapeHtml(ref.uri)}">
+${escapeHtml([file, ref.format, ref.receiptId].filter(Boolean).join(" · "))}</button>${producer ? " · " + escapeHtml(producer) : ""}
+${id === this.primary ? " · Primary" : ""}</li>`;
+        });
+        return `<section aria-label="${heading}"><h3>${heading}</h3>
+${invocation ? `<p>Invocation · ${escapeHtml(invocation)}</p>` : ""}
+${rows.length ? `<ul>${rows.join("")}</ul>` : "<p>No artefacts for this run.</p>"}
+${chosen ? `<p>${escapeHtml(chosen.uri)} · ${escapeHtml(chosen.receiptId ?? chosen.identity)}</p>` : ""}
+${chosen && this.resultIssue ? `<p role="status">${escapeHtml(this.resultIssue)}</p>` : ""}
 ${this.actions.map((action, index) => `<button data-action="result-action:${index}">${escapeHtml(action.title)}</button>`).join("")}</section>`;
     }
 
@@ -236,8 +286,18 @@ ${this.actions.map((action, index) => `<button data-action="result-action:${inde
     }
 
     private visibleOutputs(): readonly ArtefactRef[] {
-        return this.active ? [...(this.stages.get(this.active)?.outputs.values() ?? [])] : this.outputs;
+        return this.reportedOutputs().filter(ref => !logRef(ref));
     }
+
+    private reportedOutputs(): readonly ArtefactRef[] {
+        if (this.active) return [...(this.stages.get(this.active)?.outputs.values() ?? [])];
+        const outputs = [...this.stages.values()].flatMap(stage => [...stage.outputs.values()]);
+        return [...new Map([...this.outputs, ...outputs].map(ref => [key(ref), ref])).values()];
+    }
+}
+
+function logRef(ref: ArtefactRef): boolean {
+    return ref.format === "log" || ref.format === "sarga-unreal-log";
 }
 
 function key(ref: ArtefactRef): string {
