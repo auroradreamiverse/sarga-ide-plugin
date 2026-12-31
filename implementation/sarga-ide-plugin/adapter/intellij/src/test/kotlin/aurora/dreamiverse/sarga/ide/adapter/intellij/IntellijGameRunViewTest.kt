@@ -1,14 +1,20 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineNode
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.awt.GraphicsEnvironment
+import java.net.URI
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -44,12 +51,83 @@ internal class IntellijGameRunViewTest : IntellijSdkPlatformTestCase() {
         assertTrue(text(view).contains("retired-profile is unavailable"))
         val picker = destinationPicker(view)
         picker.selectedIndex = (0 until picker.itemCount).single { picker.getItemAt(it).toString().contains("tablet") }
-        waitFor { text(view).contains("Register the Android emulator profile.") }
+        waitFor { destinationPicker(view).isEnabled && text(view).contains("Register the Android emulator profile.") }
         assertFalse(run(view).isEnabled)
-        picker.selectedIndex =
-            (0 until picker.itemCount).single { picker.getItemAt(it).toString().contains("desktop-packaged") }
+        val current = destinationPicker(view)
+        current.selectedIndex =
+            (0 until current.itemCount).single { current.getItemAt(it).toString().contains("desktop-packaged") }
         waitFor { run(view).isEnabled }
         assertEquals(0, choices.submitted.get())
+    }
+
+    fun testKeepsSdkGraphDependenciesAndStageReceiptsTogether() {
+        val view = IntellijRunProgressView(project, interactiveLogs = true)
+        val observe = view.begin(observesPipeline = true)
+        val refs = stageReceipts()
+        val snapshot = pipelineSnapshot(refs)
+        val update =
+            SargaProgress(
+                "band",
+                null,
+                emptyList(),
+                listOf(Diagnostic("REUSED", "info", "Current Band", null, null, null)),
+                wireJson.toJsonTree(snapshot),
+                OperationPhase.REUSED,
+                "reviewed-lotus-run",
+                1L,
+            )
+        observe(update)
+        waitFor { UIUtil.findComponentsOfType(view, JBLabel::class.java).any { it.text == "← band, diamond" } }
+        val select = UIUtil.findComponentsOfType(view, JButton::class.java).single { it.text.startsWith("band ·") }
+        select.doClick()
+        observe(update.copy(stage = "ring", phase = OperationPhase.COMPLETED, sequence = 2L))
+        waitFor {
+            val buttons = UIUtil.findComponentsOfType(view, JButton::class.java)
+            buttons.any { it.text.contains("band-receipt") } && buttons.none { it.text.contains("diamond-receipt") }
+        }
+        val selected = UIUtil.findComponentsOfType(view, JButton::class.java).single { it.text.startsWith("band ·") }
+        assertTrue(selected.isSelected)
+        view.close()
+    }
+
+    private fun stageReceipts(): Map<String, List<ArtefactRef>> =
+        listOf("band", "diamond").associateWith { stage ->
+            val uri = URI.create("file:///lotus/output/$stage.blend")
+            listOf(
+                ArtefactRef(
+                    uri,
+                    "sarga.blender.workspace-blend",
+                    "$stage-digest",
+                    null,
+                    "lotus-run",
+                    null,
+                    "$stage-receipt",
+                ),
+            )
+        }
+
+    private fun pipelineSnapshot(refs: Map<String, List<ArtefactRef>>): PipelineRun {
+        val reference = ArtefactRef(URI.create("file:///lotus/ring.yaml"), "yaml", "saved-yaml", null, null, null)
+        val nodes =
+            listOf("band", "diamond", "ring").map { id ->
+                PipelineNode(id, id, emptyMap(), emptyMap(), null, null)
+            }
+        val graph =
+            PipelineGraph(
+                reference,
+                "reviewed-lotus-assembly",
+                nodes,
+                emptyList(),
+                dependencies = mapOf("ring" to listOf("band", "diamond")),
+            )
+        return PipelineRun(
+            graph,
+            reference,
+            mapOf("band" to OperationPhase.REUSED),
+            refs.values.flatten(),
+            emptyList(),
+            refs,
+        )
     }
 
     private fun open(

@@ -3,7 +3,7 @@ import type { LaunchInputs } from "./ContextualLaunchSelection";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
 import { OperationPhase, type ArtefactRef, type BuildAction, type OperationProgress, type RunDestination, type RunRef,
     type RunSession } from "./SargaProtocol";
-import { VsCodeRunProgress } from "./VsCodeRunProgress";
+import { VsCodeRunProgress, isRunProgressAction, type BuildResultActions } from "./VsCodeRunProgress";
 
 type RunOptions = {
     readonly label: string;
@@ -20,7 +20,7 @@ type RunOptions = {
     readonly rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => Promise<RunSession | void>;
 };
 
-export async function showGameRunView(views: ReadOnlyViews, options: RunOptions): Promise<void> {
+export async function showGameRunView(views: ReadOnlyViews, options: RunOptions, actionsForResult?: BuildResultActions): Promise<void> {
     let offered = await options.destinations();
     const available = (destination: RunDestination) => !hasErrors(destination);
     let destination = options.configured
@@ -36,7 +36,7 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions)
     let operation: string | undefined;
     let lastSequence = -1;
     let session: RunSession | undefined;
-    const progress = new VsCodeRunProgress(undefined, "Run");
+    const progress = new VsCodeRunProgress(actionsForResult, "Run");
     const script = `document.addEventListener("change", event => {
         if (event.target.matches("select[data-choice]")) {
             host.postMessage({ action: event.target.dataset.choice + ":" + event.target.value });
@@ -52,7 +52,7 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions)
     panel.onDidDispose(() => { closed = true; });
 
     async function handle(event: string): Promise<void> {
-        if (event.startsWith("step:")) {
+        if (isRunProgressAction(event)) {
             await progress.select(event, update);
             return;
         }
@@ -137,7 +137,11 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions)
         update();
         try {
             const completed = await run();
-            if (completed) session = completed;
+            if (completed) {
+                session = completed;
+                const primary = completed.roles[0]?.build;
+                progress.completeOutputs([...completed.outputs, ...completed.logs, ...primary ? [primary] : []], primary);
+            }
         } finally {
             busy = false;
             operation = undefined;

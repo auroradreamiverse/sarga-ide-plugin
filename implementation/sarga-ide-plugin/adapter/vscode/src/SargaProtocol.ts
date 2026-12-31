@@ -109,6 +109,7 @@ export enum OperationPhase {
 
 export interface WorkflowProgress {
     readonly detail?: string;
+    readonly elapsed?: string;
     readonly operationId: string;
     readonly sequence: number;
     readonly stage: string;

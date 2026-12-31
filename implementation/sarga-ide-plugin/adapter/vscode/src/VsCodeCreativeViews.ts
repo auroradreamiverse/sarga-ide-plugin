@@ -1,3 +1,4 @@
+import type { OperationProgress } from "./SargaProtocol";
 import type { PresentationBoardRef } from "./CreativeProtocol";
 import { createHash } from "node:crypto";
 import { isAbsolute, resolve } from "node:path";
@@ -527,35 +528,66 @@ export class VsCodeCreativeViews {
             title: asset ? "Unreal asset stage" : "Pipeline scope", ignoreFocusOut: true,
         });
         if (!stage) return;
-        const { stageId, anchorSlot } = stage;
+        const { anchorSlot } = stage;
         const fixed = asset && anchorSlot ? { slot: anchorSlot, receipt: asset.asset } : undefined;
-        const inputBindings = await this.pipelineInputs(target, entry.id, graph, stageId, fixed, request.inputBindings);
+        await this.executePipeline(request, graph, stage, fixed);
+    }
+
+    async runReviewedStage(
+        request: PipelineSelection, observe: (event: OperationProgress<PipelineRun>) => void,
+    ): Promise<void> {
+        const { target, registration } = request;
+        if (!registration?.runnable || !request.stageId) throw new Error("Select the exact registered Sarga stage.");
+        const grant = await reviewGrant(target.workspace, "pipeline.inspect", target.graphFingerprint,
+            "Open the selected pipeline graph?", `${registration.id} · ${request.stageId}\n${request.pipeline.identity}`);
+        if (!grant) return;
+        const graph = await this.pipelineGraph({ ...request, grant });
+        const node = graph.nodes.find(item => item.id === request.stageId);
+        if (!node?.sdkStage || !graph.resolved || !graph.inputRevision || !isDeepStrictEqual(graph.pipeline, request.pipeline)) {
+            throw new Error("The selected SDK stage or its inputs changed. Review the current pipeline.");
+        }
+        await this.executePipeline({ ...request, graphRevision: graph.revision }, graph,
+            { label: node.label, stageId: node.id }, undefined, observe);
+    }
+
+    private async executePipeline(
+        request: PipelineSelection, graph: PipelineGraph, stage: PipelineStageChoice,
+        fixed?: { readonly slot: string; readonly receipt: ArtefactRef },
+        observe?: (event: OperationProgress<PipelineRun>) => void,
+    ): Promise<void> {
+        const { target, registration } = request;
+        if (!registration) throw new Error("Select the exact registered Sarga pipeline.");
+        const { stageId } = stage;
+        const inputBindings = await this.pipelineInputs(target, registration.id, graph, stageId, fixed, request.inputBindings);
         if (!inputBindings) return;
         const reviewed = Object.entries(inputBindings).map(([slot, receipt]) => `${slot} · ${receipt.receiptId} · ${receipt.identity}`);
         const measurements = request.itemReview?.measurements.map(input => `${input.query.input} · ${input.variant} · ${input.digest.digest}`) ?? [];
         const grant = await reviewGrant(target.workspace, stageId ? "pipeline.stage" : "pipeline.run", target.graphFingerprint,
-            "Run this pipeline selection?", [`${entry.id} · ${stage.label}`, graph.revision, ...measurements, ...reviewed].join("\n"));
+            "Run this pipeline selection?", [`${registration.id} · ${stage.label}`, graph.revision, ...measurements, ...reviewed].join("\n"));
         if (!grant) return;
         let result: PipelineRun | undefined;
         const observed = new Map<string, ArtefactRef>();
         const diagnostics: Diagnostic[] = [];
         try {
             result = await this.requests.run<PipelineRun>("sarga/pipelines/run", {
-                ...selection, stageId, graphRevision: request.graphRevision ?? (graph.inputRevision ? graph.revision : undefined), inputBindings, grant,
+                ...request, stageId, graphRevision: request.graphRevision ?? (graph.inputRevision ? graph.revision : undefined), inputBindings, grant,
             }, "Running Sarga pipeline", update => {
                 for (const ref of update.outputs) observed.set(ref.receiptId ?? ref.uri, ref);
                 diagnostics.push(...update.diagnostics);
                 result = update.snapshot ?? result;
+                observe?.(update);
             });
         } finally {
-            const evidence = {
-                ...result,
-                states: result?.states ?? {},
-                diagnostics: result?.diagnostics.length ? result.diagnostics : diagnostics,
-                evidence: [...observed.values(), ...(result?.evidence ?? [])],
-            };
-            if (Object.keys(evidence.states).length || evidence.evidence.length || evidence.diagnostics.length) {
-                await this.showPipelineEvidence(request.pipeline, evidence);
+            if (!observe) {
+                const evidence = {
+                    ...result,
+                    states: result?.states ?? {},
+                    diagnostics: result?.diagnostics.length ? result.diagnostics : diagnostics,
+                    evidence: [...observed.values(), ...(result?.evidence ?? [])],
+                };
+                if (Object.keys(evidence.states).length || evidence.evidence.length || evidence.diagnostics.length) {
+                    await this.showPipelineEvidence(request.pipeline, evidence);
+                }
             }
         }
     }

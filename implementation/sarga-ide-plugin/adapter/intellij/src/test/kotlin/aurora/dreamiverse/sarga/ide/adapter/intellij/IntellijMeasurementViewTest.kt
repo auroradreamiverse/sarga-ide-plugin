@@ -133,7 +133,7 @@ internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
             openAuthoredRunReview(
                 project,
                 BuildItemReviewQuery(target, "operation::band", listOf(binding), RunItemScope()),
-            ) {
+            ) { _, _ ->
                 error("This test exercises review without launching the native operation.")
             }
         }

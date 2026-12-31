@@ -1,9 +1,14 @@
+import type { PipelineGraph, PipelineRun } from "./CreativeProtocol";
 import { escapeHtml } from "./ReadOnlyViews";
 import { OperationPhase, type ArtefactRef, type BuildOutput, type Diagnostic, type OperationProgress } from "./SargaProtocol";
 
 const phaseLabels = ["Queued", "Running", "Reused", "Skipped", "Failed", "Cancelled", "Completed"];
 const savedActions = ["results.open", "run.saved-build", "results.delivery"] as const;
 type SavedAction = typeof savedActions[number];
+export function isRunProgressAction(event: string): boolean {
+    return event === "logs" || event === "details" || /^(step|result|result-action):\d+$/u.test(event);
+}
+
 export type BuildResultAction = { readonly id: SavedAction; readonly title: string };
 export type BuildResultActions = (ref: ArtefactRef, action?: SavedAction) => Promise<readonly BuildResultAction[]>;
 
@@ -14,6 +19,7 @@ type Stage = {
     readonly outputs: Map<string, ArtefactRef>;
     readonly diagnostics: Map<string, Diagnostic>;
     readonly status: string[];
+    readonly elapsed?: string;
 };
 
 export class VsCodeRunProgress {
@@ -25,8 +31,11 @@ export class VsCodeRunProgress {
     private operation?: string;
     private selected?: string;
     private actions: readonly BuildResultAction[] = [];
+    private graph?: PipelineGraph;
+    private showLogs = false;
 
-    constructor(private readonly resultActions?: BuildResultActions, private readonly action = "Build") {}
+    constructor(private readonly resultActions?: BuildResultActions, private readonly action = "Build",
+        private readonly stageContext?: (stage: string) => object | undefined) {}
 
     reset(): void {
         this.stages.clear();
@@ -37,10 +46,12 @@ export class VsCodeRunProgress {
         this.operation = undefined;
         this.selected = undefined;
         this.actions = [];
+        this.graph = undefined;
+        this.showLogs = false;
     }
 
-    report(event: OperationProgress<unknown>): void {
-        if ((this.operation && this.operation !== event.operationId) || this.sequence >= event.sequence) return;
+    report(event: OperationProgress<unknown>): boolean {
+        if ((this.operation && this.operation !== event.operationId) || this.sequence >= event.sequence) return false;
         this.operation = event.operationId;
         this.sequence = event.sequence;
         const previous = this.stages.get(event.stage);
@@ -58,12 +69,39 @@ export class VsCodeRunProgress {
         }
         this.stages.set(event.stage, {
             id: event.stage, phase: event.phase, percent: event.progress ?? previous?.percent, outputs, diagnostics, status,
+            elapsed: event.elapsed ?? previous?.elapsed,
         });
+        return true;
+    }
+
+    reportPipeline(event: OperationProgress<PipelineRun>): void {
+        if (this.report(event) && event.snapshot) this.showPipeline(event.snapshot);
+    }
+
+    showPipeline(snapshot: PipelineRun): void {
+        if (snapshot.graph && this.graph && this.graph.revision !== snapshot.graph.revision) return;
+        this.graph = snapshot.graph ?? this.graph;
+        for (const node of this.graph?.nodes ?? []) {
+            const previous = this.stages.get(node.id);
+            const state = pipelinePhase(snapshot.states[node.id]) ?? previous?.phase ?? OperationPhase.Queued;
+            const outputs = previous?.outputs ?? new Map<string, ArtefactRef>();
+            for (const ref of snapshot.stageReceipts?.[node.id] ?? []) outputs.set(key(ref), ref);
+            this.stages.set(node.id, {
+                id: node.id, phase: state, outputs, diagnostics: previous?.diagnostics ?? new Map(),
+                status: previous?.status ?? [], percent: previous?.percent, elapsed: previous?.elapsed,
+            });
+        }
+        const all = [...Object.values(snapshot.stageReceipts ?? {}).flat(), ...snapshot.evidence];
+        this.outputs = [...new Map(all.map(ref => [key(ref), ref])).values()];
     }
 
     complete(output: BuildOutput | undefined): void {
-        this.outputs = output?.produced ?? [];
-        this.primary = output?.primary && key(output.primary);
+        this.completeOutputs(output?.produced ?? [], output?.primary);
+    }
+
+    completeOutputs(outputs: readonly ArtefactRef[], primary?: ArtefactRef): void {
+        this.outputs = [...new Map(outputs.map(ref => [key(ref), ref])).values()];
+        this.primary = primary && key(primary);
         for (const ref of this.outputs) {
             const stage = ref.buildEvidence?.stageId ?? (this.stages.size === 1 ? this.stages.keys().next().value : undefined);
             if (stage) this.stages.get(stage)?.outputs.set(key(ref), ref);
@@ -71,8 +109,13 @@ export class VsCodeRunProgress {
     }
 
     async select(event: string, render: () => void): Promise<void> {
+        if (event === "details" || event === "logs") {
+            this.showLogs = event === "logs";
+            render();
+            return;
+        }
         if (event.startsWith("step:")) {
-            const stage = [...this.stages.values()][Number(event.slice("step:".length))];
+            const stage = this.graphStages()[Number(event.slice("step:".length))];
             if (stage) {
                 this.active = stage.id;
                 this.selected = undefined;
@@ -101,16 +144,23 @@ export class VsCodeRunProgress {
     }
 
     render(): string {
-        const stages = [...this.stages.values()];
+        const stages = this.graphStages();
         if (!stages.length && !this.outputs.length) return "";
         const chosen = this.active && this.stages.get(this.active);
+        const levels = graphLevels(this.graph);
         const graph = stages.map((stage, index) => {
             const state = phaseLabels[stage.phase] ?? "Reported";
             const marker = stage.phase === OperationPhase.Running ? " running" : "";
             const details = stage.percent === undefined ? state : `${state} · ${stage.percent}%`;
-            const name = stage.id.split("/").at(-1) || stage.id;
-            return `<button data-action="step:${index}" aria-pressed="${stage === chosen}" class="run-node${marker}"
-title="${escapeHtml(stage.id + " · " + details)}"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(details)}</small></button>`;
+            const name = this.graph?.nodes.find(node => node.id === stage.id)?.label ?? stage.id.split("/").at(-1) ?? stage.id;
+            const dependencies = this.graph?.dependencies[stage.id] ?? [];
+            const chain = dependencies.length ? `<small class="run-dependencies">← ${escapeHtml(dependencies.join(", "))}</small>` : "";
+            const title = [stage.id, details, stage.elapsed, dependencies.length && `Depends on ${dependencies.join(", ")}`].filter(Boolean).join(" · ");
+            const placement = this.graph ? ` style="grid-column:${levels.get(stage.id) ?? 1}"` : "";
+            const context = this.stageContext?.(stage.id);
+            const menu = context ? ` data-vscode-context="${escapeHtml(JSON.stringify(context))}"` : "";
+            return `<button${menu} data-action="step:${index}" aria-pressed="${stage === chosen}" class="run-node${marker}"${placement}
+title="${escapeHtml(title)}"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(details)}</small>${chain}</button>`;
         }).join("");
         const stage = chosen || stages.at(-1);
         const diagnostics = [...stage?.diagnostics.values() ?? []];
@@ -121,22 +171,35 @@ title="${escapeHtml(stage.id + " · " + details)}"><strong>${escapeHtml(name)}</
 .run-graph{display:flex;align-items:center;gap:1.35rem;overflow:auto;padding:.45rem .15rem 1rem}
 .run-node{position:relative;min-width:8rem;border:1px solid var(--vscode-panel-border);border-radius:.5rem;
 text-align:left;background:var(--vscode-sideBar-background);color:var(--vscode-editor-foreground)}
-.run-node + .run-node::before{content:"";position:absolute;left:-1.35rem;width:1.35rem;top:50%;border-top:1px solid var(--vscode-focusBorder)}
+.run-graph.has-dependencies{display:grid;grid-auto-columns:minmax(8rem,1fr);align-items:stretch}
+.run-dependencies{color:var(--vscode-descriptionForeground);margin-block-start:.25rem}
 .run-node[aria-pressed=true]{border-color:var(--vscode-focusBorder)}.run-node strong,.run-node small{display:block}
 .run-node.running strong::before{content:"";display:inline-block;width:.55em;height:.55em;border-radius:100%;
 background:var(--vscode-progressBar-background);margin-inline-end:.4rem;animation:sarga-progress 1.3s ease-in-out infinite alternate}
-@keyframes sarga-progress{from{opacity:.35}to{opacity:1}}@media(prefers-reduced-motion:reduce){.run-node.running strong::before{animation:none}}
+.run-node.running .run-dependencies{animation:sarga-progress 1.3s ease-in-out infinite alternate}
+@keyframes sarga-progress{from{opacity:.35}to{opacity:1}}@media(prefers-reduced-motion:reduce){.run-node.running strong::before,.run-node.running .run-dependencies{animation:none}}
 .run-step{overflow-wrap:anywhere;border-inline-start:2px solid var(--vscode-panel-border);padding-inline-start:.85rem}
 .run-step ul{padding-inline-start:1.2rem}.run-step button{margin:.2rem .25rem .25rem 0}
 </style><section aria-label="${this.action} progress"><h2>Progress</h2>
-<div class="run-graph" role="group" aria-label="${this.action} stages">${graph}</div></section>
+<div class="run-graph${this.graph ? " has-dependencies" : ""}" role="group" aria-label="${this.action} stages">${graph}</div></section>
 <section class="run-step" aria-label="Selected ${this.action.toLowerCase()} step">${chosen ? `<h3>${escapeHtml(chosen.id)}</h3>` : ""}
-${list(diagnostics.map(item => `${item.code} · ${item.message}`))}
-${logs.length ? "<h3>Logs</h3>" + list(logs) : ""}
+${this.action === "Run" && stage ? `<nav><button data-action="details" aria-pressed="${!this.showLogs}">Details</button>
+<button data-action="logs" aria-pressed="${this.showLogs}">Logs</button></nav>` : ""}
+${this.showLogs ? "" : list(diagnostics.map(item => `${item.code} · ${item.message}`))}
+${(this.showLogs || this.action === "Build") && logs.length ? "<h3>Logs</h3>" + list(logs) : ""}
 ${status.length ? `<h3>SDK status</h3><pre>${escapeHtml(status.join("\n"))}</pre>` : ""}
 ${refs.length ? `<h3>Run Results</h3><ul>${refs.map((ref, index) => `<li><button data-action="result:${index}" title="${escapeHtml(ref.uri)}">
 ${escapeHtml(ref.format + " · " + (ref.receiptId ?? ref.identity))}</button>${key(ref) === this.primary ? " · Primary" : ""}</li>`).join("")}</ul>` : ""}
 ${this.actions.map((action, index) => `<button data-action="result-action:${index}">${escapeHtml(action.title)}</button>`).join("")}</section>`;
+    }
+
+    private graphStages(): Stage[] {
+        const declared = (this.graph?.nodes ?? []).flatMap(node => {
+            const stage = this.stages.get(node.id);
+            return stage ? [stage] : [];
+        });
+        const ids = new Set(declared.map(stage => stage.id));
+        return [...declared, ...[...this.stages.values()].filter(stage => !ids.has(stage.id))];
     }
 
     private visibleOutputs(): readonly ArtefactRef[] {
@@ -150,4 +213,25 @@ function key(ref: ArtefactRef): string {
 
 function list(lines: readonly string[]): string {
     return lines.length ? `<ul>${lines.map(line => `<li>${escapeHtml(line)}</li>`).join("")}</ul>` : "";
+}
+
+function pipelinePhase(phase: string | number | undefined): OperationPhase | undefined {
+    if (typeof phase === "number") return phase;
+    const index = phaseLabels.findIndex(label => label.toLowerCase() === phase?.toLowerCase());
+    return index < 0 ? undefined : index as OperationPhase;
+}
+
+function graphLevels(graph?: PipelineGraph): ReadonlyMap<string, number> {
+    const levels = new Map<string, number>();
+    const unresolved = new Set(graph?.nodes.map(node => node.id) ?? []);
+    while (unresolved.size) {
+        const available = [...unresolved].filter(stage => !graph?.dependencies[stage]?.some(input => unresolved.has(input)));
+        if (!available.length) break;
+        for (const stage of available) {
+            const inputs = graph?.dependencies[stage] ?? [];
+            levels.set(stage, 1 + Math.max(0, ...inputs.map(input => levels.get(input) ?? 0)));
+            unresolved.delete(stage);
+        }
+    }
+    return levels;
 }

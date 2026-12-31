@@ -140,7 +140,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
     }
 
     private async invokeItemAction(context: SidebarContext, action: ProjectItemCommand): Promise<void> {
-        const item = this.item(context?.sargaRevision, context?.sargaRow);
+        const item = context?.sargaRunStage
+            ? this.tree.runStage(context.sargaRunStage) : this.item(context?.sargaRevision, context?.sargaRow);
         if (!item || !this.tree.itemActions(item).includes(action)) return;
         try {
             const problem = this.tree.itemActionProblem(item, action);

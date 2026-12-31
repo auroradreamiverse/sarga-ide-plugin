@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
@@ -54,6 +55,7 @@ internal data class IntellijInventoryNode(
     val entry: IntellijInventoryEntry? = null,
     val hierarchy: IntellijBuildBranch? = null,
     val measurement: IntellijMeasurementSelection? = null,
+    val runMeasurements: List<BuildMeasurementBinding>? = null,
 ) {
     override fun toString(): String = title
 }

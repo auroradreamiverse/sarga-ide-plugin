@@ -111,6 +111,42 @@ test("keeps live SDK status with the Run operation that reported it", () => {
     assert.doesNotMatch(output, /Other invocation|Duplicate event/u);
 });
 
+test("keeps the selected SDK pipeline node and its exact verified receipt in Run", async () => {
+    const { VsCodeRunProgress } = require("../src/VsCodeRunProgress") as typeof import("../src/VsCodeRunProgress");
+    const opened: ArtefactRef[] = [];
+    const panel = new VsCodeRunProgress(async (ref, action) => {
+        if (action) opened.push(ref);
+        return [{ id: "results.open", title: "Open Result" }];
+    }, "Run");
+    const owner = target("lotus-ring");
+    const band = { target: owner, uri: root.toString() + "band.blend", receiptId: "band-receipt",
+        format: "sarga.blender.workspace-blend", identity: "b".repeat(64) };
+    const diamond = { ...band, uri: root.toString() + "diamond.blend", receiptId: "diamond-receipt", identity: "d".repeat(64) };
+    const graph = {
+        revision: "approved-lotus-assembly", resolved: true, handoffs: [], diagnostics: [],
+        nodes: ["band", "diamond", "ring"].map(id => ({ id, label: id, inputTypes: {}, outputTypes: {} })),
+        dependencies: { diamond: [], band: [], ring: ["band", "diamond"] },
+    };
+    const update: OperationProgress<import("../src/CreativeProtocol").PipelineRun> = {
+        operationId: "lotus-run", sequence: 1, stage: "band", phase: OperationPhase.Reused, outputs: [],
+        diagnostics: [{ code: "REUSED", severity: "info", message: "Current Band", logReferences: ["band.log"] }],
+        snapshot: { graph, states: { band: "reused", ring: "running" }, stageReceipts: { band: [band], diamond: [diamond] },
+            evidence: [band, diamond], diagnostics: [] },
+    };
+    panel.reportPipeline(update);
+    await panel.select("step:0", () => {});
+    await panel.select("logs", () => {});
+    await panel.select("result:0", () => {});
+    await panel.select("result-action:0", () => {});
+    panel.reportPipeline({ ...update, sequence: 2, stage: "ring", phase: OperationPhase.Completed });
+    const output = panel.render();
+    assert.deepEqual(opened, [band]);
+    assert.match(output, /Depends on band, diamond/u);
+    assert.match(output, /band-receipt|band\.log/u);
+    assert.doesNotMatch(output, /diamond-receipt/u);
+    assert.match(output, /data-action="step:0" aria-pressed="true"/u);
+});
+
 test("forwards run, role, Stop and reviewed attach to the native adapter", () => verifyRunDebugHandoff(context, root, local));
 // The installed SDK has no scoped native package action for the Beacon Run fixture.
 test("reviews the exact SDK package in Build and requires fresh approval after a stale selection", async () => {

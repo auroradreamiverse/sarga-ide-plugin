@@ -1,10 +1,11 @@
+import type { PipelineRun } from "./CreativeProtocol";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type { ActionContextResult, ContextualActionCandidate, SourceSpan } from "./ActionContextProtocol";
 import type { ContextualActionHandler, ContextualActionInvocation } from "./VsCodeContextualActions";
 import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
-import { showAuthoredRunReview, type AuthoredRunOutcome } from "./VsCodeAuthoredRunView";
+import { showAuthoredRunReview, type AuthoredRunOutcome, type AuthoredStageMenu } from "./VsCodeAuthoredRunView";
 import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import type { ArtefactView } from "./CreativeProtocol";
@@ -209,7 +210,7 @@ export class VsCodeRunDebugViews {
                 return this.launchEntry({ invocation, target, inputs, destination, action }, false, args, undefined, observe);
             },
             ...this.gameRunControls(),
-        });
+        }, this.buildResults);
     }
 
     private async savedGameRun(choice: ContextualActionCandidate, invocation: ContextualActionInvocation): Promise<void> {
@@ -238,7 +239,7 @@ export class VsCodeRunDebugViews {
                 return session;
             },
             ...this.gameRunControls(),
-        });
+        }, this.buildResults);
     }
 
     private configuredDestination(target: TargetRef, choice: ContextualActionCandidate): string | undefined {
@@ -389,11 +390,20 @@ export class VsCodeRunDebugViews {
         }, this.buildResults);
     }
 
-    async runItem(query: BuildItemReviewQuery, invoke: (review: BuildItemReview) => Promise<void>): Promise<void> {
-        return showAuthoredRunReview(this.views, query,
+    async runItem(query: BuildItemReviewQuery,
+        invoke: (review: BuildItemReview, observe: (event: OperationProgress<PipelineRun>) => void) => Promise<void>,
+        menu?: AuthoredStageMenu): Promise<void> {
+        try {
+            await showAuthoredRunReview(this.views, query,
             selected => this.requests.read<BuildItemReview>("sarga/run/reviewItem", selected),
             binding => this.requests.read<BuildMeasurementSet>("sarga/project/measurements", binding.query),
-            (review, scope, observe) => review.publicRun ? this.startAuthoredRun(review, scope, observe) : invoke(review));
+            (review, scope, observe) => review.publicRun
+                ? this.startAuthoredRun(review, scope, observe.authored) : invoke(review, observe.pipeline),
+            this.buildResults, menu);
+        } catch (failure) {
+            menu?.dispose();
+            throw failure;
+        }
     }
 
     private async startAuthoredRun(review: BuildItemReview, refreshScope: string | undefined,

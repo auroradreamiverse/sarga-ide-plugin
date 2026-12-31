@@ -71,7 +71,7 @@ internal suspend fun openGameRunView(
                 selection,
                 actions,
                 InitialGameRunChoices(destinations, destination, builds),
-                IntellijRunProgressView(project),
+                IntellijRunProgressView(project, interactiveLogs = true),
             )
         FileEditorManager.getInstance(project).openFile(SargaEditorFile("Sarga Run", JBScrollPane(view), view), true)
     }
@@ -244,7 +244,13 @@ private class IntellijGameRunView(
                         }
                     }
                 }
-            if (result != null) withContext(Dispatchers.EDT) { session = result }
+            if (result != null) {
+                withContext(Dispatchers.EDT) {
+                    session = result
+                    val primary = result.roles.firstOrNull()?.build
+                    progress.completeOutputs(result.outputs + result.logs + listOfNotNull(primary), primary)
+                }
+            }
         }
     }
 

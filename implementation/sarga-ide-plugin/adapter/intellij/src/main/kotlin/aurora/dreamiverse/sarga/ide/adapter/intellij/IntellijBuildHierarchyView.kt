@@ -58,6 +58,25 @@ internal class IntellijBuildBranch(
     fun related(id: String): IntellijBuildBranch =
         IntellijBuildBranch(items.getValue(id), items, measurements = measurements)
 
+    fun stageNode(
+        id: String,
+        project: ProjectSnapshot,
+    ): IntellijInventoryNode? {
+        val pipeline = item.takeIf { it.kind == BuildHierarchyKind.PIPELINE } ?: placement?.pipeline ?: return null
+        val stage = pipeline.stages.singleOrNull { it.id == id }
+        val producer = stage?.itemId?.let(items::get)
+        return if (stage == null || producer == null) {
+            null
+        } else {
+            IntellijBuildBranch(
+                producer,
+                items,
+                placement = IntellijBuildPlacement(pipeline, stage),
+                measurements = measurements,
+            ).treeNode(project).userObject as? IntellijInventoryNode
+        }
+    }
+
     fun measurement(
         workspace: WorkspaceRef,
         input: String,

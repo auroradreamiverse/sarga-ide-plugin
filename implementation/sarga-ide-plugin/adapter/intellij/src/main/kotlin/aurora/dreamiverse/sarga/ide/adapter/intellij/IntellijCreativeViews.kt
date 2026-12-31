@@ -372,36 +372,18 @@ private data class IntellijSourcePipelinePage(
 private fun pipelineUseLabel(use: SourcePipelineUse): String =
     listOfNotNull(use.pipelineId, use.relation.name.lowercase(), use.stageId, use.graphRevision).joinToString(" · ")
 
-private suspend fun runPipeline(
+internal suspend fun runPipeline(
     selection: PipelineRequest,
     graph: PipelineGraph,
     requests: IntellijRequests,
     views: IntellijEvidenceViews,
     asset: AssetView? = null,
     pinned: Boolean = false,
+    observe: ((SargaProgress) -> Unit)? = null,
 ) {
     val entry = checkNotNull(selection.registration)
     check(entry.runnable) { "The selected SDK registration has no runnable pipeline." }
-    val stages =
-        if (asset == null) {
-            listOf(IntellijAssetPipeline.StageChoice(null, "Whole pipeline")) +
-                graph.nodes.filter { it.sdkStage != null }.map { IntellijAssetPipeline.StageChoice(it.id, it.label) }
-        } else {
-            IntellijAssetPipeline.nativeAssetStages(asset, graph).also {
-                check(it.isNotEmpty()) { "The selected receipt has no current Unreal import or reimport stage." }
-            }
-        }
-    val title = if (asset == null) "Pipeline Execution Scope" else "Unreal Asset Stage"
-    val selectedNode = graph.nodes.singleOrNull { it.id == selection.stageId }
-    val picked = if (pinned) {
-        val resolved = graph.resolved && graph.inputRevision != null && selectedNode?.sdkStage != null
-        check(selection.stageId == null || resolved) {
-            "Resolve the exact stage and its declared inputs before running it."
-        }
-        IntellijAssetPipeline.StageChoice(selection.stageId, selectedNode?.label ?: "Whole pipeline")
-    } else {
-        requests.choose(title, stages) { it.label } ?: return
-    }
+    val picked = choosePipelineStage(selection, graph, requests, asset, pinned) ?: return
     val (stageId, label, anchorSlot) = picked
     val target = selection.target
     val fixed = asset?.let { view -> anchorSlot?.let { it to view.asset } }
@@ -427,7 +409,40 @@ private suspend fun runPipeline(
                 inputBindings = inputs,
                 grant = grant,
             )
-        showPipelineEvidence(reviewed, entry.name, requests, views)
+        if (observe == null) {
+            showPipelineEvidence(reviewed, entry.name, requests, views)
+        } else {
+            requests.run<PipelineRun>("Run ${entry.name}", reviewed, observe, SargaWorkflowServer::runPipeline)
+        }
+    }
+}
+
+private suspend fun choosePipelineStage(
+    selection: PipelineRequest,
+    graph: PipelineGraph,
+    requests: IntellijRequests,
+    asset: AssetView?,
+    pinned: Boolean,
+): IntellijAssetPipeline.StageChoice? {
+    val stages =
+        if (asset == null) {
+            listOf(IntellijAssetPipeline.StageChoice(null, "Whole pipeline")) +
+                graph.nodes.filter { it.sdkStage != null }.map { IntellijAssetPipeline.StageChoice(it.id, it.label) }
+        } else {
+            IntellijAssetPipeline.nativeAssetStages(asset, graph).also {
+                check(it.isNotEmpty()) { "The selected receipt has no current Unreal import or reimport stage." }
+            }
+        }
+    val title = if (asset == null) "Pipeline Execution Scope" else "Unreal Asset Stage"
+    val selectedNode = graph.nodes.singleOrNull { it.id == selection.stageId }
+    return if (pinned) {
+        val resolved = graph.resolved && graph.inputRevision != null && selectedNode?.sdkStage != null
+        check(selection.stageId == null || resolved) {
+            "Resolve the exact stage and its declared inputs before running it."
+        }
+        IntellijAssetPipeline.StageChoice(selection.stageId, selectedNode?.label ?: "Whole pipeline")
+    } else {
+        requests.choose(title, stages) { it.label }
     }
 }
 

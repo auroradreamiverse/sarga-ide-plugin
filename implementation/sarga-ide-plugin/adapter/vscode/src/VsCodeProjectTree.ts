@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import * as vscode from "vscode";
 import { gameEntrySelections, ProjectTreeInventory } from "./ProjectTreeInventory";
@@ -5,7 +6,7 @@ import type { InventoryEntry, NativeGameEntry } from "./ProjectTreeInventory";
 import type { ProjectChange, ProjectSnapshot, TargetModel, TargetRef, WorkspaceInventoryChange, WorkspaceRef } from "./SargaProtocol";
 import type { PresentationBoardRef, StoryboardView } from "./CreativeProtocol";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
-import { buildItemTitle, BuildHierarchyKind, type BuildHierarchyItem, type BuildHierarchyStage } from "./BuildHierarchyProtocol";
+import { BuildItemReview, buildItemTitle, BuildHierarchyKind, type BuildHierarchyItem, type BuildHierarchyStage } from "./BuildHierarchyProtocol";
 import type { BuildMeasurementBinding, BuildMeasurementQuery } from "./BuildMeasurementProtocol";
 import { VsCodeMeasurementView } from "./VsCodeMeasurementView";
 import { VsCodeBuildHierarchyView } from "./VsCodeBuildHierarchyView";
@@ -33,6 +34,7 @@ interface ProjectOutputs {
 
 export class ProjectTreeItem extends vscode.TreeItem {
     readonly children: ProjectTreeItem[] = [];
+    runMeasurements?: readonly BuildMeasurementBinding[];
     hierarchy?: { readonly workspace: WorkspaceRef; readonly items: ReadonlyMap<string, BuildHierarchyItem>; readonly parents: readonly string[] };
 
     constructor(readonly kind: TreeKind, id: string, label: string, readonly selection: ProjectTreeSelection,
@@ -65,6 +67,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     );
     private readonly measurementView = new VsCodeMeasurementView();
     private readonly selectedMeasurements = new Map<string, MeasurementSelection>();
+    private readonly runStages = new Map<string, ProjectTreeItem>();
     private measurementRead = 0;
 
     constructor(private readonly source: Pick<VsCodeSourceFeatures, "onProjectChanged"> & Partial<Pick<VsCodeSourceFeatures, "onInventoryChanged">>,
@@ -98,6 +101,43 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     getTreeItem(item: ProjectTreeItem): vscode.TreeItem {
         return item;
+    }
+
+    runStageContexts(origin: ProjectTreeItem) {
+        const { hierarchy, selection } = origin;
+        const pipeline = selection.pipelineStage?.pipeline ??
+            (selection.buildItem?.kind === BuildHierarchyKind.Pipeline ? selection.buildItem : undefined);
+        const project = this.projects.get(selection.root)?.change.project;
+        const tokens = new Map<string, string>();
+        if (project && hierarchy && pipeline && this.isCurrentWorkspace(hierarchy.workspace)) {
+            for (const stage of pipeline.stages ?? []) {
+                const producer = hierarchy.items.get(stage.itemId);
+                if (!producer) continue;
+                const id = randomUUID();
+                const node = this.buildNode(origin, project, producer, hierarchy.items, [pipeline.id], { pipeline, stage });
+                this.runStages.set(id, node);
+                tokens.set(stage.id, id);
+            }
+        }
+        return {
+            context: (stage: string, review: BuildItemReview) => {
+                const token = tokens.get(stage);
+                const node = token && this.runStage(token);
+                if (!node) return undefined;
+                node.runMeasurements = review.measurements.filter(binding => binding.query.itemSelector === node.selection.buildItem?.selector);
+                const actions = this.itemActions(node).filter(action =>
+                    ["build", "run", "debug"].includes(action) && !this.itemActionProblem(node, action));
+                if (!actions.length) return undefined;
+                return { sargaRunStage: token, preventDefaultContextMenuItems: true,
+                    ...Object.fromEntries(actions.map(action => [`sargaItem.${action}`, true])) };
+            },
+            dispose: () => { for (const id of tokens.values()) this.runStages.delete(id); },
+        };
+    }
+
+    runStage(token: string): ProjectTreeItem | undefined {
+        const node = this.runStages.get(token);
+        return node?.hierarchy && this.isCurrentWorkspace(node.hierarchy.workspace) ? node : undefined;
     }
 
     itemActions(item: ProjectTreeItem): readonly ProjectItemCommand[] {
@@ -281,6 +321,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     dispose(): void {
         for (const binding of this.bindings.splice(0)) binding.dispose();
+        this.runStages.clear();
         this.hierarchyView.dispose();
         this.measurementView.dispose();
         this.selectedMeasurements.clear();

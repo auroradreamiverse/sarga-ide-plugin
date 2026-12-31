@@ -43,6 +43,7 @@ export type SidebarUpdate =
     | { readonly type: "collapse"; readonly revision: number };
 
 export interface SidebarContext {
+    readonly sargaRunStage?: string;
     readonly sargaRow?: string;
     readonly sargaRevision?: number;
 }

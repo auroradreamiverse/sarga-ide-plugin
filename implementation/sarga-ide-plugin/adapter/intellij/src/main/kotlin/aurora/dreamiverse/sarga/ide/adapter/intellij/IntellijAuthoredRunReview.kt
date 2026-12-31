@@ -6,6 +6,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
@@ -24,11 +26,13 @@ import java.awt.BorderLayout
 import javax.swing.BoxLayout
 import javax.swing.JButton
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
 
 internal suspend fun openAuthoredRunReview(
     project: Project,
     query: BuildItemReviewQuery,
-    run: suspend (BuildItemReview) -> Unit,
+    stageMenu: ((String, BuildItemReview) -> JPopupMenu?)? = null,
+    run: suspend (BuildItemReview, (SargaProgress) -> Unit) -> Unit,
 ) {
     val requests = project.service<IntellijRequests>()
     val review = requests.read { it.reviewRunItem(query) }
@@ -39,12 +43,13 @@ internal suspend fun openAuthoredRunReview(
                 requests,
                 review,
                 choices,
-                IntellijRunProgressView(project),
+                IntellijRunProgressView(project, interactiveLogs = true),
+                stageMenu,
             ) { current, scope, observe ->
                 if (current.publicRun) {
                     startAuthoredRun(requests, current, scope, observe)
                 } else {
-                    run(current)
+                    run(current, observe)
                     null
                 }
             }
@@ -81,6 +86,7 @@ private class IntellijAuthoredRunReview(
     original: BuildItemReview,
     initialChoices: List<BuildMeasurementSet>,
     private val progress: IntellijRunProgressView,
+    stageMenu: ((String, BuildItemReview) -> JPopupMenu?)?,
     private val run: suspend (BuildItemReview, Uri?, (SargaProgress) -> Unit) -> AuthoredRunOutcome?,
 ) : JPanel(BorderLayout()),
     Disposable {
@@ -96,6 +102,7 @@ private class IntellijAuthoredRunReview(
     private val subjectLabel = JBLabel()
 
     init {
+        progress.stageMenu = stageMenu?.let { actions -> { stage -> actions(stage, review) } }
         add(
             JPanel(BorderLayout()).apply {
                 add(subjectLabel, BorderLayout.CENTER)
@@ -165,10 +172,8 @@ private class IntellijAuthoredRunReview(
                 add(cacheSummary(review.refreshScope.takeIf { cold }))
                 if (review.refreshScope == null) add("This SDK route supports Warm execution.")
                 result?.let {
-                    add("Results")
                     add(cacheSummary(it.refreshScope))
                     addAll(it.outputPaths.map(Uri::toString))
-                    add("Log · ${it.log.uri}")
                 }
                 addAll(review.diagnostics.map { it.description() })
                 if (message.isNotBlank()) add(message)
@@ -203,9 +208,12 @@ private class IntellijAuthoredRunReview(
                     }
                     if (executing && !changed && current.diagnostics.isEmpty()) {
                         val scope = withContext(Dispatchers.EDT) { current.refreshScope.takeIf { cold } }
-                        val observe = withContext(Dispatchers.EDT) { progress.begin() }
+                        val observe = withContext(Dispatchers.EDT) { progress.begin(current.placement != null) }
                         val output = run(current, scope, observe)
-                        withContext(Dispatchers.EDT) { result = output }
+                        withContext(Dispatchers.EDT) {
+                            result = output
+                            if (output != null) progress.completeOutputs(listOf(output.log))
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -216,4 +224,35 @@ private class IntellijAuthoredRunReview(
                 }
             }
     }
+}
+
+internal suspend fun runReviewedPipelineStage(
+    selection: PipelineRequest,
+    requests: IntellijRequests,
+    views: IntellijEvidenceViews,
+    observe: (SargaProgress) -> Unit,
+) {
+    val target = selection.target
+    val registration = checkNotNull(selection.registration)
+    val grant =
+        requests.review(
+            target.workspace,
+            "pipeline.inspect",
+            target.graphFingerprint,
+            listOf(
+                "Open the selected pipeline graph?",
+                "${registration.id} · ${selection.stageId}",
+                selection.pipeline.identity,
+            ).joinToString("\n"),
+        ) ?: return
+    val graph = requests.query<PipelineGraph>(selection.copy(grant = grant), SargaWorkflowServer::pipelineGraph)
+    check(graph.pipeline == selection.pipeline) { "The selected pipeline changed. Review it again." }
+    runPipeline(
+        selection.copy(graphRevision = graph.revision),
+        graph,
+        requests,
+        views,
+        pinned = true,
+        observe = observe,
+    )
 }

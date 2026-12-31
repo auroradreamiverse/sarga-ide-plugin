@@ -1,3 +1,5 @@
+import type { PipelineRun } from "./CreativeProtocol";
+import type { OperationProgress } from "./SargaProtocol";
 import * as vscode from "vscode";
 import { BuildHierarchyKind, type BuildItemReview } from "./BuildHierarchyProtocol";
 import type { ContextualActionCandidate, PipelineSelection } from "./ActionContextProtocol";
@@ -49,16 +51,16 @@ export class VsCodeProjectItemActions {
             return;
         }
         if (action === "build" && buildItem) {
-            const measurements = this.tree.buildMeasurements(buildItem, workspace);
+            const measurements = item.runMeasurements ?? this.tree.buildMeasurements(buildItem, workspace);
             await this.execution.buildItem({ target: target.ref, itemId: buildItem.id, measurements });
             return;
         }
         if (action === "run" && buildItem) {
             const placement = item.selection.pipelineStage;
-            const measurements = this.tree.buildMeasurements(buildItem, workspace);
+            const measurements = item.runMeasurements ?? this.tree.buildMeasurements(buildItem, workspace);
             const runScope = placement ? { pipelineId: placement.pipeline.id, stageId: placement.stage.id } : {};
             await this.execution.runItem({ target: target.ref, itemId: buildItem.id, measurements, runScope },
-                review => this.launchAuthored(review));
+                (review, observe) => this.launchAuthored(review, observe), this.tree.runStageContexts(item));
             return;
         }
         const binding = measurement?.binding;
@@ -101,7 +103,7 @@ export class VsCodeProjectItemActions {
             action === "artefacts" ? undefined : candidate => candidate.sourceEntry?.selector === buildItem.selector);
     }
 
-    private async launchAuthored(review: BuildItemReview): Promise<void> {
+    private async launchAuthored(review: BuildItemReview, observe: (event: OperationProgress<PipelineRun>) => void): Promise<void> {
         const { item, source, placement, query: { target } } = review;
         const workspace = target.workspace;
         if (placement || item.kind === BuildHierarchyKind.Pipeline) {
@@ -112,11 +114,11 @@ export class VsCodeProjectItemActions {
                 throw new Error("The authored pipeline changed. Review it again.");
             }
             const request: PipelineSelection = { target, pipeline: registration.ref, registration, inputs: [], stageId: placement?.stage.id };
-            const graph = placement && await this.creative.pipelineGraph(request);
-            const stageId = request.stageId;
-            const selected = { ...request, graphRevision: graph?.revision, itemReview: placement ? review : undefined };
-            await this.contextual.openSelection({ workspace, subject: { workflow: { pipeline: { request: selected, graph } } } },
-                stageId ? "pipeline.run-stage" : "pipeline.run");
+            if (placement) {
+                await this.creative.runReviewedStage({ ...request, itemReview: review }, observe);
+            } else {
+                await this.contextual.openSelection({ workspace, subject: { workflow: { pipeline: { request } } } }, "pipeline.run");
+            }
             return;
         }
         await this.contextual.openSelection({ workspace, subject: { resource: source.uri } },

@@ -108,6 +108,7 @@ interface PipelineReceiptLineage {
 }
 
 export interface PipelineRun {
+    readonly graph?: PipelineGraph;
     readonly states: Readonly<Record<string, string>>;
     readonly stageReceipts?: Readonly<Record<string, readonly ArtefactRef[]>>;
     readonly receiptLineage?: readonly PipelineReceiptLineage[];

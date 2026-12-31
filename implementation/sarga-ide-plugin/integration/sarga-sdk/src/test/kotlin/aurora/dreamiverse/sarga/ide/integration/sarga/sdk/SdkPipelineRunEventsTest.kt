@@ -74,6 +74,21 @@ class SdkPipelineRunEventsTest {
     }
 
     @Test
+    fun keepsTheSdkDiagnosticWithItsReportedStage() {
+        val record = records.first().deepCopy()
+        val stage = sdkIdeText(record, "stageId")
+        (record.required("result") as ObjectNode)
+            .putArray("diagnostics")
+            .addObject()
+            .put("code", "BLENDER_PLAN_REUSED")
+            .put("message", "The camera plan is current.")
+            .put("severity", "info")
+        val observed = observe(listOf(record) + records.drop(1))
+        val matches = observed.filter { event -> event.diagnostics.any { it.code == "BLENDER_PLAN_REUSED" } }
+        assertEquals(listOf(stage), matches.map { it.stage })
+    }
+
+    @Test
     fun keepsOnlyTheIndividuallyReviewedSceneSettingsOutput() {
         val stage = "capture-scene-settings/materialize"
         val completion = records.last().deepCopy()

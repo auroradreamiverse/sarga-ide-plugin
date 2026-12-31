@@ -53,12 +53,13 @@ function ordered(enabled: Partial<Record<ProjectItemCommand, boolean>>): Project
 
 
 export function projectItemProblem(item: ProjectTreeItem, action: ProjectItemCommand, target?: TargetModel): string | undefined {
-    const binding = item.selection.measurement?.binding;
-    if (binding && action === "debug") {
+    const explicit = item.selection.measurement?.binding;
+    const bindings = item.runMeasurements ?? (explicit ? [explicit] : []);
+    if (action === "debug" && bindings.some(binding => {
         const { query } = binding;
         const declared = posix.join(URI.parse(query.workspace.root).path, query.input);
-        if (declared !== URI.parse(binding.variant).path) return "This Sarga action does not admit a measurement override.";
-    }
+        return declared !== URI.parse(binding.variant).path;
+    })) return "This Sarga action does not admit a measurement override.";
     if ((action === "build" || action === "run") && item.selection.buildItem) return undefined;
     const capability = requirements[action];
     if (!capability || !target || target.capabilities.available.includes(capability)) return undefined;

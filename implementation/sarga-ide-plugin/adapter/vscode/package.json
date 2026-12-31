@@ -111,9 +111,9 @@
       "webview/context": [
         { "command": "sarga.projectItem.open", "when": "webviewId == sarga.projects && sargaItem.open", "group": "sarga@1" },
         { "command": "sarga.projectItem.source", "when": "webviewId == sarga.projects && sargaItem.source", "group": "sarga@2" },
-        { "command": "sarga.projectItem.build", "when": "webviewId == sarga.projects && sargaItem.build", "group": "sarga@3" },
-        { "command": "sarga.projectItem.run", "when": "webviewId == sarga.projects && sargaItem.run", "group": "sarga@4" },
-        { "command": "sarga.projectItem.debug", "when": "webviewId == sarga.projects && sargaItem.debug", "group": "sarga@5" },
+        { "command": "sarga.projectItem.build", "when": "(webviewId == sarga.projects || webviewId == sarga.presentation) && sargaItem.build", "group": "sarga@3" },
+        { "command": "sarga.projectItem.run", "when": "(webviewId == sarga.projects || webviewId == sarga.presentation) && sargaItem.run", "group": "sarga@4" },
+        { "command": "sarga.projectItem.debug", "when": "(webviewId == sarga.projects || webviewId == sarga.presentation) && sargaItem.debug", "group": "sarga@5" },
         { "command": "sarga.projectItem.runGame", "when": "webviewId == sarga.projects && sargaItem.runGame", "group": "sarga@6" },
         { "command": "sarga.projectItem.debugGame", "when": "webviewId == sarga.projects && sargaItem.debugGame", "group": "sarga@7" },
         { "command": "sarga.projectItem.artefacts", "when": "webviewId == sarga.projects && sargaItem.artefacts", "group": "sarga@8" },

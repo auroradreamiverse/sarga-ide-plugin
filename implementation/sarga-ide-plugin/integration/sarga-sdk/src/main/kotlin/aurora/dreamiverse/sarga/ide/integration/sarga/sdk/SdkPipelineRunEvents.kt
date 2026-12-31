@@ -34,7 +34,7 @@ internal class SdkPipelineRunEvents(
             "Sarga returned inconsistent pipeline stage attribution."
         }
         val stage = readStage(value)
-        operation.publish(stage, states.getValue(stage), snapshot = snapshot())
+        operation.publish(stage, states.getValue(stage), snapshot = snapshot(), diagnostics = sdkIdeDiagnostics(value))
     }
 
     fun finish(completion: JsonNode): Result<PipelineRun> {

@@ -1,7 +1,8 @@
+import type { PipelineRun } from "./CreativeProtocol";
 import { isDeepStrictEqual } from "node:util";
 import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
 import type { ArtefactRef, OperationProgress } from "./SargaProtocol";
-import { VsCodeRunProgress } from "./VsCodeRunProgress";
+import { VsCodeRunProgress, isRunProgressAction, type BuildResultActions } from "./VsCodeRunProgress";
 import { cacheSummary, warmCache } from "./VsCodeBuildItemReviewView";
 import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
@@ -12,17 +13,28 @@ export interface AuthoredRunOutcome {
     readonly log: ArtefactRef;
 }
 
+export type AuthoredRunUpdates = {
+    readonly authored: (event: OperationProgress<AuthoredRunOutcome>) => void;
+    readonly pipeline: (event: OperationProgress<PipelineRun>) => void;
+};
+
+export interface AuthoredStageMenu {
+    readonly context: (stage: string, review: BuildItemReview) => object | undefined;
+    readonly dispose: () => void;
+}
+
 export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildItemReviewQuery,
     load: (query: BuildItemReviewQuery) => Promise<BuildItemReview>,
     measurements: (binding: BuildItemReview["measurements"][number]) => Promise<BuildMeasurementSet>,
-    run: (review: BuildItemReview, scope: string | undefined,
-        observe: (event: OperationProgress<AuthoredRunOutcome>) => void) => Promise<AuthoredRunOutcome | void>): Promise<void> {
+    run: (review: BuildItemReview, scope: string | undefined, observe: AuthoredRunUpdates) => Promise<AuthoredRunOutcome | void>,
+    resultActions?: BuildResultActions,
+    stageMenu?: AuthoredStageMenu): Promise<void> {
     let review = await load(query);
     let choices = await Promise.all(review.measurements.map(measurements));
     let message = "";
     let cold = false;
     let result: AuthoredRunOutcome | void;
-    const progress = new VsCodeRunProgress(undefined, "Run");
+    const progress = new VsCodeRunProgress(resultActions, "Run", stage => stageMenu?.context(stage, review));
     let busy = false;
     let closed = false;
     const script = `document.addEventListener("change", event => {
@@ -33,10 +45,10 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
         }
     });`;
     const panel = views.presentationPanel("Sarga Run", render(), [], true, event => {
-        if (event.startsWith("step:")) void progress.select(event, update);
+        if (isRunProgressAction(event)) void progress.select(event, update);
         else if (!busy) void select(event);
     }, script);
-    panel.onDidDispose(() => { closed = true; });
+    panel.onDidDispose(() => { closed = true; stageMenu?.dispose(); });
     const update = () => {
         if (!closed) views.updatePresentationPanel(panel, "Sarga Run", render(), [], true, script);
     };
@@ -69,10 +81,11 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
                     message = "The authored inputs changed. Review the current selection.";
                 } else if (!closed) {
                     progress.reset();
-                    result = await run(current, cold ? current.refreshScope : undefined, event => {
-                        progress.report(event);
-                        update();
+                    result = await run(current, cold ? current.refreshScope : undefined, {
+                        authored: event => { progress.report(event); update(); },
+                        pipeline: event => { progress.reportPipeline(event); update(); },
                     });
+                    if (result) progress.completeOutputs([result.log]);
                 }
             }
         } catch (failure) {
@@ -102,9 +115,7 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
         ].filter((line): line is string => typeof line === "string");
         const cacheDetail = cold ? cacheSummary(review.refreshScope) : review.refreshScope
             ? cacheSummary() : "This SDK route supports Warm execution.";
-        const results = result && [
-            cacheSummary(result.refreshScope), ...result.outputPaths, `Log · ${result.log.uri}`,
-        ];
+        const results = result && [cacheSummary(result.refreshScope), ...result.outputPaths];
         const problems = [...review.diagnostics.map(item => item.message), message].filter(Boolean);
         return `<style>
 header{display:flex;align-items:center;justify-content:space-between}
@@ -121,7 +132,7 @@ border:1px solid var(--vscode-dropdown-border)}button:disabled{opacity:.55}[role
 ${fields ? `<section><h2>Measurement inputs</h2>${fields}</section>` : ""}
 <article aria-label="Run inputs">${detail.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</article>
 ${progress.render()}
-${results ? `<section><h2>Results</h2>${results.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}
+${results ? `<section aria-label="CLI-reported outputs">${results.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}
 ${problems.length ? `<section role="status">${problems.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}`;
     }
 }
