@@ -1,0 +1,19 @@
+schemaVersion: 1
+projectTypes:
+  - id: animation
+    label: Animation
+    layouts:
+      - id: film-production
+        label: Film production
+        definition: layouts/film-production.yaml
+      - id: product-animation
+        label: Product animation
+        definition: layouts/product-animation.yaml
+  - id: game
+    label: Game
+    layouts:
+      - id: game
+        label: Game
+        definition: layouts/game.yaml
+sharedModuleLayouts:
+  - layouts/empty-module.yaml

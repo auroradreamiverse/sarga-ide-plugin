@@ -1,0 +1,7 @@
+id: empty-module
+label: Empty module
+revision: 1
+dialects: [kotlin, java]
+moduleLayouts:
+  - id: empty
+    registerGradleModule: true

@@ -1,0 +1,23 @@
+id: film-production
+label: Film production
+revision: 1
+dialects: [kotlin, java]
+folderFields:
+  - id: production
+    label: Production folder
+    suggestedName: film
+directories:
+  - "{production}/src/main/storyboards"
+files:
+  - path: settings.gradle.kts
+    template: templates/settings.gradle.kts.template
+moduleLayouts:
+  - id: authored-owner
+    sourceRoot: src/main/sarga
+    resourcesRoot: src/main/resources
+    measurementRoot: src/main/resources/measurement-sets
+    storyboardsRoot: src/main/storyboards
+    registerGradleModule: true
+  - id: planning-owner
+    storyboardsRoot: src/main/storyboards
+    registerGradleModule: false

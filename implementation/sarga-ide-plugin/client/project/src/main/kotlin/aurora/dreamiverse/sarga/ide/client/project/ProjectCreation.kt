@@ -5,6 +5,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectModelPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
@@ -14,7 +15,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
 /** Keeps a scaffold request and its reviewed plan bound to the active workspace revision. */
-internal class ProjectCreation(private val model: ProjectModelPort, private val scaffold: ScaffoldingPort) {
+internal class ProjectCreation(
+    private val model: ProjectModelPort,
+    private val scaffold: ScaffoldingPort,
+) {
+    fun projectTypes(): Result<ScaffoldProjectCatalogue> = scaffold.projectTypes()
+
     fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> =
         forCreation(query.workspace, query.kind, query.dialect) { scaffold.starters(query) }
 

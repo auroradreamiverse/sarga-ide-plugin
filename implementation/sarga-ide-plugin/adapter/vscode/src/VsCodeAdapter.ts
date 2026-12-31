@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { VsCodeScaffoldProjectForm } from "./VsCodeScaffoldProjectForm";
 import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 import { VsCodeSourceActions } from "./VsCodeSourceActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
@@ -23,6 +24,7 @@ export class VsCodeAdapter {
     readonly source: VsCodeSourceFeatures;
     readonly projects: VsCodeProjectActions;
     private readonly tree: VsCodeProjectTree;
+    private readonly newProject: VsCodeScaffoldProjectForm;
     private readonly execution: VsCodeRunDebugViews;
     private readonly runConfigurations: VsCodeRunConfigurations;
     private readonly creative: VsCodeCreativeViews;
@@ -41,6 +43,7 @@ export class VsCodeAdapter {
         this.source = new VsCodeSourceFeatures(context, this.output);
         const requests = new SargaRequests(this.source.client, this.output);
         this.projects = new VsCodeProjectActions(this.source, requests);
+        this.newProject = new VsCodeScaffoldProjectForm(requests);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
         this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views,
             target => this.tree.runsChanged(target));
@@ -63,7 +66,7 @@ export class VsCodeAdapter {
     }
 
     async activate(): Promise<void> {
-        this.bindings.push(this.tree, this.testing);
+        this.bindings.push(this.tree, this.testing, this.newProject, this.newProject.bind());
         this.tree.bind(this.context.extensionUri);
         await this.source.start();
         this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),

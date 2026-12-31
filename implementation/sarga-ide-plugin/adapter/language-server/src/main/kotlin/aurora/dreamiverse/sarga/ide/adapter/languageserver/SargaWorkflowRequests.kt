@@ -106,6 +106,9 @@ internal class SargaWorkflowRequests(
     @JsonRequest("project/select")
     fun selectTarget(request: TargetRef) = operations.read { workspaces.select(request) }
 
+    @JsonRequest("project/types")
+    fun projectTypes() = operations.read { clients.project.projectTypes }
+
     @JsonRequest("project/starters")
     fun projectStarters(query: ScaffoldStarterQuery) =
         operations.read { workspace(query.workspace) { clients.project.starters(query) } }

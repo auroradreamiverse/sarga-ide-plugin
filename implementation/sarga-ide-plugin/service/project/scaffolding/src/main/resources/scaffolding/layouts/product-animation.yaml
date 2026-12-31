@@ -1,0 +1,19 @@
+id: product-animation
+label: Product animation
+revision: 1
+dialects: [kotlin, java]
+folderFields:
+  - id: product
+    label: Product folder
+    suggestedName: product
+directories:
+  - "{product}/assemblies"
+files:
+  - path: settings.gradle.kts
+    template: templates/settings.gradle.kts.template
+moduleLayouts:
+  - id: assembly
+    sourceRoot: src/main/sarga
+    resourcesRoot: src/main/resources
+    measurementRoot: src/main/resources/measurement-sets
+    registerGradleModule: true

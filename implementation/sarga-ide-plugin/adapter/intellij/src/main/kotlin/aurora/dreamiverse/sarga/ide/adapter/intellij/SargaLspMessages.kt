@@ -12,6 +12,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
@@ -128,6 +129,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/project/select")
     fun selectTarget(request: TargetRef): CompletableFuture<SargaReply<TargetModel>>
+
+    @JsonRequest("sarga/project/types")
+    fun projectTypes(): CompletableFuture<SargaReply<ScaffoldProjectCatalogue>>
 
     @JsonRequest("sarga/project/starters")
     fun projectStarters(query: ScaffoldStarterQuery): CompletableFuture<SargaReply<List<ScaffoldStarter>>>

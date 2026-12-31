@@ -444,6 +444,27 @@ export interface ScaffoldToolchain {
     readonly jvmTarget: number;
 }
 
+export interface ScaffoldProjectCatalogue {
+    readonly revision: string;
+    readonly projectTypes: readonly ScaffoldProjectType[];
+    readonly sharedModuleLayouts: readonly ScaffoldLayoutOption[];
+}
+
+export interface ScaffoldProjectType {
+    readonly id: string;
+    readonly label: string;
+    readonly layouts: readonly ScaffoldLayoutOption[];
+}
+
+export interface ScaffoldLayoutOption {
+    readonly id: string;
+    readonly label: string;
+    readonly revision: number;
+    readonly dialects: readonly ("kotlin" | "java")[];
+    readonly folderFields: readonly { readonly id: string; readonly label: string; readonly suggestedName: string }[];
+    readonly profiles: readonly { readonly id: string; readonly label: string; readonly revision: number }[];
+}
+
 export interface ScaffoldPlan {
     readonly workspace: WorkspaceRef;
     readonly destination: string;

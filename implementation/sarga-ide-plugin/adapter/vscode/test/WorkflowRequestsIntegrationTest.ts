@@ -16,7 +16,7 @@ import type { ActionContextResult, ActionContextSelection, ActionSource, Prepare
 import type { PresentationWorkspaceSnapshot } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
-import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
+import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldProjectCatalogue, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
 import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
 import { assertDialog, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
@@ -70,6 +70,55 @@ after(async () => {
     } finally {
         connection?.dispose();
         if (sandbox) await rm(sandbox, { recursive: true, force: true });
+    }
+});
+
+test("reads the bundled project types without opening any SDK workspace", async () => {
+    const catalogue = await requestWorkflow<ScaffoldProjectCatalogue>(
+        connection, "sarga/project/types", undefined, ignoreDiagnostics,
+    );
+    assert.match(catalogue.revision, /^[a-f0-9]{64}$/u);
+    assert.deepEqual(catalogue.projectTypes.map(type => [type.label, type.layouts.map(layout => layout.label)]), [
+        ["Animation", ["Film production", "Product animation"]],
+        ["Game", ["Game"]],
+    ]);
+    const game = catalogue.projectTypes[1].layouts[0];
+    assert.deepEqual(game.dialects, ["kotlin", "java"]);
+    assert.equal(game.folderFields[0].id, "assemblies");
+    assert.equal(game.profiles[0].id, "unreal-desktop");
+
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    const folder = URI.file(sandbox);
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as Parameters<typeof plugin.activate>[0];
+    editor.resetEditor(folder);
+    useLanguageConnection(connection);
+    try {
+        await plugin.activate(context);
+        await editor.commands.executeCommand("sarga.newProjectForm");
+        const form = webviewTabs().find(panel => panel.label === "New Sarga Project");
+        assert.ok(form);
+        assert.equal(form.evaluate(`Array.from(document.querySelector("#type").options, option => option.textContent).join(",")`),
+            "Animation,Game");
+        assert.equal(form.evaluate(`Array.from(document.querySelector("#layout").options, option => option.textContent).join(",")`),
+            "Film production,Product animation");
+        assert.equal(form.evaluate(`(() => {
+            const type = document.querySelector("#type");
+            type.value = "game";
+            type.dispatchEvent(new Event("change"));
+            return document.querySelector("#layout-field").hidden && document.querySelector("#layout").value === "game";
+        })()`), true);
+    } finally {
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(folder);
     }
 });
 

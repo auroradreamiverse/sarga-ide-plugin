@@ -1,0 +1,22 @@
+id: game
+label: Game
+revision: 1
+dialects: [kotlin, java]
+folderFields:
+  - id: assemblies
+    label: Assemblies folder
+    suggestedName: assemblies
+directories:
+  - "{assemblies}"
+profiles:
+  - id: unreal-desktop
+    label: Unreal desktop
+    revision: 1
+files:
+  - path: settings.gradle.kts
+    template: templates/settings.gradle.kts.template
+moduleLayouts:
+  - id: content-assembly
+    sourceRoot: src/main/sarga
+    resourcesRoot: src/main/resources
+    registerGradleModule: true

@@ -628,5 +628,6 @@ internal class SargaToolWindow : ToolWindowFactory {
         content.isCloseable = false
         content.setDisposer(inventory)
         toolWindow.contentManager.addContent(content)
+        toolWindow.setTitleActions(listOf(NewSargaProjectFormAction()))
     }
 }

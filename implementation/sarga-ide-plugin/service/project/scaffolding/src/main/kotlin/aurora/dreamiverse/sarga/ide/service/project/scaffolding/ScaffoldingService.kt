@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
@@ -15,9 +16,15 @@ class ScaffoldingService(
     private val sdk: SdkProjectAccess,
     gradle: GradleAccess,
 ) : ScaffoldingPort {
+    private val catalogue by lazy(ScaffoldCatalogue::bundled)
     private val validation = ScaffoldValidator(gradle)
     private val planner = ScaffoldPlanner()
     private val writer = ScaffoldWriter(validation)
+
+    override fun projectTypes(): Result<ScaffoldProjectCatalogue> =
+        scaffoldResult("scaffold.catalogue") {
+            Result.success(catalogue.projectTypes())
+        }
 
     override fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> =
         sdk.nativeScaffolding.starters(query)

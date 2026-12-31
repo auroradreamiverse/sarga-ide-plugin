@@ -27,6 +27,9 @@ interface ProjectClientApi {
     fun current(workspace: WorkspaceRef): Result<ProjectSnapshot>
     fun forSource(workspace: WorkspaceRef, uri: Uri): Result<List<TargetModel>>
 
+    /** Reads the plugin-owned catalogue without opening an SDK or project. */
+    val projectTypes: Result<ScaffoldProjectCatalogue>
+
     /** Lists starters in the current workspace for the selected creation context. */
     fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>>
 
