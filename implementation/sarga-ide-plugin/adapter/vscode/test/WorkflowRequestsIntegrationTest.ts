@@ -540,7 +540,6 @@ test("binds the production extension to the live language server and clears deta
     const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
     const plugin = require("../src/extension") as typeof import("../src/extension");
     type EditorContext = Parameters<typeof plugin.activate>[0];
-    type ProjectTree = import("../src/VsCodeProjectTree").VsCodeProjectTree;
     const [studio, tools] = await Promise.all([project("Adapter Studio", "kotlin"), project("Adapter Tools", "java")]);
     const studioUri = URI.file(studio);
     const toolsUri = URI.file(tools);
@@ -567,10 +566,12 @@ test("binds the production extension to the live language server and clears deta
         asAbsolutePath: (path: string) => join(process.cwd(), path),
     } as unknown as EditorContext;
     useLanguageConnection(connection);
+    let sidebar: ReturnType<typeof editor.openSidebar>;
     try {
         await plugin.activate(context);
-        const tree = editor.registeredTree("sarga.projects") as ProjectTree | undefined;
-        assert.ok(tree);
+        sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
+        sidebar.evaluate("true");
         assert.equal(editor.registeredCommand("sarga.importProject"), true);
         assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), true);
         assert.equal(editor.registeredCommand("sarga.debugGame"), true);
@@ -579,41 +580,39 @@ test("binds the production extension to the live language server and clears deta
         await until(() => kotlinDoc.languageId === "sarga-kotlin" ? true : undefined, "Kotlin project recognition");
         const javaDoc = await editor.workspace.openTextDocument(javaFile);
         await until(() => javaDoc.languageId === "sarga-java" ? true : undefined, "Java project recognition");
-        let galleryChanged = false;
-        const galleryUpdates = tree.onDidChangeTreeData(() => { galleryChanged = true; });
-        try {
-            const galleryWorkspace = await requestWorkflow<PresentationWorkspaceSnapshot>(
-                connection, "sarga/project/openPresentation", { root: boardsUri.toString() }, ignoreDiagnostics,
-            );
-            assert.equal(galleryWorkspace.workspace.root, uri(boards));
-            await until(() => galleryChanged ? true : undefined, "standalone Presentation project notification");
-        } finally {
-            galleryUpdates.dispose();
-        }
-        const selectProject = editor.commands.executeCommand("sarga.chooseProject");
-        await chooseQuickPickItem("node-editor", "Select Sarga Project", "Editorial Boards");
-        await selectProject;
-        const projects = await tree.getChildren();
-        assert.deepEqual(projects.map(item => item.label), ["Select Project", "Editorial Boards"]);
-        const galleryProject = projects[1];
-        const gallery = (await tree.getChildren(galleryProject)).find(item => item.label === "View Storyboards");
-        assert.ok(gallery?.command);
-        await editor.commands.executeCommand(gallery.command.command, ...gallery.command.arguments ?? []);
+        const galleryWorkspace = await requestWorkflow<PresentationWorkspaceSnapshot>(
+            connection, "sarga/project/openPresentation", { root: boardsUri.toString() }, ignoreDiagnostics,
+        );
+        assert.equal(galleryWorkspace.workspace.root, uri(boards));
+        await until(() => sidebar?.evaluate(`Array.from(document.querySelectorAll("#projects option"),
+            option => option.textContent).includes("Editorial Boards")`) ? true : undefined, "project dropdown includes Presentation");
+        sidebar.evaluate(`(() => {
+            const select = document.querySelector("#projects");
+            select.value = Array.from(select.options).find(option => option.textContent === "Editorial Boards").value;
+            select.dispatchEvent(new Event("change"));
+        })()`);
+        await until(() => sidebar?.evaluate(`Array.from(document.querySelectorAll(".summary"))
+            .some(row => row.textContent === "View Storyboards")`) ? true : undefined, "storyboard action in selected project");
+        sidebar.evaluate(`Array.from(document.querySelectorAll(".summary"))
+            .find(row => row.textContent === "View Storyboards").click()`);
         await assertWorkbenchNotification("node-editor", "PRESENTATION_PIN_NOT_INSTALLED");
         editor.setFolders([toolsUri]);
         await until(() => kotlinDoc.languageId === "sarga" ? true : undefined, "dialect cleared for detached workspace");
         assert.equal(javaDoc.languageId, "sarga-java");
-        assert.deepEqual((await tree.getChildren()).map(item => item.label), ["Select Project", "Adapter Tools"]);
+        await until(() => sidebar?.evaluate(`document.querySelector("#projects").options.length === 1 &&
+            document.querySelector("#projects").selectedOptions[0].textContent === "Adapter Tools"`) ? true : undefined,
+        "remaining workspace selected");
         assert.equal(await readFile(kotlinFile.fsPath, "utf8"), "val light = 3\n");
     } finally {
+        sidebar?.dispose();
         await plugin.deactivate();
         useLanguageConnection(undefined);
         editor.resetEditor(studioUri);
     }
-    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+    assert.equal(editor.openSidebar("sarga.projects"), undefined);
     assert.equal(editor.registeredCommand("sarga.debugGame"), false);
     await assert.rejects(plugin.activate(context), /needs a live language-server connection/u);
-    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+    assert.equal(editor.openSidebar("sarga.projects"), undefined);
     await plugin.deactivate();
 });
 

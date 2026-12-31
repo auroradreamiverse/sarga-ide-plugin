@@ -1,0 +1,162 @@
+import { randomUUID } from "node:crypto";
+import * as vscode from "vscode";
+import type { SidebarContext, SidebarEvent, SidebarRow, SidebarUpdate } from "./ProjectSidebarProtocol";
+import { escapeHtml } from "./ReadOnlyViews";
+import type { ProjectTreeItem, VsCodeProjectTree } from "./VsCodeProjectTree";
+
+export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.Disposable {
+    private readonly rows = new Map<string, ProjectTreeItem>();
+    private readonly bindings: vscode.Disposable[] = [];
+    private view?: vscode.WebviewView;
+    private ready = false;
+    private revision = 0;
+    private revealed?: string;
+
+    constructor(private readonly extension: vscode.Uri, private readonly tree: VsCodeProjectTree) {}
+
+    register(): vscode.Disposable {
+        const subscriptions = [
+            vscode.window.registerWebviewViewProvider("sarga.projects", this),
+            this.tree.onDidChangeTreeData(() => void this.publish()),
+            vscode.commands.registerCommand("sarga.collapseProjectTree", () => this.post({ type: "collapse", revision: this.revision })),
+            vscode.commands.registerCommand("sarga.projectViewActions", (context: SidebarContext) => {
+                const item = this.item(context?.sargaRevision, context?.sargaRow);
+                if (item && actionable(item)) return vscode.commands.executeCommand("sarga.resourceActions", item);
+            }),
+        ];
+        return { dispose: () => subscriptions.forEach(subscription => subscription.dispose()) };
+    }
+
+    resolveWebviewView(view: vscode.WebviewView): void {
+        this.disposeView();
+        this.view = view;
+        const client = vscode.Uri.joinPath(this.extension, "out", "src", "webview");
+        const icons = vscode.Uri.joinPath(this.extension, "node_modules", "@vscode", "codicons", "dist");
+        view.webview.options = { enableScripts: true, localResourceRoots: [client, icons] };
+        this.bindings.push(
+            view.webview.onDidReceiveMessage((event: SidebarEvent) => void this.receive(event)),
+            view.onDidDispose(() => this.disposeView()),
+        );
+        const script = view.webview.asWebviewUri(vscode.Uri.joinPath(client, "project-sidebar.js"));
+        const style = view.webview.asWebviewUri(vscode.Uri.joinPath(icons, "codicon.css"));
+        view.webview.html = sidebarHtml(view.webview.cspSource, script.toString(), style.toString());
+    }
+
+    reveal(item: ProjectTreeItem): void {
+        this.revealed = item.id;
+        this.view?.show(true);
+        void this.publish();
+    }
+
+    dispose(): void { this.disposeView(); }
+
+    private disposeView(): void {
+        for (const binding of this.bindings.splice(0)) binding.dispose();
+        this.ready = false;
+        this.view = undefined;
+        this.revision++;
+        this.rows.clear();
+    }
+
+    private async publish(): Promise<void> {
+        if (!this.ready) return;
+        const revision = ++this.revision;
+        const root = this.tree.activeRoot;
+        this.rows.clear();
+        const [project] = await this.tree.getChildren();
+        const rows = project ? await this.tree.getChildren(project) : [];
+        if (revision !== this.revision) return;
+        if (project?.id) this.rows.set(project.id, project);
+        this.post({ type: "project", revision, root, choices: this.tree.choices(), rows: this.describe(rows), project: project?.id });
+        if (this.revealed && this.rows.has(this.revealed)) this.post({ type: "reveal", revision, id: this.revealed });
+        this.revealed = undefined;
+    }
+
+    private item(revision?: number, id?: string): ProjectTreeItem | undefined {
+        const item = revision === this.revision && id ? this.rows.get(id) : undefined;
+        return item && item.selection.root === this.tree.activeRoot ? item : undefined;
+    }
+
+    private async receive(event?: SidebarEvent): Promise<void> {
+        if (event?.type === "ready") {
+            this.ready = true;
+            await this.publish();
+        } else if (event?.type === "select" && event.revision === this.revision) {
+            this.tree.select(event.root);
+        } else if (event?.type === "expand" || event?.type === "open") {
+            const item = this.item(event.revision, event.id);
+            if (!item) return;
+            if (event.type === "expand") {
+                if (item.collapsibleState === vscode.TreeItemCollapsibleState.None) return;
+                const children = await this.tree.getChildren(item);
+                if (this.item(event.revision, event.id) === item) {
+                    this.post({ type: "children", revision: event.revision, id: event.id, rows: this.describe(children) });
+                }
+            } else if (item.command) {
+                try {
+                    await vscode.commands.executeCommand(item.command.command, ...item.command.arguments ?? []);
+                } catch (failure) {
+                    await vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure));
+                }
+            }
+        }
+    }
+
+    private describe(items: readonly ProjectTreeItem[]): SidebarRow[] {
+        return items.flatMap(item => {
+            if (!item.id) return [];
+            this.rows.set(item.id, item);
+            return [{
+                id: item.id,
+                label: typeof item.label === "string" ? item.label : item.label?.label ?? "",
+                description: typeof item.description === "string" ? item.description : undefined,
+                tooltip: typeof item.tooltip === "string" ? item.tooltip : undefined,
+                icon: item.iconPath instanceof vscode.ThemeIcon ? item.iconPath.id : undefined,
+                expandable: item.collapsibleState !== vscode.TreeItemCollapsibleState.None,
+                expanded: item.collapsibleState === vscode.TreeItemCollapsibleState.Expanded,
+                openable: !!item.command,
+                actionable: actionable(item),
+            }];
+        });
+    }
+
+    private post(update: SidebarUpdate): void { void this.view?.webview.postMessage(update); }
+}
+
+function actionable(item: ProjectTreeItem): boolean {
+    return item.contextValue === "sarga.project" || item.contextValue === "sarga.module" ||
+        item.contextValue === "sarga.target" || item.contextValue === "sarga.entry";
+}
+
+function sidebarHtml(source: string, script: string, style: string): string {
+    const nonce = randomUUID();
+    return `<!doctype html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}' ${source}; font-src ${source}">
+<link rel="stylesheet" href="${escapeHtml(style)}">
+<style nonce="${nonce}">
+body { margin: 0; padding: 0; color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+    background: var(--vscode-sideBar-background); font: var(--vscode-font-size) var(--vscode-font-family); }
+header { position: sticky; top: 0; z-index: 1; background: var(--vscode-sideBar-background); padding: 4px 10px 8px; }
+select { width: 100%; min-height: 24px; padding: 2px 6px; border-radius: 3px; font: inherit;
+    border: 1px solid var(--vscode-dropdown-border, var(--vscode-contrastBorder, transparent));
+    color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
+    color-scheme: light dark; }
+select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+[role="tree"], [role="group"] { margin: 0; padding: 0; list-style: none; }
+.tree-row { display: flex; align-items: center; gap: 4px; min-height: 22px; white-space: nowrap;
+    padding-inline: calc(6px + 12px * var(--depth, 0)) 6px; cursor: default; }
+.tree-row:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }
+.tree-row[aria-selected="true"] { background: var(--vscode-list-inactiveSelectionBackground);
+    color: var(--vscode-list-inactiveSelectionForeground); }
+.tree-row:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.tree-row .codicon { flex: 0 0 16px; }
+.tree-row .summary { overflow: hidden; text-overflow: ellipsis; }
+.tree-row small { margin-inline-start: 4px; color: var(--vscode-descriptionForeground); font-size: inherit; }
+#empty { padding: 0 12px; }
+</style></head><body>
+<header><select id="projects" aria-label="Sarga project" disabled></select></header>
+<p id="empty" role="status">No Sarga projects</p>
+<ul id="items" role="tree" aria-label="Project items"></ul>
+<script nonce="${nonce}" src="${escapeHtml(script)}"></script></body></html>`;
+}

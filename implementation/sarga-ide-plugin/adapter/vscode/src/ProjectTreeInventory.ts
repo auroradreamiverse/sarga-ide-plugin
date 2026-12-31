@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import type { CancellationToken } from "vscode";
 import type { ActionContextSubject } from "./ActionContextProtocol";
 import type { AssetView, PipelineEntry, StoryboardView } from "./CreativeProtocol";
-import type { ArtefactSummary, Page, RunRef, TargetRef, TestCaseRef } from "./SargaProtocol";
+import type { ArtefactSummary, BuildAction, Page, RunRef, TargetRef, TestCaseRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
 
 export const inventorySections = {
@@ -29,6 +29,11 @@ export class ProjectTreeInventory {
     constructor(private readonly requests: Pick<SargaRequests, "read">,
         private readonly activeRuns: (target: TargetRef) => readonly RunRef[],
         private readonly uriPath: (resource: string) => string) {}
+
+    async gameEntries(target: TargetRef, token: CancellationToken): Promise<readonly string[]> {
+        const actions = await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target, token);
+        return actions.flatMap(action => action.native?.entryIds ?? []);
+    }
 
     async read(section: InventorySection, target: TargetRef, cursor: string | undefined,
         token: CancellationToken): Promise<Page<InventoryEntry>> {

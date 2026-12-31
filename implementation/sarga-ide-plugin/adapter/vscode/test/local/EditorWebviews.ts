@@ -36,8 +36,12 @@ export class EditorPanel {
         },
     };
 
-    constructor(readonly label: string) {
-        panels.add(this);
+    constructor(readonly label: string, editorTab = true) {
+        if (editorTab) panels.add(this);
+    }
+
+    show(): void {
+        // A local sidebar has no workbench window to focus.
     }
 
     reveal(): void {
@@ -56,11 +60,13 @@ export class EditorPanel {
                 postMessage: (message: unknown) => this.messages.fire(message),
             }) });
             defineMediaProperties(window);
-            const script = window.document.querySelector<HTMLScriptElement>("script[src$='/storyboard-player.js']");
+            const scripts = window.document.querySelectorAll<HTMLScriptElement>("script[nonce][src]");
             for (const inline of window.document.querySelectorAll<HTMLScriptElement>("script[nonce]:not([src])")) {
                 window.eval(inline.textContent ?? "");
             }
-            if (script) window.eval(`${readFileSync(fileURLToPath(script.src), "utf8")}\n//# sourceURL=${script.src}`);
+            for (const script of scripts) {
+                window.eval(`${readFileSync(fileURLToPath(script.src), "utf8")}\n//# sourceURL=${script.src}`);
+            }
         }
         return this.dom.eval(condition);
     }

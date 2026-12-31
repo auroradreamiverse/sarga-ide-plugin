@@ -1,0 +1,35 @@
+export interface SidebarRow {
+    readonly id: string;
+    readonly label: string;
+    readonly description?: string;
+    readonly tooltip?: string;
+    readonly icon?: string;
+    readonly expandable: boolean;
+    readonly expanded: boolean;
+    readonly openable: boolean;
+    readonly actionable: boolean;
+}
+
+export type SidebarEvent =
+    | { readonly type: "ready" }
+    | { readonly type: "select"; readonly revision: number; readonly root: string }
+    | { readonly type: "expand" | "open"; readonly revision: number; readonly id: string };
+
+export type SidebarUpdate =
+    | {
+        readonly type: "project";
+        readonly revision: number;
+        readonly root?: string;
+        readonly choices: readonly { readonly root: string; readonly label: string; readonly path: string }[];
+        readonly rows: readonly SidebarRow[];
+        readonly project?: string;
+    }
+    | { readonly type: "children"; readonly revision: number; readonly id: string; readonly rows: readonly SidebarRow[] }
+    | { readonly type: "reveal"; readonly revision: number; readonly id: string }
+    | { readonly type: "collapse"; readonly revision: number };
+
+export interface SidebarContext {
+    readonly sargaRow?: string;
+    readonly sargaRevision?: number;
+    readonly sargaActionable: boolean;
+}

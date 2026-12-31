@@ -1,10 +1,11 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.ide.util.treeView.TreeState
@@ -58,8 +59,8 @@ internal class IntellijInventoryTree(
     private val reader = IntellijProjectInventory(project.service(), project.service())
     private val adapter = project.service<IntellijAdapter>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-    private val root = DefaultMutableTreeNode()
-    private val model = DefaultTreeModel(root)
+    private val emptyRoot = DefaultMutableTreeNode()
+    private val model = DefaultTreeModel(emptyRoot)
     private val tree =
         object : Tree(model), UiDataProvider {
             override fun uiDataSnapshot(sink: DataSink) {
@@ -95,7 +96,7 @@ internal class IntellijInventoryTree(
     private val projectChoices = DefaultComboBoxModel<ProjectChoice>()
     private val picker =
         ComboBox(projectChoices).apply {
-            accessibleContext.accessibleName = "Select Sarga Project"
+            accessibleContext.accessibleName = "Sarga project"
         }
     private val boardsAction =
         JButton("View Storyboards").apply {
@@ -199,7 +200,6 @@ internal class IntellijInventoryTree(
                 loading.remove(node)?.cancel()
                 loaded.remove(node)
             }
-            if (previous.parent === root) model.removeNodeFromParent(previous)
             projects.remove(uri)
         }
         if (snapshot != null) {
@@ -217,21 +217,16 @@ internal class IntellijInventoryTree(
         val project = DefaultMutableTreeNode(IntellijInventoryNode(title, snapshot))
         snapshot.presentation?.let { project.add(outputSection(OutputSection.Storyboards(it.workspace))) }
         project.add(outputSection(OutputSection.Artefacts(snapshot.workspace)))
-        val targets = snapshot.targets.groupBy { it.ref.module }
+        val gameTargets = snapshot.targets.filter { it.gameTarget != null }
+        if (gameTargets.isNotEmpty()) {
+            val games = DefaultMutableTreeNode("Game Targets")
+            gameTargets.sortedBy { it.gameTarget?.target?.targetId }.forEach { games.add(targetNode(snapshot, it)) }
+            project.insert(games, 0)
+        }
+        val targets = snapshot.targets.filter { it.gameTarget == null }.groupBy { it.ref.module }
         for (module in (snapshot.declaredModules.keys + targets.keys).sorted()) {
             val moduleNode = DefaultMutableTreeNode(IntellijInventoryNode(module, snapshot, module))
-            for (target in targets[module].orEmpty().sortedBy { it.ref.target }) {
-                val ref = target.ref
-                val targetNode = DefaultMutableTreeNode(IntellijInventoryNode(ref.target, snapshot, module, ref))
-                for (section in IntellijInventorySection.entries) {
-                    if (section == IntellijInventorySection.STORYBOARDS && snapshot.presentation != null) continue
-                    val sectionNode =
-                        DefaultMutableTreeNode(IntellijInventoryNode(section.title, snapshot, module, ref, section))
-                    sectionNode.add(DefaultMutableTreeNode("Expand to load"))
-                    targetNode.add(sectionNode)
-                }
-                moduleNode.add(targetNode)
-            }
+            targets[module].orEmpty().sortedBy { it.ref.target }.forEach { moduleNode.add(targetNode(snapshot, it)) }
             project.add(moduleNode)
         }
         projects[key] = project
@@ -246,7 +241,15 @@ internal class IntellijInventoryTree(
 
     private fun refreshPicker() {
         val selected = (picker.selectedItem as? ProjectChoice)?.root
-        val choices = projects.keys.sorted().map(::ProjectChoice)
+        val paths = projects.keys.map { it to Path.of(it) }
+        val labels = paths.groupingBy { it.second.fileName?.toString() }.eachCount()
+        val choices =
+            paths
+                .map { (uri, path) ->
+                    val name = path.fileName?.toString() ?: path.toString()
+                    val label = if ((labels[name] ?: 0) > 1) "$name · $path" else name
+                    ProjectChoice(uri, label)
+                }.sortedBy(ProjectChoice::label)
         if ((0 until projectChoices.size).map(projectChoices::getElementAt) != choices) {
             refreshing = true
             try {
@@ -267,19 +270,19 @@ internal class IntellijInventoryTree(
             (it as DefaultMutableTreeNode).userObject is OutputSection.Storyboards
         } == true
         artefactsAction.isEnabled = selected?.selection() != null
-        val current = if (root.childCount == 0) null else root.getChildAt(0)
-        if (selected === current) return
-        if (current != null) model.removeNodeFromParent(current as DefaultMutableTreeNode)
-        if (selected != null) {
-            model.insertNodeInto(selected, root, 0)
-            tree.expandPath(TreePath(selected.path))
-        }
+        val next = selected ?: emptyRoot
+        if (next === model.root) return
+        loading.values.forEach { it.cancel() }
+        loading.clear()
+        model.setRoot(next)
+        tree.expandPath(TreePath(next.path))
     }
 
     private data class ProjectChoice(
         val root: URI,
+        val label: String,
     ) {
-        override fun toString(): String = Path.of(root).fileName?.toString() ?: root.toString()
+        override fun toString(): String = label
     }
 
     private fun openGallery(node: Any?): Boolean {
@@ -334,15 +337,13 @@ internal class IntellijInventoryTree(
                         throw cancelled
                     } catch (failure: Exception) {
                         loading.remove(node)
-                        if (node.root ===
-                            root
-                        ) {
+                        if (node.root === model.root) {
                             replaceChildren(node, listOf(failure.message ?: "Sarga could not load this section."))
                         }
                         return@launch
                     }
                 loading.remove(node)
-                if (node.root !== root) return@launch
+                if (node.root !== model.root) return@launch
                 loaded.add(node)
                 replaceChildren(node, entries.ifEmpty { listOf("No items") })
             }
@@ -389,8 +390,8 @@ internal class IntellijInventoryTree(
         val sectionNode = node.userObject as? OutputSection
         if (sectionNode != null) return loadOutputs(node, sectionNode)
         val selection = node.selection() ?: return
-        val section = selection.section ?: return
         val target = selection.target ?: return
+        val section = selection.section ?: return loadGameEntries(node, selection.project, target)
         if (selection.entry != null || node in loaded || node in loading) return
         loading[node] =
             scope.launch {
@@ -410,7 +411,7 @@ internal class IntellijInventoryTree(
                         )
                     }
                 loading.remove(node)
-                if (node.root !== root || adapter.snapshots().none { it == selection.project }) return@launch
+                if (node.root !== model.root || adapter.snapshots().none { it == selection.project }) return@launch
                 loaded.add(node)
                 node.removeAllChildren()
                 children.forEach(node::add)
@@ -418,6 +419,36 @@ internal class IntellijInventoryTree(
                 val expanded = tree.isExpanded(path)
                 model.nodeStructureChanged(node)
                 if (expanded) tree.expandPath(path)
+            }
+    }
+
+    private fun loadGameEntries(
+        node: DefaultMutableTreeNode,
+        snapshot: ProjectSnapshot,
+        ref: TargetRef,
+    ) {
+        val placeholder =
+            node
+                .children()
+                .toList()
+                .filterIsInstance<DefaultMutableTreeNode>()
+                .firstOrNull { it.userObject == PendingGameEntries }
+        if (placeholder == null || node in loading || snapshot.targets.none { it.ref == ref }) return
+        loading[node] =
+            scope.launch {
+                val entries =
+                    try {
+                        withContext(Dispatchers.IO) { reader.gameEntries(ref).map(::gameEntryNode) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: IllegalStateException) {
+                        listOf(DefaultMutableTreeNode(failure.message ?: "Sarga could not discover launch entries."))
+                    }
+                loading.remove(node)
+                if (node.root !== model.root) return@launch
+                loaded.add(node)
+                model.removeNodeFromParent(placeholder)
+                entries.forEachIndexed { index, entry -> model.insertNodeInto(entry, node, index) }
             }
     }
 
@@ -441,10 +472,44 @@ internal class IntellijInventoryTree(
         }
     }
 
-    private fun DefaultMutableTreeNode.selection() = userObject as? IntellijInventoryNode
-
     override fun dispose() = scope.cancel()
 }
+
+private fun DefaultMutableTreeNode.selection() = userObject as? IntellijInventoryNode
+
+private fun targetNode(
+    project: ProjectSnapshot,
+    target: TargetModel,
+): DefaultMutableTreeNode {
+    val ref = target.ref
+    val game = target.gameTarget
+    val label = game?.target?.targetId?.substringAfterLast(':') ?: ref.target
+    val node = DefaultMutableTreeNode(IntellijInventoryNode(label, project, ref.module, ref))
+    if (readsNativeEntries(target)) {
+        node.add(DefaultMutableTreeNode(PendingGameEntries))
+    } else if (game != null) {
+        target.buildActions
+            .flatMap { it.native?.entryIds.orEmpty() }
+            .distinct()
+            .forEach { node.add(gameEntryNode(it)) }
+    }
+    for (section in IntellijInventorySection.entries) {
+        if (section == IntellijInventorySection.STORYBOARDS && project.presentation != null) continue
+        val branch = DefaultMutableTreeNode(IntellijInventoryNode(section.title, project, ref.module, ref, section))
+        branch.add(DefaultMutableTreeNode("Expand to load"))
+        node.add(branch)
+    }
+    return node
+}
+
+private object PendingGameEntries {
+    override fun toString(): String = "Loading launch entries"
+}
+
+private fun readsNativeEntries(target: TargetModel): Boolean =
+    target.gameTarget != null && target.buildActions.isEmpty() && "build.actions.list" in target.capabilities.available
+
+private fun gameEntryNode(id: String) = DefaultMutableTreeNode(id.substringAfterLast(':'))
 
 private data class PresentationInventory(
     val snapshot: PresentationWorkspaceSnapshot,

@@ -76,6 +76,9 @@ internal class IntellijProjectInventory(
     private val requests: IntellijRequests,
     private val runs: IntellijRunDebugViews,
 ) {
+    suspend fun gameEntries(target: TargetRef): List<String> =
+        requests.read { it.buildActions(target) }.flatMap { it.native?.entryIds.orEmpty() }.distinct()
+
     suspend fun entries(
         section: IntellijInventorySection,
         target: TargetRef,

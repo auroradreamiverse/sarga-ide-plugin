@@ -36,7 +36,7 @@ export class VsCodeAdapter {
     private readonly bindings: vscode.Disposable[] = [];
     private stopping?: Promise<void>;
 
-    constructor(context: vscode.ExtensionContext) {
+    constructor(private readonly context: vscode.ExtensionContext) {
         this.output = vscode.window.createOutputChannel("Sarga", { log: true });
         this.source = new VsCodeSourceFeatures(context, this.output);
         const requests = new SargaRequests(this.source.client, this.output);
@@ -64,7 +64,7 @@ export class VsCodeAdapter {
 
     async activate(): Promise<void> {
         this.bindings.push(this.tree, this.testing);
-        this.tree.bind();
+        this.tree.bind(this.context.extensionUri);
         await this.source.start();
         this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
             ...this.creative.bind(selection => this.contextual.openSelection(selection)),

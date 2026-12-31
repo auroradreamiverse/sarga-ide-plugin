@@ -52,6 +52,7 @@ export interface TargetModel {
     readonly resourceOnly?: boolean;
     readonly buildActions: readonly BuildAction[];
     readonly buildActionDiagnostics: readonly Diagnostic[];
+    readonly gameTarget?: { readonly engine: string; readonly engineBaseline: string; readonly target: GameTarget };
 }
 
 export interface ProjectSnapshot {

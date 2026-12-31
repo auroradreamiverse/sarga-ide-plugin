@@ -1360,6 +1360,92 @@ test("pins the reviewed destination and retains process, log and cancellation id
     }
 });
 
+test("selects Animation and Game projects in the sidebar and rejects actions from the old selection", async () => {
+    const animation = { ...target("band"), workspace: { root: URI.file(join(directory, "LotusRing")).toString(), id: "lotus", revision: 1 } };
+    const game = { ...target("beacon-game"), workspace: { root: URI.file(join(directory, "Beacon Run")).toString(), id: "beacon", revision: 1 } };
+    const gameModel = info(game, {
+        gameTarget: { engine: "unreal", engineBaseline: "5.8.4", target: {
+            targetId: ":beacon-game", role: "client", platform: "macos", abi: "arm64",
+            toolProfileId: "unreal-editor", toolProfileRevision: "beacon-profile",
+        } },
+        buildActions: [{
+            id: "beacon-package", variant: "development", roles: ["client"], platform: "macos", architecture: "arm64",
+            profile: "desktop", toolchain: "unreal-editor", inputRevision: "beacon-input", stages: ["package"], prerequisites: [],
+            selectionFingerprint: "beacon-build", native: {
+                engine: "unreal", engineBaseline: "5.8.4", role: "client", toolchainRevision: "beacon-profile",
+                entryIds: [":course-play"], inputIds: [],
+            },
+        }],
+    });
+    let discoveries = 0;
+    const updates = new Emitter<ProjectChange>();
+    const tree = new VsCodeProjectTree({ onProjectChanged: updates.event }, new ProjectTreeInventory({
+        async read<T>(method: string, input: unknown): Promise<T> {
+            assert.equal(method, "sarga/build/actions");
+            assert.deepEqual(input, game);
+            discoveries++;
+            return gameModel.buildActions as T;
+        },
+    }, () => [], uri => uri), {
+        storyboards: async () => [], artefacts: async () => [], openBoard: async () => {}, openArtefact: async () => {},
+    });
+    const subjects: ProjectTreeItem[] = [];
+    const actions = editor.commands.registerCommand("sarga.resourceActions", item => { subjects.push(item as ProjectTreeItem); });
+    tree.bind(context.extensionUri);
+    const sidebar = editor.openSidebar("sarga.projects");
+    assert.ok(sidebar);
+    try {
+        sidebar.evaluate("true");
+        updates.fire({ root: animation.workspace.root, project: project(animation), diagnostics: [], needsImport: false });
+        updates.fire({ root: game.workspace.root, project: project(game, [{ ...gameModel, buildActions: [],
+            capabilities: { ...gameModel.capabilities, available: ["build.actions.list"] } }]), diagnostics: [], needsImport: false });
+        const selected = (label: string) => until(() => sidebar.evaluate(
+            `document.querySelector("#projects").selectedOptions[0]?.textContent === ${JSON.stringify(label)}`) ? true : undefined, label);
+        const choose = (label: string) => sidebar.evaluate(`(() => {
+            const select = document.querySelector("#projects");
+            select.value = Array.from(select.options).find(option => option.textContent === ${JSON.stringify(label)}).value;
+            select.dispatchEvent(new Event("change"));
+        })()`);
+        const row = (label: string) =>
+            `Array.from(document.querySelectorAll(".summary")).find(row => row.textContent === ${JSON.stringify(label)})`;
+        const visible = (label: string) => until(() => sidebar.evaluate(`!!(${row(label)})`) ? true : undefined, label);
+        const contextFor = (label: string) => sidebar.evaluate(`JSON.parse((${row(label)}).parentElement.dataset.vscodeContext)`);
+
+        await selected("LotusRing");
+        await visible("band");
+        assert.equal(sidebar.evaluate(`!!(${row("Game Targets")})`), false);
+        const oldAction = contextFor("band");
+        await editor.commands.executeCommand("sarga.projectViewActions", oldAction);
+        assert.deepEqual(subjects.at(-1)?.selection.target, animation);
+
+        choose("Beacon Run");
+        await selected("Beacon Run");
+        await visible("beacon-game");
+        assert.equal(discoveries, 0);
+        sidebar.evaluate(`(${row("beacon-game")}).parentElement.querySelector(".disclosure").click()`);
+        await visible("course-play");
+        assert.equal(discoveries, 1);
+        await editor.commands.executeCommand("sarga.collapseProjectTree");
+        assert.equal(sidebar.evaluate(`(${row("Game Targets")}).parentElement.getAttribute("aria-expanded")`), "false");
+        assert.deepEqual((await tree.getChildren())[0].selection.root, game.workspace.root);
+        await editor.commands.executeCommand("sarga.projectViewActions", oldAction);
+        await editor.commands.executeCommand("sarga.projectViewActions", contextFor("beacon-game"));
+        assert.deepEqual(subjects.map(item => item.selection.target), [animation, game]);
+
+        updates.fire({ root: game.workspace.root, project: project(game), diagnostics: [], needsImport: false });
+        await selected("Beacon Run");
+        await until(() => !sidebar.evaluate(`!!(${row("Game Targets")})`) ? true : undefined, "undeclared game target hidden");
+        await visible("Root module");
+        sidebar.evaluate(`(${row("Root module")}).parentElement.querySelector(".disclosure").click()`);
+        await visible("beacon-game");
+    } finally {
+        sidebar.dispose();
+        actions.dispose();
+        tree.dispose();
+        updates.dispose();
+    }
+});
+
 test("keeps loaded inventory pages, errors and refresh scoped to the declaring project", async () => {
     const course = target("course-editor");
     const detached = { ...course, workspace: { root: pathToFileURL(join(directory, "Detached")).href, id: "detached", revision: 1 } };
@@ -1406,21 +1492,16 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
     const refreshes: (string | undefined)[] = [];
     const refreshListener = tree.onDidChangeTreeData(item => refreshes.push(item?.label as string | undefined));
     try {
-        assert.equal(editor.registeredTree("sarga.projects"), tree);
         changes.fire({ root: course.workspace.root, project: snapshot, diagnostics: [], needsImport: false });
         changes.fire({ root: detached.workspace.root,
             diagnostics: [{ code: "MISSING_DIALECT", message: "Choose a project dialect", severity: "error" }], needsImport: true });
-        const [picker, studio] = await tree.getChildren();
-        assert.equal(picker.label, "Select Project");
-        const choose = editor.commands.executeCommand("sarga.chooseProject");
-        await chooseQuickPickItem("local", "Select Sarga Project", "Detached");
-        await choose;
-        const [, missing] = await tree.getChildren();
+        const [studio] = await tree.getChildren();
+        assert.equal(studio.selection.root, course.workspace.root);
+        tree.select(detached.workspace.root);
+        const [missing] = await tree.getChildren();
         assert.equal(missing.description, "Project unavailable");
         assert.equal((await tree.getChildren(missing))[0].tooltip, "MISSING_DIALECT\nChoose a project dialect");
-        const reopen = editor.commands.executeCommand("sarga.chooseProject");
-        await chooseQuickPickItem("local", "Select Sarga Project", String(studio.label));
-        await reopen;
+        tree.select(course.workspace.root);
         const nodes = await tree.getChildren(studio);
         const [module, props] = nodes.filter(item => item.kind === "module");
         const artefacts = nodes.find(item => item.label === "Artefacts")!;
@@ -1461,14 +1542,13 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
             targets: [info({ ...course, workspace: { ...course.workspace, revision: 2 } })] }, diagnostics: [], needsImport: false });
         assert.deepEqual(await tree.getChildren(pipelines), []);
         changes.fire({ root: course.workspace.root, diagnostics: [], needsImport: false });
-        assert.equal((await tree.getChildren())[1].selection.root, detached.workspace.root);
+        assert.equal((await tree.getChildren())[0].selection.root, detached.workspace.root);
         assert.deepEqual(await tree.getChildren(studio), []);
     } finally {
         refreshListener.dispose();
         tree.dispose();
         changes.dispose();
     }
-    assert.equal(editor.registeredTree("sarga.projects"), undefined);
 });
 
 test("reports the selected module, missing declaration and unreadable dependency without starting a build", async () => {

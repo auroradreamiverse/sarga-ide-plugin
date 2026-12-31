@@ -111,7 +111,7 @@ const documents = new Map<string, Document>();
 const textTabs = new Map<Document, { label: string; document: Document }>();
 const fileTabs: { label: string; resource: URI }[] = [];
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
-const trees = new Map<string, unknown>();
+const sidebarProviders = new Map<string, { resolveWebviewView(view: EditorPanel): void }>();
 const opened = new Emitter<Document>();
 const closed = new Emitter<Document>();
 const changedFolders = new Emitter<unknown>();
@@ -126,7 +126,13 @@ export function setFolders(next: readonly URI[]): void {
     changedFolders.fire(undefined);
 }
 
-export function registeredTree(id: string): unknown { return trees.get(id); }
+export function openSidebar(id: string): EditorPanel | undefined {
+    const provider = sidebarProviders.get(id);
+    if (!provider) return undefined;
+    const sidebar = new EditorPanel(id, false);
+    provider.resolveWebviewView(sidebar);
+    return sidebar;
+}
 export function registeredCommand(id: string): boolean { return handlers.has(id); }
 
 function register<K, T>(map: Map<K, T>, key: K, value: T) {
@@ -213,7 +219,8 @@ export const window = {
     showQuickPick, showInputBox,
     showInformationMessage: showMessage, showWarningMessage: showMessage, showErrorMessage: showMessage,
     createOutputChannel: () => ({ info() {}, warn() {}, error() {}, appendLine() {}, show() {}, dispose() {} }),
-    createTreeView: (id: string, view: { treeDataProvider: unknown }) => register(trees, id, view.treeDataProvider),
+    registerWebviewViewProvider: (id: string, provider: { resolveWebviewView(view: EditorPanel): void }) =>
+        register(sidebarProviders, id, provider),
     showWorkspaceFolderPick: async () => workspace.workspaceFolders[0],
     onDidChangeActiveTextEditor: changedEditor.event,
     onDidChangeTextEditorSelection: changedSelection.event,

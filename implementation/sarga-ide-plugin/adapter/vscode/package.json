@@ -41,11 +41,8 @@
       "activitybar": [{ "id": "sarga", "title": "Sarga", "icon": "sarga-activity.svg" }]
     },
     "views": {
-      "sarga": [{ "id": "sarga.projects", "name": "Projects" }]
+      "sarga": [{ "id": "sarga.projects", "name": "Projects", "type": "webview" }]
     },
-    "viewsWelcome": [
-      { "view": "sarga.projects", "contents": "Open a folder with a Sarga project to browse its targets." }
-    ],
     "submenus": [
       { "id": "sarga.resourceContext", "label": "Sarga" },
       { "id": "sarga.editorContext", "label": "Sarga" }
@@ -55,6 +52,8 @@
       { "command": "sarga.pipelineSourceActions", "title": "Pipeline Definition Actions", "category": "Sarga" },
       { "command": "sarga.openStoryboardSource", "title": "Open This Storyboard", "category": "Sarga" },
       { "command": "sarga.resourceActions", "title": "Actions" },
+      { "command": "sarga.projectViewActions", "title": "Actions" },
+      { "command": "sarga.collapseProjectTree", "title": "Collapse All", "icon": "$(collapse-all)" },
       { "command": "sarga.debugActions", "title": "Sarga Actions", "icon": "$(list-selection)" },
       { "command": "sarga.operationActions", "title": "Active Operations", "category": "Sarga" },
       { "command": "sarga.refreshInventory", "title": "Refresh Sarga Projects", "category": "Sarga", "icon": "$(refresh)" },
@@ -110,10 +109,13 @@
     "menus": {
       "commandPalette": [
         { "command": "sarga.resourceActions", "when": "false" },
+        { "command": "sarga.projectViewActions", "when": "false" },
+        { "command": "sarga.collapseProjectTree", "when": "false" },
         { "command": "sarga.debugActions", "when": "false" }
       ],
       "view/title": [
         { "command": "sarga.refreshInventory", "when": "view == sarga.projects", "group": "navigation" },
+        { "command": "sarga.collapseProjectTree", "when": "view == sarga.projects", "group": "navigation@9" },
         { "command": "sarga.actions", "when": "view == workbench.debug.welcome", "group": "navigation" },
         { "command": "sarga.runSavedConfiguration", "when": "view == workbench.debug.welcome", "group": "sarga@1" },
         { "command": "sarga.saveRunConfiguration", "when": "view == workbench.debug.welcome", "group": "sarga@2" },
@@ -122,8 +124,8 @@
       "debug/toolBar": [
         { "command": "sarga.debugActions", "when": "debugType == sarga", "group": "navigation" }
       ],
-      "view/item/context": [
-        { "submenu": "sarga.resourceContext", "when": "view == sarga.projects && (viewItem == sarga.project || viewItem == sarga.module || viewItem == sarga.target || viewItem == sarga.entry)", "group": "sarga@1" }
+      "webview/context": [
+        { "command": "sarga.projectViewActions", "when": "webviewId == sarga.projects && sargaActionable", "group": "sarga@1" }
       ],
       "explorer/context": [
         { "submenu": "sarga.resourceContext", "when": "resourceScheme == file && (explorerResourceIsFolder || resourceExtname =~ /^\\.sarga$/i || resourceFilename =~ /^(sarga\\.(project|build|run)\\.json|gradle\\.properties|(build|settings)\\.gradle(\\.kts)?)$/)", "group": "sarga@1" },
@@ -172,6 +174,7 @@
   },
   "dependencies": {
     "@openpgp/web-stream-tools": "0.3.1",
+    "@vscode/codicons": "0.0.36",
     "openpgp": "6.3.3",
     "vscode-languageclient": "9.0.1"
   },
