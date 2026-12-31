@@ -21,18 +21,6 @@ internal class IntellijScopedResults(
     private val projection get() = IntellijArtefactProjection(requests, views)
     private val media get() = IntellijMediaViews(requests, views)
 
-    suspend fun workspace(
-        workspace: WorkspaceRef,
-        target: TargetRef?,
-    ) {
-        if (target != null) {
-            scoped("Results for ${target.module} · ${target.target}", ArtefactQuery(target, null, null, null))
-        } else {
-            val result = projectReceipts(workspace)
-            present("Sarga Project Results", result.items, result.diagnostics)
-        }
-    }
-
     suspend fun scoped(
         title: String,
         query: ArtefactQuery,
@@ -68,14 +56,12 @@ internal class IntellijScopedResults(
         scope: IntellijActionScope,
         choice: IntellijActionCandidate?,
     ) {
-        if (action == "results.project" || action == "game.results") {
-            val workspace =
-                choice?.target?.workspace ?: checkNotNull(scope.workspace) { "Select the current Sarga project." }
-            workspace(workspace, choice?.target)
-            return
-        }
         val candidate = checkNotNull(choice) { "Select the exact Sarga result." }
         candidate.diagnostic?.let { error(it.description()) }
+        val owner = candidate.target?.workspace
+        check(owner == null || scope.workspace == null || owner == scope.workspace) {
+            "The saved result belongs to a different project."
+        }
         val provenance = candidate.workflow?.sourceReceipts
         if (action == "results.source" && provenance != null) {
             scoped("Results from This Source", provenance)
@@ -382,8 +368,7 @@ internal class IntellijScopedResults(
                 "results.open-unreal",
             )
 
-        fun supports(action: String): Boolean =
-            action in resultActions || action == "results.project" || action == "game.results"
+        fun supports(action: String): Boolean = action in resultActions
     }
 }
 

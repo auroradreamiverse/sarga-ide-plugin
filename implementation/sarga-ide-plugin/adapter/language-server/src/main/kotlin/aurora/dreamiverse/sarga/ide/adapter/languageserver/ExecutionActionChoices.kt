@@ -34,7 +34,6 @@ internal class ExecutionActionChoices(
                     add(action("game.run", "Run Game", nativeEntries(launchable, native, "run.plan")))
                     add(action("game.debug", "Debug Game", nativeEntries(launchable, native, "debug.launch")))
                 }
-                add(capability("game.results", "View Game Results", games, "receipts.list"))
                 add(capability("run.saved-build", "Run Saved Build", games, "receipts.list"))
             }
         }

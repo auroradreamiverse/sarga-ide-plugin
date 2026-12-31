@@ -41,10 +41,12 @@ internal class IntellijRunDebugViews(private val project: Project) {
     private val inventoryRuns = ConcurrentHashMap<Pair<String, String>, RunRef>()
     private val installations = ConcurrentHashMap.newKeySet<String>()
     private val execution by lazy { IntellijExecutionProgress(project, requests) }
+    internal val resultTabs = mutableSetOf<(RunRef) -> Boolean>()
     private val inspection by lazy { IntellijRuntimeInspection(requests, views) }
 
     suspend fun results(workflow: IntellijWorkflowChoice) {
         val run = checkNotNull(workflow.run) { "Select the exact Sarga run role." }
+        if (withContext(Dispatchers.EDT) { resultTabs.any { it(run) } }) return
         val evidence = checkNotNull(workflow.runResults) { "Sarga did not report Results for this run role." }
         inspection.showResults(run, evidence, project.service<IntellijScopedResults>())
     }

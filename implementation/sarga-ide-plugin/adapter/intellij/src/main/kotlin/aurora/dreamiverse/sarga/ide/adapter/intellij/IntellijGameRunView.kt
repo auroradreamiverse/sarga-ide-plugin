@@ -13,6 +13,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
@@ -83,7 +84,21 @@ internal suspend fun openGameRunView(
                 InitialGameRunChoices(destinations, destination, builds),
                 IntellijRunProgressView(project, interactiveLogs = true),
             )
-        FileEditorManager.getInstance(project).openFile(SargaEditorFile("Sarga Run", JBScrollPane(view), view), true)
+        val file = SargaEditorFile("Sarga Run", JBScrollPane(view), view)
+        val editor = FileEditorManager.getInstance(project)
+        val tabs = project.service<IntellijRunDebugViews>().resultTabs
+        val showResults: (RunRef) -> Boolean = { role ->
+            if (role in view.resultRoles) {
+                editor.openFile(file, true)
+                view.resultsButton.doClick(0)
+                true
+            } else {
+                false
+            }
+        }
+        tabs.add(showResults)
+        Disposer.register(view) { tabs.remove(showResults) }
+        editor.openFile(file, true)
     }
 }
 
@@ -119,6 +134,8 @@ private class IntellijGameRunView(
     private var operation: String? = null
     private var sequence = -1L
     private var session: RunSession? = null
+    val resultRoles: List<RunRef> get() = session?.roles.orEmpty()
+    val resultsButton: JButton get() = progress.resultsButton
     private var job: Job? = null
     private var running = false
     private var message = destinationProblem(selection.configured, destination, destinations)

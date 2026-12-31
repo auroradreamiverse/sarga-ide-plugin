@@ -5,6 +5,7 @@ import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ArtefactRef, RunRef, RuntimeObservation, TargetRef } from "../src/SargaProtocol";
 import { VsCodeRuntimeInspection } from "../src/VsCodeRuntimeInspection";
 import { chooseQuickPickItem } from "./WorkbenchSelection";
+import { assertWebview } from "./local/EditorWebviews";
 
 type Reply = { readonly method: string; readonly input: unknown; readonly result: unknown };
 
@@ -49,11 +50,10 @@ async function verifySavedCapture(run: RunRef, build: ArtefactRef, portFile: str
         sources: [], dependencyReceiptIds: [build.receiptId!], representation,
     };
     const sdk = replay([{ method: "sarga/artefacts/open", input: trace, result: opened }]);
-    const task = new VsCodeRuntimeInspection(sdk, views).showResults(run, {
+    await new VsCodeRuntimeInspection(sdk, views).showResults(run, {
         outputs: [trace, foreign], logs: [], liveLogs: [], sharedLogs: false,
     });
-    await chooseQuickPickItem(portFile, "Open retained Sarga run result", trace.format);
-    await task;
+    await clickArchivedRunResult(portFile, trace);
     await assertActiveEvidence(representation);
     sdk.verify();
 }
@@ -119,4 +119,21 @@ function replay(replies: readonly Reply[]) {
             assert.equal(consumed, replies.length);
         },
     };
+}
+
+
+export async function clickArchivedRunResult(portFile: string, ref: ArtefactRef): Promise<void> {
+    await assertWebview(portFile, "Sarga Run", `(() => {
+        const button = [...document.querySelectorAll('button[data-action^="result:"]')]
+            .find(item => item.title === ${JSON.stringify(ref.uri)});
+        if (!button) return false;
+        button.click();
+        return true;
+    })()`);
+    await assertWebview(portFile, "Sarga Run", `(() => {
+        const button = document.querySelector('button[data-action="result-action:0"]');
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+    })()`);
 }

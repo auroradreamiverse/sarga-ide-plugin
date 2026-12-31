@@ -7,6 +7,9 @@ import type { ArtefactRef, RunRef, RuntimeCapture, RuntimeObservation, TargetRef
 import { VsCodeRuntimeInspection } from "../src/VsCodeRuntimeInspection";
 import { sdkReviews, type ReviewReply } from "./SdkReviewFixture";
 import { assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import { until } from "./local/EditorPrompts";
+import { assertWebview, webviewTabs } from "./local/EditorWebviews";
+import { clickArchivedRunResult } from "./verifyRuntimeInspection";
 
 const topics = ["boundary", "process", "source"];
 
@@ -99,8 +102,6 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
             grantAction: "inspection.capture", result: { ...first, artefact: { ...first.artefact, receiptId: undefined } } },
         operationInventory,
         captureInventory,
-        operationInventory,
-        captureInventory,
         { method: "sarga/artefacts/open", input: written, result: output },
         { method: "sarga/artefacts/open", input: savedClientTrace, result: { ...output, ref: savedClientTrace, representation: undefined } },
         { ...operationInventory, result: undefined, failure: new Error("SDK operation inventory unavailable") },
@@ -158,40 +159,40 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         const freshInspection = new VsCodeRuntimeInspection(sdk.requests, views);
         const liveLog = vscode.Uri.joinPath(root, "course-client.log").toString();
         const evidence = { operationId: pinnedRun.nativeOperationId, outputs: [], logs: [], liveLogs: [liveLog], sharedLogs: false };
-        const results = freshInspection.showResults(pinnedRun, evidence);
-        await dismissQuickInput(portFile, "Open retained Sarga run result");
-        await results;
-        const report = vscode.window.activeTextEditor?.document.getText() ?? "";
+        await freshInspection.showResults(pinnedRun, evidence);
+        const archived = webviewTabs().filter(panel => panel.label === "Sarga Run").at(-1);
+        const report = String(archived?.evaluate("document.body.textContent"));
         assert.ok(!report.includes("course-server-report") && !report.includes("course-dedicated-report") &&
             !report.includes("retained-server-trace") && !report.includes("malformed-capture") &&
             !report.includes("missing-capture-owner") && !report.includes("obsolete-host-capture"));
-        await assertEvidence(liveLog, "course-match-report", "retained-client-trace");
-        const reopened = freshInspection.showResults(pinnedRun, evidence);
-        await chooseQuickPickItem(portFile, "Open retained Sarga run result", written.format);
-        await reopened;
+        assert.ok([liveLog, "course-match-report", "retained-client-trace"].every(text => report.includes(text)));
+        await clickArchivedRunResult(portFile, written);
         await assertEvidence("Retained client match report");
         await freshInspection.showResults({ ...pinnedRun, nativeRunId: undefined }, {
             outputs: [], logs: [], liveLogs: [], sharedLogs: true,
         });
-        await assertEvidence("without a link to this role", "no retained outputs or logs for this role");
+        await assertWebview(portFile, "Sarga Run",
+            'document.body.textContent.includes("without a link to this role") && ' +
+            'document.body.textContent.includes("No artefacts for this run")');
 
         await assert.rejects(freshInspection.showResults(pinnedRun, undefined), /exact recorded Sarga run and role/u);
         await assert.rejects(freshInspection.showResults({ ...pinnedRun, build: { ...build, target: undefined } }, evidence),
             /exact recorded Sarga run and role/u);
-        const traceResult = freshInspection.showResults({ ...pinnedRun, nativeRunId: undefined }, { ...evidence, operationId: "other-operation",
+        await freshInspection.showResults({ ...pinnedRun, nativeRunId: undefined }, { ...evidence, operationId: "other-operation",
             outputs: [savedClientTrace, { ...written, receiptId: undefined }, { ...foreign, target: { ...target, target: "other" } }] });
-        await chooseQuickPickItem(portFile, "Open retained Sarga run result", savedClientTrace.format);
-        await traceResult;
+        await clickArchivedRunResult(portFile, savedClientTrace);
         await assertEvidence(savedClientTrace.receiptId!, savedClientTrace.identity);
         const downstream: ArtefactRef[] = [];
-        const partial = freshInspection.showResults(pinnedRun, { ...evidence, outputs: [written],
+        await freshInspection.showResults(pinnedRun, { ...evidence, outputs: [written],
             logs: [{ ...written, uri: liveLog }], phase: OperationPhase.Failed }, async ref => { downstream.push(ref); });
-        await chooseQuickPickItem(portFile, "Open retained Sarga run result", written.format);
-        await partial;
+        await clickArchivedRunResult(portFile, written);
+        await until(() => downstream.length === 1 ? true : undefined, "the archived result opens");
         assert.deepEqual(downstream, [written]);
-        const partialText = vscode.window.activeTextEditor?.document.getText() ?? "";
+        const pane = webviewTabs().filter(panel => panel.label === "Sarga Run").at(-1);
+        const partialText = String(pane?.evaluate("document.body.textContent"));
         assert.equal(partialText.split(liveLog).length - 1, 1);
-        await assertEvidence("SDK operation inventory unavailable", "Saved capture inventory unavailable", written.receiptId!);
+        assert.ok(["SDK operation inventory unavailable", "Saved capture inventory unavailable", written.receiptId!]
+            .every(text => partialText.includes(text)));
 
         const observed = freshInspection.showContext(pinnedRun, frozen);
         await chooseQuickPickItem(portFile, "Inspect an observed SDK entity", "Beacon");
@@ -230,8 +231,10 @@ function trace(capture: RuntimeCapture): ReviewReply[] {
 }
 
 async function assertEvidence(...parts: string[]) {
-    const document = vscode.window.activeTextEditor?.document;
-    assert.equal(document?.uri.scheme, "sarga-evidence");
-    for (const part of parts) assert.ok(document?.getText().includes(part), `Missing visible evidence: ${part}`);
+    await until(() => {
+        const document = vscode.window.activeTextEditor?.document;
+        return document?.uri.scheme === "sarga-evidence" && parts.every(part => document.getText().includes(part))
+            ? true : undefined;
+    }, `visible evidence: ${parts.join(", ")}`);
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
 }

@@ -8,7 +8,7 @@ import type {
     ActionContextSelection, ContextualActionCandidate, PipelineSelection, PipelineSourceFormat, PipelineSourceSelection, SourceSpan,
 } from "./ActionContextProtocol";
 import { nativeAssetStages } from "./AssetPipeline";
-import { readProjectArtefacts, readSavedArtefacts, readScopedArtefacts } from "./SavedArtefacts";
+import { readSavedArtefacts, readScopedArtefacts } from "./SavedArtefacts";
 import type { ArtefactQuery } from "./SavedArtefacts";
 import {
     ArtefactView, AssetRecipe, AssetView, MediaHandoffPlan, MediaRenderChoice, MediaRequest, MediaView, SavedMediaFrame,
@@ -94,7 +94,6 @@ export class VsCodeCreativeViews {
 
     contextualHandlers(open: (ref: ArtefactRef) => Promise<void>, openActions?: OpenActions): [string, ContextualActionHandler][] {
         return [
-            ["results.project", ({ scope, candidate }) => this.openResults(scope.workspace, candidate?.target, open)],
             ["results.source", ({ candidate }) => {
                 const source = candidate?.workflow?.sourceReceipts;
                 return source ? this.scopedResults("Results from this source", source, open)
@@ -199,14 +198,6 @@ export class VsCodeCreativeViews {
     async producerResults(title: string, query: ArtefactQuery): Promise<void> {
         const rows = await readScopedArtefacts(this.requests, query);
         showSavedArtefacts(title, rows, ref => this.inspectProjectArtefact(ref), this.resultActions);
-    }
-
-    private async openResults(workspace: WorkspaceRef | undefined, target: TargetRef | undefined,
-        open: (ref: ArtefactRef) => Promise<void>): Promise<void> {
-        if (target) return this.scopedResults("Sarga target results", { target }, open);
-        if (!workspace) throw new Error("Select the current Sarga project.");
-        const { receipts, diagnostics } = await readProjectArtefacts(this.requests, workspace);
-        await this.presentResults("Sarga project results", receipts, open, diagnostics);
     }
 
     pipelineGraph(selection: PipelineSelection): Promise<PipelineGraph> {

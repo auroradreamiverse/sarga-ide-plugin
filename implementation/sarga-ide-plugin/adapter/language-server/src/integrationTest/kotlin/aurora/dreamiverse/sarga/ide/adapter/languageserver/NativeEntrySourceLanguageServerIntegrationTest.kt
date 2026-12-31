@@ -63,12 +63,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
                 assertNull(entry.entryId)
                 assertNotNull(entry.diagnostic)
             }
-            assertTrue(
-                menu.actions
-                    .single { it.id == "game.results" }
-                    .candidates
-                    .any { it.target == target },
-            )
+            assertTrue(menu.actions.none { it.id == "game.results" })
         }
     }
 

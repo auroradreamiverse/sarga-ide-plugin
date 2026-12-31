@@ -56,13 +56,12 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
             val id = checkNotNull(receipt.ref.receiptId)
             val results = project.service<IntellijScopedResults>()
             withResultsWindow { window ->
-                val root = IntellijInventoryNode(studio.workspace.id, studio)
-                val anchor = IntellijActionAnchor(null, root, studio.workspace)
-                interact { project.service<IntellijMenuContext>().invoke(anchor, "results.project") }
-                assertEquals("Sarga Project Results", window.contentManager.selectedContent?.displayName)
+                val rows = interact { results.projectReceipts(studio.workspace) }.items
+                assertTrue(rows.any { it.ref == receipt.ref })
+                val query = ArtefactQuery(target, null, null, null)
+                interact { results.scoped("Results for ${target.module} · ${target.target}", query) }
                 selectReceipt(window, id)
                 assertTrue(selectedText(window).contains(receipt.ref.identity))
-                interact { results.workspace(studio.workspace, target) }
                 assertEquals(
                     "Results for ${target.module} · ${target.target}",
                     window.contentManager.selectedContent?.displayName,
@@ -133,7 +132,8 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
             val graph = output.metadata["workflowGraphRevision"]
             val results = project.service<IntellijScopedResults>()
             withResultsWindow { window ->
-                interact { results.workspace(studio.workspace, receipt.ref.target) }
+                val query = ArtefactQuery(checkNotNull(receipt.ref.target), null, null, null)
+                interact { results.scoped("Saved Results", query) }
                 selectReceipt(window, id)
                 chooseResultAction(window, "View Producing Stage", "Results for $stage")
                 val stageResults = resultNodes(window).map { (it.userObject as IntellijResultRow).artefact }
@@ -259,7 +259,7 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
         withResultsWindow { window ->
             val anchor = IntellijActionAnchor(null, node, beacon.workspace)
             interact { project.service<IntellijMenuContext>().invoke(anchor, "run.results") }
-            assertEquals("Sarga Run Results · ${run.role}", window.contentManager.selectedContent?.displayName)
+            assertEquals("Sarga Run", window.contentManager.selectedContent?.displayName)
             assertTrue(selectedText(window).contains("SDK operation · ${run.nativeOperationId}"))
             assertTrue(resultNodes(window).isEmpty())
             assertTrue(selectedText(window).contains("no retained outputs or logs for this role"))
@@ -608,33 +608,9 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
         withResultsWindow { window ->
             val runtime = IntellijRuntimeInspection(requests, project.service())
             interact { runtime.showResults(role, evidence, scoped) }
-            assertEquals("Sarga Run Results · ${role.role}", window.contentManager.selectedContent?.displayName)
+            assertEquals("Sarga Run", window.contentManager.selectedContent?.displayName)
             verify(window)
         }
-    }
-
-    fun testGameResultsUsesTheExactCandidateTargetAndRetainsItsSavedImport() =
-        withSavedCourseImport { studio, receipt ->
-            val owner = checkNotNull(receipt.ref.target)
-            val action = resultCandidate(receipt.ref)
-            val scope = IntellijActionScope(null, null, null, null, null)
-            withResultsWindow { window ->
-                interact { scoped.contextual("game.results", scope, action) }
-                assertEquals(
-                    "Results for ${owner.module} · ${owner.target}",
-                    window.contentManager.selectedContent?.displayName,
-                )
-                val inventory = displayedRefs(window)
-                assertTrue(inventory.contains(receipt.ref))
-                assertTrue(inventory.all { it.target == owner })
-                assertEquals(studio.workspace, owner.workspace)
-            }
-        }
-
-    fun testResultsRequiresAnOpenProjectBeforeDiscoveringWorkspaceReceipts() {
-        val scope = IntellijActionScope(null, null, null, null, null)
-        val issue = interact { runCatching { scoped.contextual("results.project", scope, null) }.exceptionOrNull() }
-        assertEquals("Select the current Sarga project.", issue?.message)
     }
 
     fun testResultsInspectRequiresAnExactSelectedReceipt() {
@@ -733,7 +709,8 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
     fun testOpenResultButtonPreservesTheExactImportReceiptWhenProjectionIsDeclined() =
         withSavedCourseImport { studio, receipt ->
             withResultsWindow { window ->
-                interact { scoped.workspace(studio.workspace, checkNotNull(receipt.ref.target)) }
+                val query = ArtefactQuery(checkNotNull(receipt.ref.target), null, null, null)
+                interact { scoped.scoped("Saved Results", query) }
                 selectReceipt(window, checkNotNull(receipt.ref.receiptId))
                 val reached = CompletableDeferred<Unit>()
                 select("Inspect Saved SDK Receipt", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
@@ -750,7 +727,8 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
     fun testOpenedTargetResultsPreserveTheSelectedLeafWhenItsActionPickerIsDismissed() =
         withSavedCourseImport { studio, receipt ->
             withResultsWindow { window ->
-                interact { scoped.workspace(studio.workspace, checkNotNull(receipt.ref.target)) }
+                val query = ArtefactQuery(checkNotNull(receipt.ref.target), null, null, null)
+                interact { scoped.scoped("Saved Results", query) }
                 selectReceipt(window, checkNotNull(receipt.ref.receiptId))
                 val previous = window.contentManager.selectedContent
                 val reached = CompletableDeferred<Unit>()

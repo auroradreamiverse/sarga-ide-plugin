@@ -43,7 +43,7 @@ import java.util.concurrent.CompletableFuture
 internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() {
     fun testRegisteredWorkflowActionsCannotRunWithoutAnIntelliJProject() {
         val actions =
-            listOf("Sarga.Results", "Sarga.Storyboard")
+            listOf("Sarga.Storyboard")
         for (id in actions) {
             val command = checkNotNull(ActionManager.getInstance().getAction(id))
             val noProject =
@@ -71,35 +71,12 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
 
     fun testWorkflowUpdateWithAProjectAndNoFileKeepsProjectWideActionsEnabled() {
         val data = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).build()
-        for (id in listOf("Sarga.Results", "Sarga.Storyboard")) {
+        for (id in listOf("Sarga.Storyboard")) {
             val event = AnActionEvent.createFromDataContext(ActionPlaces.PROJECT_VIEW_POPUP, null, data)
             checkNotNull(ActionManager.getInstance().getAction(id)).update(event)
             assertTrue(id, event.presentation.isEnabled)
         }
     }
-
-    fun testRegisteredResultsUsesTheWholeProjectEvenWithAnActiveUnrealTarget() =
-        withProject { fixture ->
-            withEvidenceWindow { window ->
-                nativeReply(
-                    "projectResults",
-                    IntellijProjectViewPage<ArtefactView>(emptyList(), null, "project-results", emptyList()),
-                ) {
-                    assertEquals(
-                        IntellijProjectViewQuery(fixture.target.workspace),
-                        decode<IntellijProjectViewQuery>(it),
-                    )
-                }
-                fixture.fire("Sarga.Results")
-                awaitTab(window, "Sarga Project Results")
-                assertTrue(
-                    evidenceText(
-                        window,
-                        "Sarga Project Results",
-                    ).contains("Sarga returned no results for this selection."),
-                )
-            }
-        }
 
     fun testRegisteredStoryboardOpensTheProjectGalleryWithoutSelectingTheActiveTarget() =
         withProject { fixture ->
@@ -220,7 +197,7 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
                 val scope = IntellijActionScope(owner, owner.root, null, fixture.target.module, fixture.target)
                 val anchor = IntellijActionAnchor(fixture.file, node, owner)
                 interact { SargaWorkflowAction.dispatchContextual(project, anchor, "run.results", scope, choice) }
-                val report = evidenceText(window, "Sarga Run Results · client")
+                val report = evidenceText(window, "Sarga Run")
                 assertTrue(report.contains("saved-course · client · desktop-packaged"))
                 assertTrue(report.contains("Status · completed"))
             }

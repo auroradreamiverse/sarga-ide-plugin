@@ -1,11 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
@@ -58,7 +55,7 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
     private val anchor = IntellijActionAnchor(null, node, workspace)
     private val exact = candidate(target)
     private val other = candidate(tablet)
-    private val action = IntellijContextualAction("results.project", "Sarga Results", listOf(exact, other), null)
+    private val action = IntellijContextualAction("storyboard.gallery", "View Storyboards", listOf(exact, other), null)
     private val pending = Diagnostic("NOT_READY", "error", "Publish the sdk result first.", null, null, null)
     private val replaced = Diagnostic("TARGET_REPLACED", "error", "Select the existing target.", null, null, null)
 
@@ -66,16 +63,17 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         withEvidenceWindow { window ->
             answer(scope, listOf(action))
             answer(scope, listOf(action.copy(candidates = listOf(other, exact))))
-            nativeReply("artefacts", Page<ArtefactView>(emptyList(), null, "results-r9")) {
-                assertEquals(ArtefactQuery(tablet, null, null, null), decode<ArtefactQuery>(it))
+            val page = IntellijProjectViewPage<StoryboardView>(emptyList(), null, "boards-r9", emptyList())
+            nativeReply("projectStoryboards", page) {
+                assertEquals(IntellijProjectViewQuery(workspace, tablet), decode<IntellijProjectViewQuery>(it))
             }
             pick(other)
             interact { controls.invoke(anchor, action.id) }
             assertTrue(
                 evidenceText(
                     window,
-                    "Results for :course · tablet",
-                ).contains("Sarga returned no results for this selection."),
+                    "Sarga Storyboards",
+                ).contains("Sarga reported no storyboards for this selection."),
             )
         }
 
@@ -177,7 +175,7 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
-    fun testExplicitTargetAtWorkspaceRootDoesNotUseTheWholeProjectResultsShortcut() {
+    fun testExplicitTargetAtWorkspaceRootKeepsTheScopedGallery() {
         val root = scope.copy(resource = workspace.root)
         answer(root, listOf(action.copy(candidates = listOf(exact), diagnostic = pending)))
         assertEquals(pending.description(), failure())
@@ -271,7 +269,7 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
             val resource = IntellijActionAnchor(file, null, null)
             file.refresh(false, false)
             runWriteAction { file.delete(this) }
-            val error = interact { runCatching { controls.invoke(resource, "results.project") }.exceptionOrNull() }
+            val error = interact { runCatching { controls.invoke(resource, action.id) }.exceptionOrNull() }
             assertTrue(error?.message.orEmpty().contains("selection changed"))
         }
 

@@ -198,7 +198,6 @@ internal class WorkspaceActionCatalogue(
         val projectActions =
             listOf(
                 CapabilityAction("storyboard.gallery", "View Storyboards", "storyboards.query"),
-                CapabilityAction("results.project", "View Results", "receipts.list"),
                 CapabilityAction("asset.browse", "Browse Assets", "assets.search"),
             )
         val editingActions =

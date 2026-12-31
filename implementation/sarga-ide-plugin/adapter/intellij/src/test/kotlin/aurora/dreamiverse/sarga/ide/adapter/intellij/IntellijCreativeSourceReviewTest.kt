@@ -284,17 +284,6 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
             assertEquals(Files.readString(definition), checkNotNull(editor.selectedTextEditor).document.text)
         }
 
-    fun testScopedResultsReadsTheSelectedWorkspace() =
-        withCourse { course, window ->
-            val owner = course.target.workspace
-            val results = project.service<IntellijScopedResults>()
-            val expected = interact { results.projectReceipts(owner) }.items.map { it.ref }.toSet()
-            assertTrue(expected.isNotEmpty())
-            interact { results.workspace(owner, null) }
-            assertEquals("Sarga Project Results", window.contentManager.selectedContent?.displayName)
-            assertEquals(expected, visible(window))
-        }
-
     fun testContextualAssetInspectUsesTheSdkProvenanceForTheSelectedReceipt() =
         withCourse { course, window ->
             val saved = course.asset().ref

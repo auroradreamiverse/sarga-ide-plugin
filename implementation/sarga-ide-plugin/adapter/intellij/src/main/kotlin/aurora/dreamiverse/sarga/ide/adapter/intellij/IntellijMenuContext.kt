@@ -94,7 +94,7 @@ private fun IntellijActionScope.wholeProjectView(
 ): Boolean {
     val projectGallery =
         action.id == "storyboard.gallery" && action.candidates.none { it.workflow?.presentationWorkspace != null }
-    return (action.id == "results.project" || projectGallery) &&
+    return projectGallery &&
         resource != null && resource == workspace?.root && anchor.node?.target == null
 }
 

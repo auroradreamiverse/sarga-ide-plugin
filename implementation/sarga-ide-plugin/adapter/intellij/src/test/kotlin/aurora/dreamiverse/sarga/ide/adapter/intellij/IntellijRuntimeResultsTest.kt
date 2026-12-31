@@ -60,7 +60,7 @@ internal class IntellijRuntimeResultsTest : IntellijSdkPlatformTestCase() {
                     false,
                 )
             present(run, evidence)
-            assertEquals("Sarga Run Results · editor", window.contentManager.selectedContent?.displayName)
+            assertEquals("Sarga Run", window.contentManager.selectedContent?.displayName)
             assertEquals(setOf(trace, log), displayedReceipts(window).toSet())
             val description = description(window)
             assertTrue(description.contains("Status · cancelled"))
@@ -175,7 +175,7 @@ internal class IntellijRuntimeResultsTest : IntellijSdkPlatformTestCase() {
                     }
                 assertEquals(expected, lines)
                 assertEquals("Beacon world is ready", Files.readString(log))
-                assertEquals("Sarga Run Results · editor", window.contentManager.selectedContent?.displayName)
+                assertEquals("Sarga Run", window.contentManager.selectedContent?.displayName)
             } finally {
                 Files.deleteIfExists(log)
             }
@@ -478,7 +478,7 @@ internal class IntellijRuntimeResultsTest : IntellijSdkPlatformTestCase() {
                         false,
                     ),
                 )
-                assertEquals("Sarga Run Results · ${role.role}", window.contentManager.selectedContent?.displayName)
+                assertEquals("Sarga Run", window.contentManager.selectedContent?.displayName)
                 val notes = description(window)
                 assertTrue(notes.contains("Run · ${role.id} · ${role.role} · ${role.destinationId}"))
                 assertEquals(listOf("Live log · $uri"), notes.lines().filter { it.startsWith("Live log · ") })

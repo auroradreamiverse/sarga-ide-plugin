@@ -281,7 +281,7 @@ internal class IntellijNativeRuntimeReplyTest : IntellijNativeReplyTestCase() {
             }
             interact { inspection.showResults(run, evidence, project.service()) }
             assertEquals(listOf(exact.ref), visibleReceipts(window))
-            assertTrue(evidenceText(window, "Sarga Run Results · client").contains(exact.ref.identity))
+            assertTrue(evidenceText(window, "Sarga Run").contains(exact.ref.identity))
         }
 
     fun testRoleResultsFallBackToTheSdkReviewBuildWhenTheRuntimeBindingIsAbsent() =

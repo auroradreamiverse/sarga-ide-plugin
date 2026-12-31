@@ -115,6 +115,16 @@ internal class IntellijRunProgressView(
     var stageMenu: ((String) -> JPopupMenu?)? = null
     private var viewingLogs = false
     private var observingShared = false
+    val resultsButton =
+        JButton("Run Results").apply {
+            addActionListener {
+                viewingLogs = false
+                active = null
+                selected = null
+                actions.removeAll()
+                render()
+            }
+        }
 
     init {
         isVisible = false
@@ -147,17 +157,7 @@ internal class IntellijRunProgressView(
                                     }
                                 },
                             )
-                            add(
-                                JButton("Run Results").apply {
-                                    addActionListener {
-                                        viewingLogs = false
-                                        active = null
-                                        selected = null
-                                        actions.removeAll()
-                                        render()
-                                    }
-                                },
-                            )
+                            add(resultsButton)
                         },
                     )
                 }

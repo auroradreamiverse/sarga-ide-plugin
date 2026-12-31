@@ -72,6 +72,7 @@ export class VsCodeRunDebugViews {
     private readonly running = new Map<string, RunSession>();
     private readonly runningOperations = new Map<string, string>();
     private readonly installs = new Set<string>();
+    private readonly resultTabs = new Set<(run: RunRef) => boolean>();
     private readonly inspection: VsCodeRuntimeInspection;
 
     constructor(
@@ -136,8 +137,11 @@ export class VsCodeRunDebugViews {
             ["run.saved-build", this.contextual((choice, invocation) => this.savedGameRun(choice, invocation))],
             ["source.run-saved-build", saved], ["source.run-entry", saved],
             ["run.inspect", this.contextual(choice => this.inspection.showContext(this.runFrom(choice), choice.workflow?.runtime))],
-            ["run.results", this.contextual(choice => this.inspection.showResults(
-                this.runFrom(choice), choice.workflow?.runResults, openResult))],
+            ["run.results", this.contextual(async choice => {
+                const run = this.runFrom(choice);
+                if ([...this.resultTabs].some(show => show(run))) return;
+                await this.inspection.showResults(run, choice.workflow?.runResults, openResult);
+            })],
             ["run.capture", this.contextual(choice => this.inspection.captureContext(
                 this.runFrom(choice), choice.workflow?.runtime, choice.workflow?.capture))],
             ["run.attach", this.contextual(choice => this.attachRun(this.runFrom(choice)))],
@@ -283,6 +287,10 @@ export class VsCodeRunDebugViews {
 
     private gameRunControls() {
         return {
+            registerResults: (show: (run: RunRef) => boolean) => {
+                this.resultTabs.add(show);
+                return { dispose: () => { this.resultTabs.delete(show); } };
+            },
             cancel: async (id: string) => {
                 if (vscode.workspace.isTrusted) await this.requests.read<void>("sarga/operations/cancel", { id });
             },

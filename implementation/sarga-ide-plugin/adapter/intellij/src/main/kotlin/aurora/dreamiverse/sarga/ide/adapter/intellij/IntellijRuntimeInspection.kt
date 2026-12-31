@@ -172,7 +172,7 @@ internal class IntellijRuntimeInspection(
                     logs.forEach { views.location(console, it) }
                 }
             }
-        scoped.present("Sarga Run Results · ${run.role}", receipts.values.toList(), notes, openLogs)
+        scoped.present("Sarga Run", receipts.values.toList(), notes, openLogs)
     }
 
     private suspend fun resultRows(

@@ -3,7 +3,8 @@ import * as vscode from "vscode";
 import type { ActionContextResult, ContextualRunResults } from "./ActionContextProtocol";
 import { readSavedArtefacts, readScopedArtefacts } from "./SavedArtefacts";
 import { ArtefactView } from "./CreativeProtocol";
-import { ReadOnlyViews } from "./ReadOnlyViews";
+import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
+import { isRunProgressAction, VsCodeRunProgress } from "./VsCodeRunProgress";
 import { ArtefactRef, RunRef, RuntimeCapture, RuntimeCaptureOption, RuntimeObservation, TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 
@@ -62,23 +63,34 @@ export class VsCodeRuntimeInspection {
         if (evidence.sharedLogs) notes.push("The run reported shared logs without a link to this role.");
         const logs = [...new Set([...evidence.logs.map(ref => ref.uri), ...evidence.liveLogs])];
         const results = [...rows.values()];
-        await this.views.open("Sarga run results", [
+        const progress = new VsCodeRunProgress(async (ref, action) => {
+            const row = results.find(item => isDeepStrictEqual(item.ref, ref));
+            if (!row) return [];
+            const problem = row.state && row.state !== "current" ? `This saved output is ${row.state}.` : undefined;
+            if (action && !problem) {
+                if (formats.has(ref.format)) await this.openCapture(ref);
+                else if (open) await open(ref);
+                else {
+                    const retained = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+                    await this.views.open("Sarga retained run result", retained.representation ?? JSON.stringify(retained, null, 2));
+                }
+            }
+            return [{ id: "results.open", title: "Open Result", problem }];
+        }, "Run");
+        progress.completeOutputs(results.map(row => row.ref), undefined, run.id);
+        const description = [
             `${run.id} · ${run.role} · ${run.destinationId}`,
             evidence.phase, operation && `SDK operation · ${operation}`,
-            ...results.flatMap(({ ref, state }) => [[ref.receiptId, ref.format, state].filter(Boolean).join(" · "), ref.uri]),
-            ...logs.map(uri => `Log · ${uri}`),
-            ...notes,
-            ...(results.length || logs.length ? [] : ["Sarga returned no retained outputs or logs for this role."]),
-        ].filter(Boolean).join("\n"));
-        if (!results.length) return;
-        const selected = await vscode.window.showQuickPick(results.map(({ ref, state }) => ({
-            label: ref.format, description: [ref.receiptId, state].filter(Boolean).join(" · "), detail: ref.uri, ref,
-        })), { title: "Open retained Sarga run result", matchOnDetail: true });
-        if (!selected) return;
-        if (formats.has(selected.ref.format)) return this.openCapture(selected.ref);
-        if (open) return open(selected.ref);
-        const retained = await this.requests.read<ArtefactView>("sarga/artefacts/open", selected.ref);
-        await this.views.open("Sarga retained run result", retained.representation ?? JSON.stringify(retained, null, 2));
+            ...logs.map(uri => `Log · ${uri}`), ...notes,
+        ].filter(Boolean).join("\n");
+        const markup = () => `<pre>${escapeHtml(description)}</pre>${progress.render()}`;
+        let closed = false;
+        const panel = this.views.presentationPanel("Sarga Run", markup(), [], true, event => {
+            if (isRunProgressAction(event)) void progress.select(event, () => {
+                if (!closed) this.views.updatePresentationPanel(panel, "Sarga Run", markup(), [], true);
+            });
+        });
+        panel.onDidDispose(() => { closed = true; });
     }
 
     async showContext(run: RunRef, observation?: RuntimeObservation): Promise<void> {

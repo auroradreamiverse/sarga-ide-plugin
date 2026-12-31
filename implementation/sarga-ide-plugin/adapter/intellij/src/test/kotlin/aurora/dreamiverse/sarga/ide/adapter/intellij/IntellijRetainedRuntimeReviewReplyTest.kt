@@ -69,7 +69,7 @@ internal class IntellijRetainedRuntimeReviewReplyTest : IntellijNativeReplyTestC
             inventory(cases + known)
             interact { controls.showResults(run, evidence, project.service<IntellijScopedResults>()) }
             assertEquals(listOf(known.ref), displayed(window))
-            assertTrue(evidenceText(window, "Sarga Run Results · client").contains("Status · completed"))
+            assertTrue(evidenceText(window, "Sarga Run").contains("Status · completed"))
         }
 
     fun testReviewFingerprintIsUsedOnlyWhenTheSdkDidNotPublishANativeBinding() =
@@ -114,7 +114,7 @@ internal class IntellijRetainedRuntimeReviewReplyTest : IntellijNativeReplyTestC
                 )
             }
             assertEquals(setOf(expected.ref, shared.ref), displayed(window).toSet())
-            assertTrue(evidenceText(window, "Sarga Run Results · client").contains("SDK operation · operation-9"))
+            assertTrue(evidenceText(window, "Sarga Run").contains("SDK operation · operation-9"))
         }
 
     fun testCaptureMetadataWithoutAnOwnerGenerationCannotBeClaimedByTheCurrentRun() =

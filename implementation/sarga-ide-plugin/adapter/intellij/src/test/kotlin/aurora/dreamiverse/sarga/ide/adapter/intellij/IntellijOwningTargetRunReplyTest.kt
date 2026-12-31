@@ -590,12 +590,12 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
             runResultLink(console, server)
             interact(10_000) {
                 withTimeout(8_000) {
-                    while (window.contentManager.selectedContent?.displayName != "Sarga Run Results · server") {
+                    while (window.contentManager.selectedContent?.displayName != "Sarga Run") {
                         kotlinx.coroutines.delay(20)
                     }
                 }
             }
-            val shown = evidenceText(window, "Sarga Run Results · server")
+            val shown = evidenceText(window, "Sarga Run")
             assertTrue(shown.contains(server.id))
             assertTrue(shown.contains(log.toString()))
             assertFalse(shown.contains(run.id))

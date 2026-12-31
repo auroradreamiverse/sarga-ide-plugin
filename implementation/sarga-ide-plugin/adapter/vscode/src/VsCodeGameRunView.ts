@@ -1,3 +1,4 @@
+import type * as vscode from "vscode";
 import { isDeepStrictEqual } from "node:util";
 import type { LaunchInputs } from "./ContextualLaunchSelection";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
@@ -23,6 +24,7 @@ type RunOptions = {
     readonly attach?: (run: RunRef, debug: RunDebuggerObserver) => Promise<void>;
     readonly detach?: (run: RunRef) => Promise<void>;
     readonly gameplay?: DebugEvidenceActions;
+    readonly registerResults?: (show: (run: RunRef) => boolean) => vscode.Disposable;
     readonly cancel: (operation: string) => Promise<void>;
     readonly stop: (run: RunRef) => Promise<void>;
     readonly rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => Promise<RunSession | void>;
@@ -69,7 +71,13 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
     const update = () => {
         if (!closed) views.updatePresentationPanel(panel, "Sarga Run", render(), [], true, script);
     };
-    panel.onDidDispose(() => { closed = true; });
+    const routing = options.registerResults?.(run => {
+        if (closed || !session?.roles.some(role => isDeepStrictEqual(role, run))) return false;
+        void progress.select("results", update);
+        panel.reveal();
+        return true;
+    });
+    panel.onDidDispose(() => { closed = true; routing?.dispose(); });
 
     async function handle(event: string): Promise<void> {
         if (gameplay && (event === "gameplay" || /^(capture|runtime-receipt):\d+$/u.test(event))) {
