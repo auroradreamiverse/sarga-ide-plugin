@@ -10,6 +10,7 @@ import java.util.HexFormat
  * @property inputReceipts The exact saved outputs selected for each SDK-declared input slot.
  * @property destinationId The SDK destination selected before reviewing a Run Game build.
  * @property itemReview Current source and typed inputs when building an authored producer.
+ * @property refreshScope Exact scope of a reviewed Cold build. Absence means Warm.
  */
 data class BuildRequest(
     val target: TargetRef,
@@ -24,11 +25,22 @@ data class BuildRequest(
     val inputReceipts: Map<String, ArtefactRef>? = null,
     val destinationId: String? = null,
     val itemReview: BuildItemReview? = null,
+    val refreshScope: Uri? = null,
 ) {
     /** The selection identity includes all saved receipt IDs and digests shown at approval. */
     val approvalFingerprint: String
         get() {
-            val action = itemReview?.fingerprint ?: declaredAction?.selectionFingerprint ?: target.graphFingerprint
+            val selection = itemReview?.fingerprint ?: declaredAction?.selectionFingerprint ?: target.graphFingerprint
+            val action =
+                refreshScope?.let { scope ->
+                    val bytes =
+                        listOf(
+                            selection,
+                            "cold",
+                            scope.toASCIIString(),
+                        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)
+                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+                } ?: selection
             val inputs = inputReceipts.orEmpty()
             if (inputs.isEmpty()) return action
             val digest = MessageDigest.getInstance("SHA-256")

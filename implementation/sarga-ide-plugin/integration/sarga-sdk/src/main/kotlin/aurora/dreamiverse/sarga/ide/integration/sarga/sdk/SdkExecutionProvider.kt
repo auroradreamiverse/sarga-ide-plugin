@@ -79,8 +79,9 @@ internal class SdkExecutionProvider(
 
     override fun check(request: BuildRequest): Result<List<Diagnostic>> =
         try {
-            if (!approved(request)) {
-                sdkFailure("sdk.unapproved", "Select and approve the exact Sarga compile request.")
+            val rejected = admissionFailure(request)
+            if (rejected != null) {
+                rejected
             } else if (declaredBuild.supports(request)) {
                 declaredBuild.check(request)
             } else if (!supportsCompile(request)) {
@@ -94,8 +95,9 @@ internal class SdkExecutionProvider(
 
     override fun build(request: BuildRequest): Operation<BuildOutput> =
         SdkOperation(request.action) {
-            if (!approved(request)) {
-                sdkFailure("sdk.unapproved", "Approve the Sarga build for this target.")
+            val rejected = admissionFailure(request)
+            if (rejected != null) {
+                rejected
             } else if (declaredBuild.supports(request)) {
                 declaredBuild.run(request, this)
             } else if (!supportsCompile(request)) {
@@ -108,7 +110,8 @@ internal class SdkExecutionProvider(
                 val output = channel.outputDirectory("build/sarga/ide/$id").resolve("code.jar")
                 val selection = selector(request)
                 val arguments = listOf("compile", "--target", selection, "--jar", output.toString())
-                val reply = execute(channel, listOf("-C", root.toString()) + arguments)
+                val refresh = listOfNotNull(request.refreshScope?.let { "--refresh" })
+                val reply = execute(channel, listOf("-C", root.toString()) + refresh + arguments)
                 if (reply.exitCode != 0) {
                     mapper.failure(reply, request.target)
                 } else if (!Files.isRegularFile(output)) {
@@ -163,10 +166,29 @@ internal class SdkExecutionProvider(
             request.platform in setOf("jvm", System.getProperty("os.name")) &&
             request.architecture in setOf("any", System.getProperty("os.arch"))
 
-    private fun approved(request: BuildRequest): Boolean =
-        request.target.workspace == channel.workspace &&
-            request.declaredAction?.matches(request) != false &&
-            request.grant.approvesSdkAction(request.target, request.action, request.approvalFingerprint)
+    private fun admissionFailure(request: BuildRequest): Result<Nothing>? {
+        val scope = request.refreshScope
+        val approved =
+            request.target.workspace == channel.workspace &&
+                request.declaredAction?.matches(request) != false &&
+                request.grant.approvesSdkAction(request.target, request.action, request.approvalFingerprint)
+        val refreshAvailable =
+            channel.advertisesRefresh && scope == channel.workspace.root && scope == request.itemReview?.refreshScope &&
+                request.declaredAction == null && request.profile == null && request.action == "compile"
+        return when {
+            !approved -> {
+                sdkFailure("sdk.unapproved", "Approve the exact Sarga build request.")
+            }
+
+            scope != null && !refreshAvailable -> {
+                sdkFailure("sdk.build-cache", "Refresh is unavailable for the selected build scope.")
+            }
+
+            else -> {
+                null
+            }
+        }
+    }
 
     private fun selector(request: BuildRequest): String =
         request.itemReview?.item?.selector ?: request.target.sdkTargetId()

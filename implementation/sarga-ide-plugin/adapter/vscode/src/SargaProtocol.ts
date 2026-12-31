@@ -194,6 +194,7 @@ export interface BuildRequest {
     readonly inputReceipts?: Readonly<Record<string, ArtefactRef>>;
     readonly destinationId?: string;
     readonly itemReview?: BuildItemReview;
+    readonly refreshScope?: string;
 }
 
 export interface BuildOutput {

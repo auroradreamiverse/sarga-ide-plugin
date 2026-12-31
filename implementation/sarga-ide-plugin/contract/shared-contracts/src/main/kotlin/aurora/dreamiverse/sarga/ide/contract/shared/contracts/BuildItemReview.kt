@@ -20,6 +20,7 @@ data class BuildItemReviewQuery(
  * @property measurements Resolved measurement bindings and digests.
  * @property fingerprint Identity used to authorize this selection.
  * @property diagnostics Prerequisites preventing execution.
+ * @property refreshScope Project cache scope admitted by the installed public compiler, when available.
  */
 data class BuildItemReview(
     val query: BuildItemReviewQuery,
@@ -28,6 +29,7 @@ data class BuildItemReview(
     val measurements: List<BuildMeasurementBinding>,
     val fingerprint: String,
     val diagnostics: List<Diagnostic> = emptyList(),
+    val refreshScope: Uri? = null,
 )
 
 /** Supplies the current review for a registered producer. */

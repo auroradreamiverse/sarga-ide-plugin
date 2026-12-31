@@ -91,7 +91,18 @@ class SargaSdkAdapter(
     override fun reviewBuildItem(
         project: ProjectSnapshot,
         query: BuildItemReviewQuery,
-    ): Result<BuildItemReview> = SdkBuildItemReview { buildItemSource(project, it) }.read(project, query)
+    ): Result<BuildItemReview> =
+        when (val opened = sessions.open(query.target)) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                val sdk = opened.value
+                val scope = project.workspace.root.takeIf { sdk.advertisesRefresh && "compile" in sdk.commands }
+                SdkBuildItemReview(scope) { buildItemSource(project, it) }.read(project, query)
+            }
+        }
 
     override fun buildItemSource(
         project: ProjectSnapshot,

@@ -26,6 +26,7 @@ class SdkConnection internal constructor(
     val revision: String,
     internal val commands: Set<String>,
     internal val installedModules: Set<String>,
+    internal val advertisesRefresh: Boolean = false,
 ) : AutoCloseable {
     val handle: String get() = executable.toString()
     private val active = ConcurrentHashMap.newKeySet<Process>()

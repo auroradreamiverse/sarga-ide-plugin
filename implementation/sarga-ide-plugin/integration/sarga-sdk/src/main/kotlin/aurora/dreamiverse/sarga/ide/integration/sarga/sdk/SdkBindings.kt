@@ -47,7 +47,9 @@ class SdkBindings : AutoCloseable {
                 "The Sarga SDK did not report its command catalogue."
             }
             val modules = installedModules(executable, root)
-            val connection = SdkConnection(executable, workspace, version.removePrefix("Sarga "), commands, modules)
+            val refresh = help.lineSequence().any { it.startsWith("--refresh ") }
+            val connection =
+                SdkConnection(executable, workspace, version.removePrefix("Sarga "), commands, modules, refresh)
             sessions[selection] = connection
             Result.success(connection)
         } catch (failure: Exception) {

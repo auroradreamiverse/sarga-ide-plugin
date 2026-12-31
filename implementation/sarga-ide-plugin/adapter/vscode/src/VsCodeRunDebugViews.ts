@@ -15,6 +15,7 @@ import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { openGameBuildView } from "./VsCodeGameBuildView";
+import { cacheApproval, cacheSummary, openBuildItemReviewView } from "./VsCodeBuildItemReviewView";
 import { diagnosticMessage } from "./WorkflowRequests";
 import { sameTreeTarget } from "./VsCodeProjectTree";
 import { VsCodeRuntimeInspection } from "./VsCodeRuntimeInspection";
@@ -300,20 +301,18 @@ export class VsCodeRunDebugViews {
             "Build output · Sarga plan archive",
             ...review.diagnostics.map(item => item.message),
         ].join("\n");
-        await this.views.open("Sarga Run", details);
-        if (review.diagnostics.length) return;
-        const grant = await reviewGrant(target.workspace, "compile", review.fingerprint,
-            "Build the selected Sarga item?", details);
-        if (!grant) return;
-        const request: BuildRequest = {
-            target, action: "compile", variant: target.target, role: "client", platform: "jvm", architecture: "any",
-            grant, itemReview: review,
-        };
-        const diagnostics = await this.requests.read<readonly Diagnostic[]>("sarga/build/validate", request);
-        const error = diagnostics.find(issue => issue.severity === "error");
-        if (error) throw new Error(error.message);
-        const result = await this.executeBuild(request);
-        await this.views.open("Sarga Run", [details, "", ...result.produced.map(output => output.uri)].join("\n"));
+        openBuildItemReviewView(this.views, review, details, async refreshScope => {
+            const grant = await reviewGrant(target.workspace, "compile", cacheApproval(review.fingerprint, refreshScope),
+                "Build the selected Sarga item?", details + "\n" + cacheSummary(refreshScope));
+            if (!grant) return undefined;
+            const request: BuildRequest = {
+                target, action: "compile", variant: target.target, role: "client", platform: "jvm", architecture: "any",
+                grant, itemReview: review, refreshScope,
+            };
+            const diagnostics = await this.requests.read<readonly Diagnostic[]>("sarga/build/validate", request);
+            if (diagnostics.some(issue => issue.severity === "error")) throw new Error(diagnosticMessage(diagnostics));
+            return this.executeBuild(request, false);
+        });
     }
 
     async gameBuild(target: TargetRef, label: string, entry?: string): Promise<void> {
@@ -409,6 +408,7 @@ export class VsCodeRunDebugViews {
             `${target.module} · ${target.target}`,
             `${action.variant} · ${action.platform} · ${action.architecture} · ${action.profile}`,
             `${role} · ${action.toolchain} · ${action.stages.join(" → ")}`, destinationId, action.inputRevision,
+            cacheSummary(), "Cold is unavailable for SDK-managed builds.",
             game && `${game.engineBaseline} · ${game.toolchainRevision}`,
             ...Object.entries(inputReceipts).map(([slot, receipt]) => `${slot} · ${receipt.receiptId} · ${receipt.identity}`),
         ];

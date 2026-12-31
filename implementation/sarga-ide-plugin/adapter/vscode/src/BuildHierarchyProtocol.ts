@@ -70,4 +70,5 @@ export interface BuildItemReview {
     readonly measurements: readonly BuildMeasurementBinding[];
     readonly fingerprint: string;
     readonly diagnostics: readonly Diagnostic[];
+    readonly refreshScope?: string;
 }

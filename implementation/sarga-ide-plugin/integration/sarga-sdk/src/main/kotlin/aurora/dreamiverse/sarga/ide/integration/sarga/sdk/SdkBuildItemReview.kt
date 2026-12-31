@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQu
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -18,6 +19,7 @@ import java.util.HexFormat
 
 /** Reviews a declared compile selector and the current authored inputs before approval. */
 internal class SdkBuildItemReview(
+    private val refreshScope: Uri?,
     private val source: (BuildItemSourceQuery) -> Result<SourceSpan>,
 ) {
     fun read(
@@ -48,7 +50,7 @@ internal class SdkBuildItemReview(
                         sdkIdeJson.writeValueAsBytes(listOf(query, exact, location, bindings)),
                     ),
                 )
-            Result.success(BuildItemReview(query, exact, location, bindings, pin, diagnostics))
+            Result.success(BuildItemReview(query, exact, location, bindings, pin, diagnostics, refreshScope))
         } catch (failure: IOException) {
             sdkFailure("build.item-review", failure)
         } catch (failure: IllegalStateException) {

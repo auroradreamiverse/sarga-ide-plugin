@@ -431,9 +431,18 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
         if (installedSdk) {
             assert.equal(menu["sargaItem.build"], true);
             await editor.commands.executeCommand("sarga.projectItem.build", menu);
-            const view = await until(() => editor.window.activeTextEditor?.document.getText().includes(
-                "does not admit a measurement override") ? editor.window.activeTextEditor : undefined, "selected measurement review");
-            assert.match(view.document.getText(), /alternate-band.*ring-band-measurements\.json/u);
+            const view = await until(() => webviewTabs().find(panel => panel.label === "Sarga Run"), "selected measurement review");
+            assert.match(String(view.evaluate('document.querySelector("article").textContent')),
+                /alternate-band.*ring-band-measurements\.json/u);
+            assert.equal(view.evaluate('document.querySelector("select").value'), "warm");
+            assert.equal(view.evaluate('document.querySelector("button[data-action=build]").disabled'), true);
+            view.evaluate(`(() => {
+                const cache = document.querySelector("#cache");
+                cache.value = "cold";
+                cache.dispatchEvent(new Event("change", { bubbles: true }));
+            })()`);
+            assert.equal(view.evaluate('document.querySelector("#cache").value'), "cold");
+            assert.match(String(view.evaluate('document.body.textContent')), /Refresh project.*Lotus%20Ring%20Hierarchy/u);
         }
     } finally {
         await plugin.deactivate();
@@ -445,10 +454,11 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
 
 const lotusBuildFixture = process.env.SARGA_IDE_LOTUS_BUILD_FIXTURE;
 
-test("builds the exact reviewed LotusRing component and pipeline and rejects a stale measurement", {
+test("builds reviewed LotusRing plans with Warm and approved Cold and rejects stale or out-of-scope requests", {
     skip: !installedSdk || !lotusBuildFixture, timeout: 240_000,
 }, async () => {
-    const root = await realpath(lotusBuildFixture!);
+    const root = join(sandbox, "Lotus Ring Build");
+    await cp(lotusBuildFixture!, root, { recursive: true, filter: source => !/(^|[\\/])(?:build|\.git|\.gradle|\.sarga)$/u.test(source) });
     const snapshot = await open(root);
     const graph = await requestWorkflow<BuildHierarchy>(connection, "sarga/project/buildHierarchy",
         snapshot.workspace, ignoreDiagnostics);
@@ -464,6 +474,18 @@ test("builds the exact reviewed LotusRing component and pipeline and rejects a s
     }
     await assertPlan(band);
     await assertPlan(await reviewedRequest(":lotus-m1-studio-assets"));
+
+    const scope = band.itemReview.refreshScope;
+    assert.equal(scope, uri(root));
+    assert.ok(scope);
+    await assert.rejects(operation("sarga/build/start", { ...band, refreshScope: scope }), /build\.unapproved/u);
+    const cold = (refreshScope: string) => ({
+        ...band, refreshScope,
+        grant: { ...band.grant, selectionFingerprint: createHash("sha256")
+            .update([band.itemReview.fingerprint, "cold", refreshScope].join("\u0000")).digest("hex") },
+    });
+    await assert.rejects(operation("sarga/build/start", cold(uri(dirname(root)))), /build\.cache-scope/u);
+    await assertPlan(cold(scope));
 
     async function reviewedRequest(selector: string): Promise<BuildRequest & { itemReview: BuildItemReview }> {
         const item = graph.items.find(candidate => candidate.selector === selector);
@@ -490,6 +512,7 @@ test("builds the exact reviewed LotusRing component and pipeline and rejects a s
         const problems = await requestWorkflow<readonly Diagnostic[]>(connection, "sarga/build/validate", request, ignoreDiagnostics);
         assert.deepEqual(problems, []);
         const output = await operation<BuildOutput>("sarga/build/start", request);
+        assert.equal(output.request.refreshScope, request.refreshScope);
         const archive = output.primary;
         assert.ok(archive);
         assert.equal(archive.format, "sarga-plan-archive");

@@ -102,6 +102,7 @@ private class IntellijGameBuildView(
             form.add(
                 JPanel(GridLayout(0, FORM_COLUMNS, FIELD_SPACING, ROW_SPACING)).apply {
                     fields.forEachIndexed { index, field -> add(control(action, index, field, running)) }
+                    add(moduleField("Cache", JBLabel(WARM_BUILD_CACHE)))
                 },
             )
             form.add(
@@ -110,6 +111,7 @@ private class IntellijGameBuildView(
                     add(detail("Expected output", output(action)))
                 },
             )
+            form.add(JBLabel("Cold is unavailable for SDK-managed builds."))
             val problems = action.prerequisites.map { it.message } + message
             if (problems.any(String::isNotBlank)) form.add(text(problems.filter(String::isNotBlank).joinToString("\n")))
             completed?.let { form.add(detail("Run Results", resolved(it))) }

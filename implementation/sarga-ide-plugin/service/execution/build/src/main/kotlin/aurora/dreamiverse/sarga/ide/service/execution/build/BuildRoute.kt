@@ -24,6 +24,10 @@ internal class BuildRoute {
                 failure("build.item-selection", "Use the reviewed compiler and target for this build item.")
             }
 
+            request.refreshScope != null && request.refreshScope != item?.refreshScope -> {
+                failure("build.cache-scope", "Choose Cold only for the refresh scope offered in the review.")
+            }
+
             item?.diagnostics?.isNotEmpty() == true -> {
                 Result.failure(item.diagnostics)
             }

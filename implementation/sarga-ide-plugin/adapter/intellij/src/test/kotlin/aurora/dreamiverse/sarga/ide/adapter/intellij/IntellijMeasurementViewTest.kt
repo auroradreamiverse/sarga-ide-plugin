@@ -92,9 +92,15 @@ internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
             IntellijBuildItemFlow(project).open(BuildItemReviewQuery(target, "operation::band", listOf(binding)))
         }
         val review = editor.selectedFiles.filterIsInstance<SargaEditorFile>().single { it.name == "Sarga Run" }
-        val text = checkNotNull(UIUtil.findComponentOfType(review.view, JBTextArea::class.java)).text
-        assertTrue(text.contains(binding.variant.toString()))
-        assertTrue(text.contains("does not admit a measurement override"))
+        val details = checkNotNull(UIUtil.findComponentOfType(review.view, JBTextArea::class.java))
+        assertTrue(details.text.contains(binding.variant.toString()))
+        assertTrue(details.text.contains("does not admit a measurement override"))
+        val cache = checkNotNull(UIUtil.findComponentOfType(review.view, ComboBox::class.java))
+        assertEquals(WARM_BUILD_CACHE, cache.selectedItem)
+        cache.selectedItem = "Cold · Refresh"
+        assertTrue(details.text.contains(cacheSummary(target.workspace.root)))
+        val build = UIUtil.findComponentsOfType(review.view, JButton::class.java).single { it.text == "Build" }
+        assertFalse(build.isEnabled)
     }
 
     private fun measurementView(editor: FileEditorManager): IntellijMeasurementView? =

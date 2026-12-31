@@ -1,3 +1,4 @@
+import { warmCache } from "./VsCodeBuildItemReviewView";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
 import type { BuildAction, BuildOutput } from "./SargaProtocol";
 
@@ -98,7 +99,8 @@ export function openGameBuildView(views: ReadOnlyViews, owner: string, offered: 
 .build-summary h2{margin:.2rem 0 .7rem;font-size:1.05rem}
 .build-summary dl{display:grid;grid-template-columns:max-content 1fr;gap:.45rem .8rem;margin:0}
 .build-summary dd{margin:0}.build-problem{color:var(--vscode-errorForeground);white-space:pre-wrap}
-</style>${heading}<section class="build-grid" aria-label="Build selection">${controls}</section>
+</style>${heading}<section class="build-grid" aria-label="Build selection">${controls}<label>Cache<select disabled><option>${warmCache}</option></select></label></section>
+<p><small>Cold is unavailable for SDK-managed builds.</small></p>
 <div class="build-summary"><section><h2>Toolchain</h2><dl>
 <dt>Engine</dt><dd>${escapeHtml(action.native?.engineBaseline ?? action.toolchain)}</dd>
 <dt>Profile</dt><dd>${escapeHtml(action.profile)}</dd><dt>Signing</dt><dd>${escapeHtml(signed)}</dd>
