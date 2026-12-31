@@ -5,6 +5,12 @@ import java.util.HexFormat
 
 /** Exposes the open, import, target selection and creation interactions. */
 interface ProjectClientApi : ProjectScaffoldingClientApi {
+    /** Resolves the canonical authored source for the selected build item. */
+    fun buildItemSource(query: BuildItemSourceQuery): Result<SourceSpan> =
+        Result.failure(
+            listOf(Diagnostic("project.item-source", "error", "Authored source is unavailable.", null, null, null)),
+        )
+
     /** Reads the measurement set declared by the selected build item. */
     fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
         Result.failure(

@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
@@ -107,6 +108,9 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("project/buildHierarchy")
     fun buildHierarchy(workspace: WorkspaceRef) = operations.read { clients.project.buildHierarchy(workspace) }
+
+    @JsonRequest("project/buildItemSource")
+    fun buildItemSource(query: BuildItemSourceQuery) = operations.read { clients.project.buildItemSource(query) }
 
     @JsonRequest("project/measurements")
     fun measurements(query: BuildMeasurementQuery) = operations.read { clients.project.measurements(query) }

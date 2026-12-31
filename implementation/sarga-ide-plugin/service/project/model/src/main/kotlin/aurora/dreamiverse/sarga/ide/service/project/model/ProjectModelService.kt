@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.service.project.model
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
@@ -14,6 +15,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
@@ -112,19 +114,6 @@ class ProjectModelService(
             )
         }
 
-    private fun sargaDeclared(directory: Path): Boolean {
-        if (Files.exists(directory.resolve("sarga.project.json"), NOFOLLOW_LINKS) ||
-            Files.isDirectory(directory.resolve("src/main/sarga"), NOFOLLOW_LINKS)) return true
-        val properties = directory.resolve("gradle.properties")
-        return Files.isRegularFile(properties, NOFOLLOW_LINKS) &&
-            runCatching {
-                Files.newInputStream(properties, NOFOLLOW_LINKS).use { input ->
-                    val bytes = input.readNBytes(PROPERTIES_LIMIT + 1)
-                    bytes.size <= PROPERTIES_LIMIT && Properties().apply { load(bytes.inputStream()) }.containsKey("sarga.dialect")
-                }
-            }.getOrDefault(false)
-    }
-
     private fun loadDeclared(
         root: Uri,
         dialect: SourceDialect,
@@ -199,6 +188,12 @@ class ProjectModelService(
             }
         }
 
+    override fun buildItemSource(query: BuildItemSourceQuery): Result<SourceSpan> =
+        when (val current = snapshots.read(query.workspace)) {
+            is Result.Success -> sdk.buildItemSource(current.value, query)
+            is Result.Failure -> current
+        }
+
     override fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
         when (val current = snapshots.read(query.workspace)) {
             is Result.Failure -> current
@@ -223,7 +218,6 @@ class ProjectModelService(
 
     private companion object {
         const val CATALOGUE_LIMIT = 4 * 1024 * 1024
-        const val PROPERTIES_LIMIT = 64 * 1024
     }
 }
 
@@ -240,3 +234,22 @@ private fun presentationDeclared(directory: Path): Boolean =
     }
 
 private const val PRESENTATION_CATALOGUE = "src/main/storyboards/library.yaml"
+
+private fun sargaDeclared(directory: Path): Boolean {
+    if (Files.exists(directory.resolve("sarga.project.json"), NOFOLLOW_LINKS) ||
+        Files.isDirectory(directory.resolve("src/main/sarga"), NOFOLLOW_LINKS)
+    ) {
+        return true
+    }
+    val properties = directory.resolve("gradle.properties")
+    return Files.isRegularFile(properties, NOFOLLOW_LINKS) &&
+        runCatching {
+            Files.newInputStream(properties, NOFOLLOW_LINKS).use { input ->
+                val bytes = input.readNBytes(PROPERTIES_LIMIT + 1)
+                bytes.size <= PROPERTIES_LIMIT &&
+                    Properties().apply { load(bytes.inputStream()) }.containsKey("sarga.dialect")
+            }
+        }.getOrDefault(false)
+}
+
+private const val PROPERTIES_LIMIT = 64 * 1024

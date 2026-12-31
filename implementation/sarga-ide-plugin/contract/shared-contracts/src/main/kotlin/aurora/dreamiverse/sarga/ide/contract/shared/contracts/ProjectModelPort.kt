@@ -2,6 +2,12 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes project import and target selection to clients. */
 interface ProjectModelPort {
+    /** Resolves the canonical authored source for the selected build item. */
+    fun buildItemSource(query: BuildItemSourceQuery): Result<SourceSpan> =
+        Result.failure(
+            listOf(Diagnostic("project.item-source", "error", "Authored source is unavailable.", null, null, null)),
+        )
+
     /** Reads the measurement set declared by the selected build item. */
     fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
         Result.failure(

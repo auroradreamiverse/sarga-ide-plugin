@@ -27,9 +27,8 @@ export class VsCodeProjectItemActions {
             return;
         }
         if (action === "source") {
-            const file = item.gameTarget ? vscode.Uri.joinPath(vscode.Uri.parse(workspace.root), "sarga.project.json").toString()
-                : await this.authoredSource(item, target);
-            await this.views.openSource(file);
+            const source = await this.tree.itemSource(item);
+            await this.views.openSource(source.uri, source, true);
             return;
         }
         if (action === "tests") {
@@ -81,7 +80,8 @@ export class VsCodeProjectItemActions {
             await this.contextual.openSelection({ workspace, subject: { target: target.ref } }, "build.target");
             return;
         }
-        const resource = await this.authoredSource(item, target, false);
+        const source = await this.tree.itemSource(item, false);
+        const resource = source.uri;
         const actionId = action === "artefacts" ? "results.source" : action === "run" ? "source.run-declared-operation" : "source.debug-entry";
         await this.contextual.openSelection({ workspace, subject: { resource } }, actionId,
             action === "artefacts" ? undefined : candidate => candidate.sourceEntry?.selector === buildItem.selector);
@@ -98,29 +98,7 @@ export class VsCodeProjectItemActions {
 </body></html>`);
     }
 
-    private async authoredSource(item: ProjectTreeItem, target?: TargetModel, measurement = true): Promise<string> {
-        const selected = item.selection;
-        const workspace = this.tree.itemWorkspace(item);
-        if (!workspace) throw new Error("Select the current Sarga project.");
-        if (measurement && selected.measurement) {
-            return selected.measurement.binding?.variant ??
-                vscode.Uri.joinPath(vscode.Uri.parse(workspace.root), selected.measurement.query.input).toString();
-        }
-        if (selected.buildItem?.source) return selected.buildItem.source;
-        const sourceType = selected.buildItem?.sourceType;
-        if (!sourceType || !target) throw new Error("Sarga did not expose a source for the selected item.");
-        const parts = sourceType.split(".");
-        const candidates = target.sources.flatMap(root => parts.map((_, offset) =>
-            vscode.Uri.joinPath(vscode.Uri.parse(root), ...parts.slice(offset, -1), `${parts.at(-1)}.sarga`)));
-        for (const uri of candidates) {
-            try {
-                if ((await vscode.workspace.fs.stat(uri)).type === vscode.FileType.File) return uri.toString();
-            } catch (failure) {
-                if (!(failure instanceof vscode.FileSystemError) || failure.code !== "FileNotFound") throw failure;
-            }
-        }
-        throw new Error("The registered Sarga source could not be located.");
-    }
+
 }
 
 const gameActions: Partial<Record<ProjectItemCommand, string>> = {

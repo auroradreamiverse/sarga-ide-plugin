@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -50,6 +51,21 @@ internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
             assertEquals("19.5", values.getValueAt(0, 1))
             assertEquals(alternate.toUri(), selection.binding?.variant)
             assertEquals(input, selection.binding?.query?.input)
+            val source =
+                interact {
+                    requests.read {
+                        it.buildItemSource(
+                            BuildItemSourceQuery(
+                                snapshot.workspace,
+                                measurement = selection.query,
+                                variant = alternate.toUri(),
+                            ),
+                        )
+                    }
+                }
+            assertEquals(alternate.toUri(), source.uri)
+            interact { project.service<IntellijSourceActions>().revealAuthoredSource(alternate, source) }
+            assertEquals(alternate, editor.selectedFiles.single().toNioPath())
         } finally {
             editor.openFiles
                 .filterIsInstance<SargaEditorFile>()

@@ -307,8 +307,17 @@ test("reviews and creates a module under the selected project parent and reveals
 
 test("navigates LotusRing pipeline, assembly and component relations with Band measurement variants", async () => {
     const root = await project("Lotus Ring Hierarchy", "kotlin");
+    const bandSource = join(root, "ring/components/band/src/main/sarga/artwork/lotus/models/band/RingBand.sarga");
+    const bandCode = "package artwork.lotus.models.band\n\nclass RingBand\n";
+    await mkdir(dirname(bandSource), { recursive: true });
+    await writeFile(bandSource, bandCode);
     await writeFile(join(root, "sarga.project.json"), JSON.stringify({
-        schemaVersion: 1, dialect: "kotlin", projects: [{ projectPath: ":", directory: "" }], targets: [],
+        schemaVersion: 1, dialect: "kotlin",
+        projects: [{ projectPath: ":", directory: "" }, { projectPath: ":ring:components:band", directory: "ring/components/band" }],
+        targets: [{ id: ":ring:components:band:main", kind: "LIBRARY",
+            providerClass: "artwork.lotus.models.band.RingBand",
+            libraryCoordinate: { group: "artwork.lotus", module: "lotus-ring-components-band-kotlin", version: "1.0.0" },
+            sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }] }],
     }));
     const measurementRoot = "ring/components/band/src/main/resources/measurement-sets";
     const bandInput = (variant: string) => `${measurementRoot}/${variant}/shank-geometry/ring-band-measurements.json`;
@@ -359,6 +368,14 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
             "sarga/project/buildHierarchy", snapshot.workspace, ignoreDiagnostics);
         const { BuildHierarchyKind } = require("../src/BuildHierarchyProtocol") as typeof import("../src/BuildHierarchyProtocol");
         assert.equal(graph.items.find(item => item.selector === ":lotus-m1-ring")?.kind, BuildHierarchyKind.Pipeline);
+        if (installedSdk) {
+            assert.ok(snapshot.targets.some(target => target.ref.module === ":ring:components:band"),
+                JSON.stringify(snapshot.problems));
+            const authored = await requestWorkflow<import("../src/ActionContextProtocol").SourceSpan>(connection,
+                "sarga/project/buildItemSource", { workspace: snapshot.workspace, itemId: "operation::band" }, ignoreDiagnostics);
+            assert.equal(authored.uri, pathToFileURL(bandSource).href);
+            assert.ok(bandCode.slice(authored.range.start, authored.range.end).includes("RingBand"));
+        }
         const row = (label: string) => `Array.from(document.querySelectorAll(".tree-row"))
             .find(item => item.querySelector(".summary")?.textContent === ${JSON.stringify(label)})`;
         const expand = async (label: string) => {
@@ -403,6 +420,13 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
         sidebar.evaluate(`(${row("shank-geometry")}).click()`);
         const reopened = await until(() => webviewTabs().find(panel => panel !== measured && panel.label === "Shank geometry"), "reopened measurement");
         assert.equal(reopened.evaluate(`document.querySelector("#variant").selectedOptions[0].textContent`), "alternate-band");
+        const measurementRow = row("shank-geometry");
+        const sourceMenu = sidebar.evaluate(`JSON.parse((${measurementRow}).dataset.vscodeContext)`);
+        await editor.commands.executeCommand("sarga.projectItem.source", sourceMenu);
+        const exactInput = pathToFileURL(join(root, bandInput("alternate-band"))).href;
+        assert.equal(editor.explorerSelections.at(-1)?.toString(), exactInput);
+        assert.equal(editor.window.activeTextEditor?.document.uri.toString(), exactInput);
+        assert.equal(sidebar.evaluate(`(${measurementRow}).getAttribute("aria-selected")`), "true");
     } finally {
         await plugin.deactivate();
         useLanguageConnection(undefined);

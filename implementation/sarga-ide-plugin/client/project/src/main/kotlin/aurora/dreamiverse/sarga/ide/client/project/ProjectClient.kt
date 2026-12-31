@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.client.project
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -12,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectScaffolding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldingPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
@@ -43,6 +45,8 @@ class ProjectClient(
     override fun select(target: TargetRef): Result<TargetModel> = model.select(target)
 
     override fun buildHierarchy(workspace: WorkspaceRef): Result<BuildHierarchy> = model.buildHierarchy(workspace)
+
+    override fun buildItemSource(query: BuildItemSourceQuery): Result<SourceSpan> = model.buildItemSource(query)
 
     override fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> = model.measurements(query)
 

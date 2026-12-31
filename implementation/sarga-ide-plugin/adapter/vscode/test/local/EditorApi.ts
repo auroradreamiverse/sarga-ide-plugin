@@ -110,6 +110,7 @@ const links = new Map<string, LinkProvider>();
 const documents = new Map<string, Document>();
 const textTabs = new Map<Document, { label: string; document: Document }>();
 const fileTabs: { label: string; resource: URI }[] = [];
+export const explorerSelections: URI[] = [];
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const sidebarProviders = new Map<string, { resolveWebviewView(view: EditorPanel): void }>();
 const opened = new Emitter<Document>();
@@ -354,8 +355,13 @@ export const commands = {
             case "notifications.hideList":
             case "workbench.view.extension.test":
             case "vscode.openFolder":
-            case "revealInExplorer":
             case "revealFileInOS": return;
+            case "revealInExplorer": {
+                const resource = args[0] as URI;
+                await fileStat(resource);
+                explorerSelections.push(resource);
+                return;
+            }
             default: throw new Error(`The Node editor fixture has no command ${id}.`);
         }
     },
@@ -367,6 +373,7 @@ export function resetEditor(folder: URI): void {
     resetPrompts();
     closeWebviews();
     fileTabs.length = 0;
+    explorerSelections.length = 0;
     for (const document of documents.values()) closeDocument(document);
     workspace.isTrusted = true;
 }

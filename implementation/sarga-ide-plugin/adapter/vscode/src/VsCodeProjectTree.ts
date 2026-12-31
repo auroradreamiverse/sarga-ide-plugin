@@ -143,6 +143,17 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     get activeRoot(): string | undefined { return this.selectedRoot; }
 
+    itemSource(item: ProjectTreeItem, includeMeasurement = true) {
+        const workspace = this.itemWorkspace(item);
+        if (!workspace) throw new Error("Select the current Sarga project.");
+        const { buildItem, measurement, target } = item.selection;
+        return this.inventory.buildItemSource({
+            workspace, itemId: buildItem?.id, gameTarget: item.gameTarget ? target : undefined,
+            measurement: includeMeasurement ? measurement?.query : undefined,
+            variant: includeMeasurement ? measurement?.binding?.variant : undefined,
+        });
+    }
+
     itemWorkspace(item: ProjectTreeItem): WorkspaceRef | undefined {
         const current = this.activeWorkspace;
         return current?.root === item.selection.root ? current : undefined;

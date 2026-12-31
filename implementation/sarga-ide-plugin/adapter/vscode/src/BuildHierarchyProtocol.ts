@@ -1,4 +1,5 @@
-import type { Diagnostic } from "./SargaProtocol";
+import type { BuildMeasurementQuery } from "./BuildMeasurementProtocol";
+import type { Diagnostic, TargetRef, WorkspaceRef } from "./SargaProtocol";
 
 export enum BuildHierarchyKind {
     Pipeline = 0,
@@ -45,3 +46,11 @@ export const buildItemLabels: Readonly<Record<BuildHierarchyKind, string>> = {
     [BuildHierarchyKind.Operation]: "Operation",
     [BuildHierarchyKind.GameTarget]: "Game target",
 };
+
+export interface BuildItemSourceQuery {
+    readonly workspace: WorkspaceRef;
+    readonly itemId?: string;
+    readonly measurement?: BuildMeasurementQuery;
+    readonly variant?: string;
+    readonly gameTarget?: TargetRef;
+}

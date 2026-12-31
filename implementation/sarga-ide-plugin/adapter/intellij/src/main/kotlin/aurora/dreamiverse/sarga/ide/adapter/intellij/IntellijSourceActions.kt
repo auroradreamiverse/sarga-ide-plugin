@@ -1,7 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.intellij.ide.projectView.ProjectView
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.IdeActions
@@ -10,20 +12,61 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.ToolWindowId
+import com.intellij.openapi.wm.ToolWindowManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.eclipse.lsp4j.ImplementationParams
 import org.eclipse.lsp4j.Location
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 @Service(Service.Level.PROJECT)
 internal class IntellijSourceActions(
     private val project: Project,
 ) {
     private val requests get() = project.service<IntellijRequests>()
+
+    suspend fun revealAuthoredSource(
+        path: Path,
+        span: SourceSpan? = null,
+    ) {
+        val current =
+            withContext(Dispatchers.IO) {
+                val digest = span?.contentDigest
+                digest == null ||
+                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path))) ==
+                    digest
+            }
+        withContext(Dispatchers.EDT) {
+            val file =
+                checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)) {
+                    "The registered Sarga source could not be located."
+                }
+            val reveal =
+                Runnable {
+                    ProjectView.getInstance(project).select(null, file, false)
+                }
+            val window = ToolWindowManager.getInstance(project).getToolWindow(ToolWindowId.PROJECT_VIEW)
+            if (window == null || window.isVisible) reveal.run() else window.show(reveal)
+            val documents = FileDocumentManager.getInstance()
+            val unsaved = documents.getCachedDocument(file)?.let(documents::isDocumentUnsaved) == true
+            val start = span?.range?.start?.takeIf { current && !unsaved }
+            if (start == null) {
+                OpenFileDescriptor(project, file).navigate(true)
+            } else {
+                OpenFileDescriptor(project, file, start).navigate(true)
+            }
+        }
+    }
 
     suspend fun perform(
         action: IntellijSourceAction,

@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
@@ -14,13 +15,11 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URI
-import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.BoxLayout
 import javax.swing.Icon
@@ -285,20 +284,26 @@ private class IntellijSidebarActions(
         node: IntellijInventoryNode,
         target: TargetModel?,
     ) {
-        val path =
-            node.measurement?.let { selection ->
-                selection.binding?.variant?.let(Path::of)
-                    ?: Path.of(selection.query.workspace.root).resolve(selection.query.input)
-            } ?: if (node.hierarchy == null && target?.gameTarget != null) {
-                Path.of(node.project.workspace.root).resolve("sarga.project.json")
-            } else {
-                authoredFile(node, target)
-            }
-        withContext(Dispatchers.EDT) {
-            val source =
-                checkNotNull(VfsUtil.findFile(path, true)) { "The registered Sarga source could not be located." }
-            FileEditorManager.getInstance(project).openFile(source, true)
-        }
+        val source = source(node, target, includeMeasurement = true)
+        project.service<IntellijSourceActions>().revealAuthoredSource(Path.of(source.uri), source)
+    }
+
+    private suspend fun source(
+        node: IntellijInventoryNode,
+        target: TargetModel?,
+        includeMeasurement: Boolean,
+    ) = requests.read {
+        val measurement = node.measurement?.takeIf { includeMeasurement }
+        val game = target?.takeIf { it.gameTarget != null && node.hierarchy == null }
+        it.buildItemSource(
+            BuildItemSourceQuery(
+                node.project.workspace,
+                node.hierarchy?.item?.id,
+                measurement?.query,
+                measurement?.binding?.variant,
+                game?.ref,
+            ),
+        )
     }
 
     private suspend fun game(
@@ -381,7 +386,7 @@ private class IntellijSidebarActions(
         } else if (buildItem?.kind == BuildHierarchyKind.PIPELINE) {
             pipeline(node, target, buildItem.selector, action)
         } else {
-            val subject = IntellijActionSubject(resource = authoredFile(node, target).toUri())
+            val subject = IntellijActionSubject(resource = source(node, target, includeMeasurement = false).uri)
             val anchor = IntellijActionAnchor(null, node, workspace, sidebarSubject = subject)
             when (action) {
                 SidebarAction.ARTEFACTS -> {
@@ -403,7 +408,7 @@ private class IntellijSidebarActions(
                 }
 
                 else -> {
-                    Unit
+                    return
                 }
             }
         }
@@ -444,27 +449,6 @@ private fun itemTarget(node: IntellijInventoryNode): TargetModel? {
                 ?.key
         }
     return project.targets.singleOrNull { it.ref.module == owner }
-}
-
-private fun authoredFile(
-    node: IntellijInventoryNode,
-    target: TargetModel?,
-): Path {
-    val item = node.hierarchy?.item
-    item?.source?.let { return Path.of(it) }
-    val name = checkNotNull(item?.sourceType) { "Sarga did not expose a source for the selected item." }
-    val parts = name.split('.')
-    val sources = target?.sources.orEmpty()
-    val candidates =
-        sources
-            .flatMap { root ->
-                parts.indices.map { offset ->
-                    Path.of(root).resolve((parts.drop(offset).dropLast(1) + "${parts.last()}.sarga").joinToString("/"))
-                }
-            }.distinct()
-    return checkNotNull(candidates.firstOrNull { Files.isRegularFile(it) && it.toRealPath() == it }) {
-        "The registered Sarga source could not be located."
-    }
 }
 
 private fun isDeclaredMeasurement(binding: BuildMeasurementBinding): Boolean =

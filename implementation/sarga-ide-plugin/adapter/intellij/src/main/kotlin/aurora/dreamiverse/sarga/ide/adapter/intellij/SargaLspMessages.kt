@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
@@ -22,6 +23,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApp
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
@@ -135,6 +137,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/project/buildHierarchy")
     fun buildHierarchy(workspace: WorkspaceRef): CompletableFuture<SargaReply<BuildHierarchy>>
+
+    @JsonRequest("sarga/project/buildItemSource")
+    fun buildItemSource(query: BuildItemSourceQuery): CompletableFuture<SargaReply<SourceSpan>>
 
     @JsonRequest("sarga/project/measurements")
     fun measurements(query: BuildMeasurementQuery): CompletableFuture<SargaReply<BuildMeasurementSet>>

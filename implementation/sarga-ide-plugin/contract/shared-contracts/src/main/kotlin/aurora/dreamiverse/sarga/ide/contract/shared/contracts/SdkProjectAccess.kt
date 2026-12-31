@@ -12,6 +12,15 @@ data class DeclaredProjectTargets(
 
 /** Reads declared targets and capabilities and uses supported SDK workspace preparation operations. */
 interface SdkProjectAccess {
+    /** Resolves the canonical authored source for the selected build item. */
+    fun buildItemSource(
+        project: ProjectSnapshot,
+        query: BuildItemSourceQuery,
+    ): Result<SourceSpan> =
+        Result.failure(
+            listOf(Diagnostic("project.item-source", "error", "Authored source is unavailable.", null, null, null)),
+        )
+
     /** Reads the measurement set declared by the selected build item. */
     fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
         Result.failure(

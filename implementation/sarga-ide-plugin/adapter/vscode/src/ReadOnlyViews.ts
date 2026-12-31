@@ -45,9 +45,10 @@ export class ReadOnlyViews implements vscode.Disposable {
         }
     }
 
-    async openSource(resource: string, source?: SourceSpan): Promise<void> {
+    async openSource(resource: string, source?: SourceSpan, revealInExplorer = false): Promise<void> {
         const uri = vscode.Uri.parse(resource);
         if (uri.scheme !== "file" || uri.authority) throw new Error("Sarga did not report a local producing source.");
+        if (revealInExplorer) await vscode.commands.executeCommand("revealInExplorer", uri);
         const document = await vscode.workspace.openTextDocument(uri);
         const digest = source?.contentDigest;
         const current = !document.isDirty && (!digest ||

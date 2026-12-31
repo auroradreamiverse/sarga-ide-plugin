@@ -60,3 +60,19 @@ enum class BuildHierarchyKind {
     OPERATION,
     GAME_TARGET,
 }
+
+/**
+ * Locates the authored source of one current build item or its selected measurement.
+ * @property workspace Project revision containing the selection.
+ * @property itemId Exact item identity in the declared build hierarchy.
+ * @property measurement Declared input when the selected node is a measurement set.
+ * @property variant Exact reviewed measurement file, when the user selected a variant.
+ * @property gameTarget Current model target when the selected item is a native target.
+ */
+data class BuildItemSourceQuery(
+    val workspace: WorkspaceRef,
+    val itemId: String? = null,
+    val measurement: BuildMeasurementQuery? = null,
+    val variant: Uri? = null,
+    val gameTarget: TargetRef? = null,
+)
