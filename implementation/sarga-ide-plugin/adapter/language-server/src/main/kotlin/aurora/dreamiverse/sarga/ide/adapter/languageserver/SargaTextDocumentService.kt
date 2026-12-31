@@ -49,7 +49,6 @@ import org.eclipse.lsp4j.SemanticTokens
 import org.eclipse.lsp4j.SemanticTokensParams
 import org.eclipse.lsp4j.SignatureHelp
 import org.eclipse.lsp4j.SignatureHelpParams
-import org.eclipse.lsp4j.SignatureInformation
 import org.eclipse.lsp4j.SymbolInformation
 import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextEdit
@@ -203,9 +202,8 @@ internal class SargaTextDocumentService(
     override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp?> =
         request(params.textDocument.uri, null) { document, evaluation ->
             val offset = document.positions.offset(params.position) ?: return@request null
-            val entries = matches(evaluation, "signatureHelp", offset).map { item ->
-                SignatureInformation(item.label).apply { item.detail?.let(::setDocumentation) }
-            }
+            val signatures = matches(evaluation, "signatureHelp", offset)
+            val entries = signatures.map(::editorSignature)
             SignatureHelp(entries, null, null).takeIf { entries.isNotEmpty() }
         }
 

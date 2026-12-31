@@ -12,4 +12,8 @@ data class SourceMatch(
     val declaration: SourceSpan? = null,
     /** Compiler-attributed call sites in the caller's document. */
     val invocationRanges: List<SourceSpan> = emptyList(),
+    /** SDK-reported parameter labels in declaration order. */
+    val parameters: List<String> = emptyList(),
+    /** Zero-based parameter position resolved for the current cursor. */
+    val activeParameter: Int? = null,
 )

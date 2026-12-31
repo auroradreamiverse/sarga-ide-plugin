@@ -154,7 +154,7 @@ internal class LspSourceMapping(
         val data = mutableListOf<Int>()
         val sorted = matches.filter { it.source.uri == current.sourceUri }.sortedBy { it.source.range.start }
         for (match in sorted) {
-            val type = types.indexOf(match.kind)
+            val type = types.indexOf(declaredRoleToken(match.kind))
             val range = authored(match.source, current) ?: continue
             val start = range.start
             val end = range.end
@@ -191,3 +191,11 @@ internal class LspSourceMapping(
 }
 
 internal data class CompletionIdentity(val uri: URI, val version: Int, val target: TargetRef, val offset: Int, val id: String)
+
+internal fun declaredRoleToken(kind: String): String =
+    when (kind) {
+        "sarga.component" -> "class"
+        "sarga.assembly" -> "struct"
+        "sarga.pipeline" -> "namespace"
+        else -> kind
+    }

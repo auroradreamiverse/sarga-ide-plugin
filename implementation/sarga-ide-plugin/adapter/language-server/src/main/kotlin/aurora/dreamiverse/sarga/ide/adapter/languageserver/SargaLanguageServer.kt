@@ -98,6 +98,7 @@ internal class SargaLanguageServer(
                     is Result.Failure -> result.diagnostics
                 } })
         }
+        advertiseStaticAuthoring(server, capabilities?.textDocument)
         // A non-dynamic client negotiates these methods during the handshake. Requests
         // still check the SDK's capabilities after project discovery.
         if (capabilities?.workspace?.symbol?.dynamicRegistration == false) server.setWorkspaceSymbolProvider(true)
