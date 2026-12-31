@@ -22,6 +22,7 @@ import java.util.HexFormat
 /** Reviews a declared compile selector and the current authored inputs before approval. */
 internal class SdkBuildItemReview(
     private val refreshScope: Uri?,
+    private val publicRun: Boolean,
     private val source: (BuildItemSourceQuery) -> Result<SourceSpan>,
 ) {
     fun read(
@@ -55,7 +56,11 @@ internal class SdkBuildItemReview(
                         sdkIdeJson.writeValueAsBytes(listOf(query, exact, location, bindings, placement)),
                     ),
                 )
-            Result.success(BuildItemReview(query, exact, location, bindings, pin, diagnostics, refreshScope, placement))
+            val cliRun = publicRun && exact.kind != BuildHierarchyKind.OPERATION
+            val scope = refreshScope.takeIf { cliRun || query.runScope == null }
+            Result.success(
+                BuildItemReview(query, exact, location, bindings, pin, diagnostics, scope, placement, cliRun),
+            )
         } catch (failure: IOException) {
             sdkFailure("build.item-review", failure)
         } catch (failure: IllegalStateException) {

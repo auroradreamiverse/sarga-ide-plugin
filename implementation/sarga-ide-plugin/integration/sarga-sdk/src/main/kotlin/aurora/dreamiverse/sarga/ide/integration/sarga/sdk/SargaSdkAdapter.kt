@@ -3,6 +3,8 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunOutcome
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
@@ -99,8 +101,16 @@ class SargaSdkAdapter(
 
             is Result.Success -> {
                 val sdk = opened.value
-                val scope = project.workspace.root.takeIf { sdk.advertisesRefresh && "compile" in sdk.commands }
-                SdkBuildItemReview(scope) { buildItemSource(project, it) }.read(project, query)
+                val run = query.runScope
+                val publicRun = run != null && run.stageId == null && "run" in sdk.commands
+                val canRefresh = sdk.advertisesRefresh && (publicRun || (run == null && "compile" in sdk.commands))
+                val scope =
+                    when {
+                        !canRefresh -> null
+                        publicRun -> SdkBuildScope.resolve(query.target).root.toUri()
+                        else -> project.workspace.root
+                    }
+                SdkBuildItemReview(scope, publicRun) { buildItemSource(project, it) }.read(project, query)
             }
         }
 
@@ -241,6 +251,12 @@ class SargaSdkAdapter(
         when (val opened = sessions.open(plan.request.target)) {
             is Result.Failure -> SdkOperation("run") { opened }
             is Result.Success -> opened.value.runs.launch(plan, grant)
+        }
+
+    override fun runAuthored(request: AuthoredRunRequest): Operation<AuthoredRunOutcome> =
+        when (val opened = sessions.open(request.target)) {
+            is Result.Failure -> SdkOperation("run") { opened }
+            is Result.Success -> SdkAuthoredRun(opened.value, reports).run(request)
         }
 
     override fun stop(run: RunRef): Result<Unit> =

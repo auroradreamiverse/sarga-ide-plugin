@@ -48,8 +48,9 @@ data class RunItemPlacement(
  * @property measurements Resolved measurement bindings and digests.
  * @property fingerprint Identity used to authorize this selection.
  * @property diagnostics Prerequisites preventing execution.
- * @property refreshScope Project cache scope admitted by the installed public compiler, when available.
+ * @property refreshScope Cache scope admitted by the reviewed public CLI action, when available.
  * @property placement Exact pipeline and stage for a step Run.
+ * @property publicRun The installed public CLI can run the exact whole-item selector.
  */
 data class BuildItemReview(
     val query: BuildItemReviewQuery,
@@ -60,6 +61,7 @@ data class BuildItemReview(
     val diagnostics: List<Diagnostic> = emptyList(),
     val refreshScope: Uri? = null,
     val placement: RunItemPlacement? = null,
+    val publicRun: Boolean = false,
 )
 
 /** Supplies the current review for a registered producer. */

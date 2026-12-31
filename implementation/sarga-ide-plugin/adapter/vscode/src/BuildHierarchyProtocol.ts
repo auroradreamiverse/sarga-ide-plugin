@@ -73,5 +73,6 @@ export interface BuildItemReview {
     readonly fingerprint: string;
     readonly diagnostics: readonly Diagnostic[];
     readonly refreshScope?: string;
+    readonly publicRun?: boolean;
     readonly placement?: { readonly pipeline: BuildHierarchyItem; readonly source: SourceSpan; readonly stage: BuildHierarchyStage };
 }

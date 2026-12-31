@@ -1,8 +1,12 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunOutcome
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -30,22 +34,55 @@ internal suspend fun openAuthoredRunReview(
     val review = requests.read { it.reviewRunItem(query) }
     val choices = review.measurements.map { binding -> requests.read { it.measurements(binding.query) } }
     withContext(Dispatchers.EDT) {
-        val view = IntellijAuthoredRunReview(requests, review, choices, run)
+        val view =
+            IntellijAuthoredRunReview(requests, review, choices) { current, scope ->
+                if (current.publicRun) {
+                    startAuthoredRun(requests, current, scope)
+                } else {
+                    run(current)
+                    null
+                }
+            }
         FileEditorManager.getInstance(project).openFile(SargaEditorFile("Sarga Run", JBScrollPane(view), view), true)
     }
+}
+
+private suspend fun startAuthoredRun(
+    requests: IntellijRequests,
+    review: BuildItemReview,
+    scope: Uri?,
+): AuthoredRunOutcome? {
+    val target = review.query.target
+    val action = "run.authored"
+    val draft = AuthoredRunRequest(review, ActionGrant(target.workspace, action, false, "", ""), scope)
+    val grant =
+        requests.review(
+            target.workspace,
+            action,
+            draft.approvalFingerprint,
+            "Run the selected Sarga item?\n${review.item.selector}\n${review.source.uri}\n${cacheSummary(scope)}",
+        ) ?: return null
+    return requests.run(
+        "Running the selected Sarga item",
+        draft.copy(grant = grant),
+        {},
+        SargaWorkflowServer::runAuthored,
+    )
 }
 
 private class IntellijAuthoredRunReview(
     private val requests: IntellijRequests,
     original: BuildItemReview,
     initialChoices: List<BuildMeasurementSet>,
-    private val run: suspend (BuildItemReview) -> Unit,
+    private val run: suspend (BuildItemReview, Uri?) -> AuthoredRunOutcome?,
 ) : JPanel(BorderLayout()),
     Disposable {
     private var review = original
     private var choices = initialChoices
     private var job: Job? = null
     private var message = ""
+    private var result: AuthoredRunOutcome? = null
+    private var cold = false
     private val summary = JBTextArea().apply { isEditable = false }
     private val fields = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
     private val runButton = JButton("Run")
@@ -89,6 +126,15 @@ private class IntellijAuthoredRunReview(
             fields.add(moduleField("${binding.query.itemSelector} · ${set.title}", options))
             fields.add(JBLabel("${binding.variant} · ${binding.digest.digest}"))
         }
+        val choices = listOf(WARM_BUILD_CACHE) + listOfNotNull("Cold · Refresh".takeIf { review.refreshScope != null })
+        val cache = ComboBox(choices.toTypedArray())
+        cache.selectedIndex = if (cold) 1 else 0
+        cache.isEnabled = !running && review.refreshScope != null
+        cache.addActionListener {
+            cold = cache.selectedIndex == 1
+            render()
+        }
+        fields.add(moduleField("Cache", cache))
         summary.text =
             buildList {
                 add("Target · ${review.query.target.module} · ${review.query.target.target}")
@@ -100,6 +146,14 @@ private class IntellijAuthoredRunReview(
                             "Predecessor stages · ${it.stage.dependencies.joinToString()}",
                         )
                     }
+                }
+                add(cacheSummary(review.refreshScope.takeIf { cold }))
+                if (review.refreshScope == null) add("This SDK route supports Warm execution.")
+                result?.let {
+                    add("Results")
+                    add(cacheSummary(it.refreshScope))
+                    addAll(it.outputPaths.map(Uri::toString))
+                    add("Log · ${it.log.uri}")
                 }
                 addAll(review.diagnostics.map { it.description() })
                 if (message.isNotBlank()) add(message)
@@ -128,10 +182,15 @@ private class IntellijAuthoredRunReview(
                         withContext(Dispatchers.EDT) {
                             review = current
                             choices = available
+                            cold = cold && current.refreshScope != null
                             if (executing) message = "The authored inputs changed. Review the current selection."
                         }
                     }
-                    if (executing && !changed && current.diagnostics.isEmpty()) run(current)
+                    if (executing && !changed && current.diagnostics.isEmpty()) {
+                        val scope = withContext(Dispatchers.EDT) { current.refreshScope.takeIf { cold } }
+                        val output = run(current, scope)
+                        withContext(Dispatchers.EDT) { result = output }
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: IllegalStateException) {

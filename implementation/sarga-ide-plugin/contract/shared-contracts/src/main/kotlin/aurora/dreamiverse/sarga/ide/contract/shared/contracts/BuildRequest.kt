@@ -31,16 +31,7 @@ data class BuildRequest(
     val approvalFingerprint: String
         get() {
             val selection = itemReview?.fingerprint ?: declaredAction?.selectionFingerprint ?: target.graphFingerprint
-            val action =
-                refreshScope?.let { scope ->
-                    val bytes =
-                        listOf(
-                            selection,
-                            "cold",
-                            scope.toASCIIString(),
-                        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)
-                    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-                } ?: selection
+            val action = cacheApprovalFingerprint(selection, refreshScope)
             val inputs = inputReceipts.orEmpty()
             if (inputs.isEmpty()) return action
             val digest = MessageDigest.getInstance("SHA-256")
@@ -55,4 +46,19 @@ data class BuildRequest(
             }
             return HexFormat.of().formatHex(digest.digest())
         }
+}
+
+/** Binds a Cold execution approval to its exact public CLI cache scope. */
+fun cacheApprovalFingerprint(
+    selection: String,
+    refreshScope: Uri?,
+): String {
+    if (refreshScope == null) return selection
+    val bytes =
+        listOf(
+            selection,
+            "cold",
+            refreshScope.toASCIIString(),
+        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 }

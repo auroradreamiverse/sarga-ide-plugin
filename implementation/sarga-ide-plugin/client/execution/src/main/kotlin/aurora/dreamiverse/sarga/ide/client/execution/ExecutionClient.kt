@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.client.execution
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -38,6 +39,8 @@ class ExecutionClient(
 
     override fun buildAndRun(request: BuildRunRequest) =
         if (request.debugGrant == null) launchFlow.buildAndRun(request) else debugging.runForAttach(request)
+
+    override fun runAuthored(request: AuthoredRunRequest) = runs.runAuthored(request)
 
     override fun runExisting(request: LaunchRequest) = launchFlow.exact(request)
 

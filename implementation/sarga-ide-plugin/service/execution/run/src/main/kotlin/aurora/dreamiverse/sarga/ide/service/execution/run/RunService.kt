@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.service.execution.run
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -72,6 +73,8 @@ class RunService(private val sdk: SdkRunAccess) : RunPort {
             }
         }
     }
+
+    override fun runAuthored(request: AuthoredRunRequest) = sdk.runAuthored(request)
 
     override fun status(run: RunRef): Result<RunSession> = sessions.read(run)
 

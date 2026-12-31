@@ -1,20 +1,32 @@
 import { isDeepStrictEqual } from "node:util";
 import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
+import type { ArtefactRef } from "./SargaProtocol";
+import { cacheSummary, warmCache } from "./VsCodeBuildItemReviewView";
 import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
+
+export interface AuthoredRunOutcome {
+    readonly refreshScope?: string;
+    readonly outputPaths: readonly string[];
+    readonly log: ArtefactRef;
+}
 
 export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildItemReviewQuery,
     load: (query: BuildItemReviewQuery) => Promise<BuildItemReview>,
     measurements: (binding: BuildItemReview["measurements"][number]) => Promise<BuildMeasurementSet>,
-    run: (review: BuildItemReview) => Promise<void>): Promise<void> {
+    run: (review: BuildItemReview, scope?: string) => Promise<AuthoredRunOutcome | void>): Promise<void> {
     let review = await load(query);
     let choices = await Promise.all(review.measurements.map(measurements));
     let message = "";
+    let cold = false;
+    let result: AuthoredRunOutcome | void;
     let busy = false;
     let closed = false;
     const script = `document.addEventListener("change", event => {
         if (event.target.matches("select[data-input]")) {
             host.postMessage({ action: "input:" + event.target.dataset.input + ":" + event.target.value });
+        } else if (event.target.matches("select[data-cache]")) {
+            host.postMessage({ action: "cache:" + event.target.value });
         }
     });`;
     const panel = views.presentationPanel("Sarga Run", render(), [], true, event => {
@@ -26,6 +38,11 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
     };
 
     async function select(event: string): Promise<void> {
+        if (event === "cache:warm" || (event === "cache:cold" && review.refreshScope)) {
+            cold = event === "cache:cold";
+            update();
+            return;
+        }
         const measurement = /^input:(\d+):(\d+)$/u.exec(event);
         if (!measurement && event !== "run") return;
         busy = true;
@@ -44,9 +61,10 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
                 if (!isDeepStrictEqual(review, current)) {
                     choices = await Promise.all(current.measurements.map(measurements));
                     review = current;
+                    cold = cold && !!review.refreshScope;
                     message = "The authored inputs changed. Review the current selection.";
                 } else if (!closed) {
-                    await run(current);
+                    result = await run(current, cold ? current.refreshScope : undefined);
                 }
             }
         } catch (failure) {
@@ -74,6 +92,11 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
             placement && `Pipeline source · ${placement.source.uri} · ${placement.source.contentDigest}`,
             placement?.stage.dependencies.length && `Predecessor stages · ${placement.stage.dependencies.join(", ")}`,
         ].filter((line): line is string => typeof line === "string");
+        const cacheDetail = cold ? cacheSummary(review.refreshScope) : review.refreshScope
+            ? cacheSummary() : "This SDK route supports Warm execution.";
+        const results = result && [
+            cacheSummary(result.refreshScope), ...result.outputPaths, `Log · ${result.log.uri}`,
+        ];
         const problems = [...review.diagnostics.map(item => item.message), message].filter(Boolean);
         return `<style>
 header{display:flex;align-items:center;justify-content:space-between}
@@ -83,8 +106,13 @@ select{font:inherit;margin-inline:.5rem;padding:.35rem;color:var(--vscode-dropdo
 border:1px solid var(--vscode-dropdown-border)}button:disabled{opacity:.55}[role=status]{color:var(--vscode-errorForeground)}
 </style><header><div><small>${escapeHtml(buildItemLabels[review.item.kind] + " · " + identity)}</small><h1>Run</h1></div>
 <button data-action="run"${busy || review.diagnostics.length ? " disabled" : ""}>Run</button></header>
+<label>Cache<select data-cache${busy || !review.refreshScope ? " disabled" : ""}>
+<option value="warm"${cold ? "" : " selected"}>${warmCache}</option>
+<option value="cold"${cold ? " selected" : ""}${review.refreshScope ? "" : " disabled"}>Cold · Refresh</option>
+</select><small>${escapeHtml(cacheDetail)}</small></label>
 ${fields ? `<section><h2>Measurement inputs</h2>${fields}</section>` : ""}
 <article aria-label="Run inputs">${detail.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</article>
+${results ? `<section><h2>Results</h2>${results.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}
 ${problems.length ? `<section role="status">${problems.map(line => `<p>${escapeHtml(line)}</p>`).join("")}</section>` : ""}`;
     }
 }

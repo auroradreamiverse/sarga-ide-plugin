@@ -149,6 +149,10 @@ internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
             }
         }
         assertFalse(text.text.contains("does not admit a measurement override"))
+        val cache = UIUtil.findComponentsOfType(review.view, ComboBox::class.java).last()
+        assertEquals(WARM_BUILD_CACHE, cache.selectedItem)
+        cache.selectedItem = "Cold · Refresh"
+        assertTrue(text.text.contains(cacheSummary(target.workspace.root)))
     }
 
     private fun measurementView(editor: FileEditorManager): IntellijMeasurementView? =

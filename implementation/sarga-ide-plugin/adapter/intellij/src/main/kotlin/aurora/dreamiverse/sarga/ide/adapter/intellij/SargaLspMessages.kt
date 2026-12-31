@@ -192,6 +192,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/build/start")
     fun build(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/run/authored")
+    fun runAuthored(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/run/destinationOptions")
     fun destinationOptions(query: RunDestinationQuery): CompletableFuture<SargaReply<List<RunDestination>>>
 

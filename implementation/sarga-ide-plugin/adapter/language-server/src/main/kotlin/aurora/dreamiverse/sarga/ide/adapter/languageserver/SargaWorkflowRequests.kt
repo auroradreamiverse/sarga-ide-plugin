@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
@@ -179,6 +180,28 @@ internal class SargaWorkflowRequests(
                     workspaceFailure("run.item-selection", "Select an authored Run scope.")
                 } else {
                     clients.project.buildItemReview.review(request)
+                }
+            }
+        }
+
+    @JsonRequest("run/authored")
+    fun runAuthored(request: WorkflowRequest<AuthoredRunRequest>) =
+        operations.run(request.progressToken, workspace = request.input.target.workspace) {
+            val selection = request.input
+            target(selection.target) {
+                val review = selection.review
+                when (val current = clients.project.buildItemReview.review(review.query)) {
+                    is Result.Failure -> {
+                        current
+                    }
+
+                    is Result.Success -> {
+                        if (review.query.runScope == null || current.value != review) {
+                            workspaceFailure("run.item-stale", "The authored selection changed. Review it again.")
+                        } else {
+                            Result.success(clients.execution.runAuthored(selection))
+                        }
+                    }
                 }
             }
         }

@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import type { ActionContextResult, ContextualActionCandidate, SourceSpan } from "./ActionContextProtocol";
 import type { ContextualActionHandler, ContextualActionInvocation } from "./VsCodeContextualActions";
 import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
-import { showAuthoredRunReview } from "./VsCodeAuthoredRunView";
+import { showAuthoredRunReview, type AuthoredRunOutcome } from "./VsCodeAuthoredRunView";
 import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import type { ArtefactView } from "./CreativeProtocol";
@@ -314,7 +314,17 @@ export class VsCodeRunDebugViews {
         return showAuthoredRunReview(this.views, query,
             selected => this.requests.read<BuildItemReview>("sarga/run/reviewItem", selected),
             binding => this.requests.read<BuildMeasurementSet>("sarga/project/measurements", binding.query),
-            invoke);
+            (review, scope) => review.publicRun ? this.startAuthoredRun(review, scope) : invoke(review));
+    }
+
+    private async startAuthoredRun(review: BuildItemReview, refreshScope?: string): Promise<AuthoredRunOutcome | undefined> {
+        const { target } = review.query;
+        const detail = `${review.item.selector}\n${review.source.uri}\n${cacheSummary(refreshScope)}`;
+        const grant = await reviewGrant(target.workspace, "run.authored", cacheApproval(review.fingerprint, refreshScope),
+            "Run the selected Sarga item?", detail);
+        if (!grant) return undefined;
+        return this.requests.run<AuthoredRunOutcome>("sarga/run/authored", { review, grant, refreshScope },
+            "Running the selected Sarga item");
     }
 
     async gameBuild(target: TargetRef, label: string, entry?: string): Promise<void> {

@@ -396,6 +396,24 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
             assert.equal(review.placement?.pipeline.selector, ":lotus-m1-ring");
             assert.match(review.placement?.source.contentDigest ?? "", /^[a-f0-9]{64}$/u);
             assert.deepEqual(review.measurements, [alternate]);
+            assert.equal(review.publicRun, false);
+            assert.equal(review.refreshScope, undefined);
+            const component = await requestWorkflow<BuildItemReview>(connection, "sarga/run/reviewItem", {
+                target: owner.ref, itemId: "operation::band", measurements: [], runScope: {},
+            }, ignoreDiagnostics);
+            assert.equal(component.publicRun, true);
+            assert.equal(component.refreshScope, pathToFileURL(root + "/").href);
+            const warm = { workspace: snapshot.workspace, action: "run.authored", trusted: true,
+                selectionFingerprint: component.fingerprint, confirmation: "Approved Warm authored Band run." };
+            await assert.rejects(operation("sarga/run/authored", {
+                review: component, grant: warm, refreshScope: component.refreshScope,
+            }), /run\.unapproved/u);
+            const differentProject = pathToFileURL(dirname(root) + "/").href;
+            const forged = { ...warm, selectionFingerprint: createHash("sha256")
+                .update([component.fingerprint, "cold", differentProject].join("\u0000")).digest("hex") };
+            await assert.rejects(operation("sarga/run/authored", {
+                review: component, grant: forged, refreshScope: differentProject,
+            }), /run\.refresh-scope/u);
             assert.equal(review.diagnostics[0]?.code, "build.measurement-override-unavailable");
             await assert.rejects(requestWorkflow(connection, "sarga/run/reviewItem", {
                 ...runReview, runScope: { pipelineId: pipeline.id, stageId: "assembly" },
@@ -477,7 +495,9 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
             const run = await until(() => webviewTabs().find(panel => panel.label === "Sarga Run" &&
                 panel.evaluate('document.querySelector("h1")?.textContent === "Run"')), "scoped Run review");
             assert.match(String(run.evaluate('document.body.textContent')), /lotus-m1-ring › band/u);
-            assert.match(String(run.evaluate('document.querySelector("label small").textContent')), /alternate-band/u);
+            assert.match(String(run.evaluate('document.body.textContent')), /alternate-band/u);
+            assert.equal(run.evaluate('document.querySelector("select[data-cache]").value'), "warm");
+            assert.equal(run.evaluate('document.querySelector("select[data-cache]").disabled'), true);
             assert.equal(run.evaluate('document.querySelector("button[data-action=run]").disabled'), true);
             run.evaluate(`(() => {
                 const variants = document.querySelector("select[data-input]");
