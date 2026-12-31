@@ -158,6 +158,9 @@ async function fileStat(uri: URI) {
     }
 }
 
+const userSettings = new Map<string, unknown>();
+export const ConfigurationTarget = { Global: 1 } as const;
+
 export const workspace = {
     isTrusted: true,
     onDidGrantWorkspaceTrust: (_listener: () => void) => ({ dispose() {} }),
@@ -170,7 +173,14 @@ export const workspace = {
             return !isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`);
         }).sort((left, right) => right.uri.fsPath.length - left.uri.fsPath.length)[0];
     },
-    getConfiguration: () => ({ get: (_name: string, fallback?: unknown) => fallback, inspect: () => undefined }),
+    getConfiguration: (section: string) => ({
+        get: (name: string, fallback?: unknown) => userSettings.get(section + "." + name) ?? fallback,
+        inspect: (name: string) => ({ globalValue: userSettings.get(section + "." + name) }),
+        update: async (name: string, value: unknown, target: number) => {
+            if (target !== 1) throw new Error("The fixture only writes user settings.");
+            userSettings.set(section + "." + name, value);
+        },
+    }),
     registerTextDocumentContentProvider: (scheme: string, provider: Parameters<typeof providers.set>[1]) => register(providers, scheme, provider),
     onDidOpenTextDocument: opened.event,
     onDidCloseTextDocument: closed.event,
@@ -368,6 +378,7 @@ export const commands = {
 };
 
 export function resetEditor(folder: URI): void {
+    userSettings.clear();
     root = folder;
     folders = [folder];
     resetPrompts();

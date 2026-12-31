@@ -140,6 +140,45 @@ test("uses one Settings editor for the current project and global defaults", asy
     } finally { views.dispose(); }
 });
 
+test("validates and reads back the user Java home without writing project settings", async () => {
+    const { VsCodeSettings } = require("../src/VsCodeSettings") as typeof import("../src/VsCodeSettings");
+    const { ReadOnlyViews } = require("../src/ReadOnlyViews") as typeof import("../src/ReadOnlyViews");
+    const { assertWebview } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const settingsDirectory = await mkdtemp(join(tmpdir(), "sarga-settings-"));
+    await mkdir(join(settingsDirectory, "bin"));
+    await writeFile(join(settingsDirectory, "bin", "java"), "", { mode: 0o755 });
+    await writeFile(join(settingsDirectory, "release"), 'JAVA_VERSION="21.0.9"\n');
+    const config = editor.workspace.getConfiguration("sarga");
+    const views = new ReadOnlyViews();
+    const settings = new VsCodeSettings(views, { read: async () => assert.fail("Global settings must not query a project.") });
+    const set = (path: string) => assertWebview(local, "Sarga Settings", `(() => {
+        document.querySelector("#java-home").value = ${JSON.stringify(path)};
+        document.querySelector("#java-settings").requestSubmit();
+        return true;
+    })()`);
+    const status = (text: string) => assertWebview(local, "Sarga Settings",
+        `document.querySelector("#java-home-status").textContent.includes(${JSON.stringify(text)})`);
+    try {
+        settings.open(undefined);
+        await set("relative/path");
+        await status("Enter an absolute JDK home path.");
+        assert.equal(config.inspect("javaHome").globalValue, undefined);
+        await assertWebview(local, "Sarga Settings", 'document.querySelector("#java-home").value === "relative/path"');
+        await set(settingsDirectory);
+        await status("Saved for Global Defaults.");
+        assert.equal(config.inspect("javaHome").globalValue, settingsDirectory);
+        await assertWebview(local, "Sarga Settings",
+            `document.querySelector("#java-home").value === ${JSON.stringify(settingsDirectory)}`);
+        await set("");
+        await status("Saved for Global Defaults.");
+        assert.equal(config.inspect("javaHome").globalValue, undefined);
+    } finally {
+        views.dispose();
+        await config.update("javaHome", undefined, editor.ConfigurationTarget.Global);
+        await rm(settingsDirectory, { recursive: true, force: true });
+    }
+});
+
 test("exposes Run through scoped project actions after removing the legacy launchers", () => {
     const manifest = require("../../package.json") as {
         contributes: { commands: readonly { command: string }[]; menus: Record<string, readonly { command: string }[]> };

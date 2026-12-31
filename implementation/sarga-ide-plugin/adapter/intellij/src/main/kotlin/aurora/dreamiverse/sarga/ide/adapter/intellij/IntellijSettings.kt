@@ -145,6 +145,7 @@ private class SettingsView(
             heading.text = "Global Defaults"
             field("Java home", System.getProperty("java.home"), "IDE runtime")
             field("Editor runtime", "Java ${System.getProperty("java.version")}", "IntelliJ IDEA")
+            settings.add(JBLabel("Shared SDK, tool and Gradle defaults are read-only with this Sarga SDK."))
         } else {
             val current = project
             heading.text = current?.workspace?.id ?: "Project"
@@ -196,7 +197,7 @@ private class SettingsView(
         }
         if (selected == null) settings.add(JBLabel("No declarations in this scope."))
         selected?.fields?.forEach { field(it.label, it.values.ifEmpty { listOf("Unavailable") }, it.source) }
-        current.reason?.let { settings.add(JBLabel(it)) }
+        settings.add(JBLabel(current.reason ?: "Project settings are read-only with this Sarga SDK."))
     }
 
     private fun field(

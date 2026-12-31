@@ -1,8 +1,11 @@
+import { constants } from "node:fs";
+import { access, readFile } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
 import type { ProjectSnapshot, WorkspaceRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
-import { isDeepStrictEqual } from "node:util";
 
 interface SettingsField {
     readonly label: string;
@@ -37,6 +40,11 @@ export class VsCodeSettings {
     private page = 0;
     private record?: string;
     private request = 0;
+    private javaHome = "";
+    private javaDraft = "";
+    private javaProblem = "";
+    private saved = "";
+    private applying = false;
     private scope: "project" | "global" = "project";
 
     constructor(private readonly views: ReadOnlyViews, private readonly requests: Pick<SargaRequests, "read">) {}
@@ -48,6 +56,10 @@ export class VsCodeSettings {
             return;
         }
         this.project = project;
+        this.javaHome = this.currentJavaHome();
+        this.javaDraft = this.javaHome;
+        this.javaProblem = "";
+        this.saved = "";
         this.scope = project ? "project" : "global";
         const panel = this.views.presentationPanel(title, this.content(), [], true, action => this.interact(action), recordSelection);
         this.panel = panel;
@@ -73,6 +85,18 @@ export class VsCodeSettings {
     }
 
     private interact(action: string): void {
+        if (action === "apply-java") {
+            void this.applyJavaHome();
+            return;
+        }
+        if (action.startsWith("java-draft:")) {
+            this.javaDraft = action.slice("java-draft:".length);
+            return;
+        }
+        if (action === "browse-java") {
+            void this.browseJavaHome();
+            return;
+        }
         if (action === "project" || action === "global") {
             this.scope = action;
         } else if (action.startsWith("page:")) {
@@ -87,6 +111,66 @@ export class VsCodeSettings {
             this.record = selected.id;
         }
         this.render();
+    }
+
+    private currentJavaHome(): string {
+        return vscode.workspace.getConfiguration("sarga").inspect<string>("javaHome")?.globalValue?.trim() ?? "";
+    }
+
+    private async browseJavaHome(): Promise<void> {
+        const panel = this.panel;
+        if (this.scope !== "global" || !vscode.workspace.isTrusted) return;
+        const chosen = await vscode.window.showOpenDialog({
+            canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: "Select JDK",
+        });
+        if (!panel || this.panel !== panel || !chosen?.[0]) return;
+        this.javaDraft = chosen[0].fsPath;
+        this.javaProblem = "";
+        this.render();
+    }
+
+    private async applyJavaHome(): Promise<void> {
+        if (this.scope !== "global" || !vscode.workspace.isTrusted || this.applying) return;
+        const panel = this.panel;
+        const draft = this.javaDraft.trim();
+        this.applying = true;
+        this.javaProblem = "";
+        this.saved = "";
+        this.render();
+        try {
+            await validateJavaHome(draft);
+            if (!panel || this.panel !== panel) return;
+            if (this.currentJavaHome() !== this.javaHome) {
+                this.javaHome = this.currentJavaHome();
+                throw new Error("Java home changed elsewhere. Review its current value before applying again.");
+            }
+            const configuration = vscode.workspace.getConfiguration("sarga");
+            await configuration.update("javaHome", draft || undefined, vscode.ConfigurationTarget.Global);
+            this.javaHome = this.currentJavaHome();
+            if (this.javaHome !== draft) throw new Error("VS Code did not confirm the requested Java home.");
+            this.javaDraft = this.javaHome;
+            this.saved = "Saved for Global Defaults. Reload Window to apply it to the language server.";
+        } catch (failure) {
+            this.javaProblem = failure instanceof Error ? failure.message : String(failure);
+        } finally {
+            this.applying = false;
+            if (this.panel === panel) this.render();
+        }
+    }
+
+    private globalForm(): string {
+        const trusted = vscode.workspace.isTrusted;
+        const locked = !trusted || this.applying ? " disabled" : "";
+        return `<form id="java-settings" class="setting">
+<label for="java-home">Java home</label>
+<div class="scope-buttons"><input id="java-home" type="text" value="${escapeHtml(this.javaDraft)}"
+placeholder="Auto-detected" aria-describedby="java-home-status"${locked}>
+<button type="button" data-action="browse-java"${locked}>Browse</button></div>
+<small>Effective value · ${escapeHtml(this.javaHome || "Auto-detected")} · ${this.javaHome ? "User setting" : "Editor default"}</small>
+<p id="java-home-status" role="status">${escapeHtml(this.javaProblem || this.saved || (!trusted ? "Trust the workspace to edit the editor runtime." : ""))}</p>
+<div><button type="submit"${locked}>Apply</button></div></form>
+${setting("Editor runtime", `Node.js ${process.versions.node}`, "VS Code extension host")}
+<p>Shared SDK, tool and Gradle defaults are read-only with this Sarga SDK.</p>`;
     }
 
     private async readCurrentProject(): Promise<void> {
@@ -129,14 +213,10 @@ ${page.reason ? `<p role="status">${escapeHtml(page.reason)}</p>` : ""}`;
     private content(): string {
         const project = this.project;
         const projectScope = this.scope === "project";
-        const javaHome = vscode.workspace.getConfiguration("sarga").inspect<string>("javaHome")?.globalValue?.trim();
         const fields = projectScope ? project ? [
             setting("Source syntax", project.dialect === "JAVA" ? "Java" : "Kotlin", "Project declaration"),
             setting("Active SDK", project.active?.sdk ?? "Default SDK", project.active ? "Project target" : "Sarga default"),
-        ].join("") : "<p>Open a Sarga project to see its settings.</p>" : [
-            setting("Java home", javaHome || "Auto-detected", javaHome ? "User setting" : "Editor default"),
-            setting("Editor runtime", `Node.js ${process.versions.node}`, "VS Code extension host"),
-        ].join("");
+        ].join("") : "<p>Open a Sarga project to see its settings.</p>" : this.globalForm();
         const button = (scope: "project" | "global", label: string) =>
             `<button data-action="${scope}" aria-pressed="${this.scope === scope}">${label}</button>`;
         return `<style>
@@ -149,13 +229,38 @@ ${page.reason ? `<p role="status">${escapeHtml(page.reason)}</p>` : ""}`;
 </style><main><h1>${title}</h1>
 <nav class="scope-buttons" aria-label="Settings scope">${button("project", "Project")}${button("global", "Global Defaults")}</nav>
 <h2>${projectScope ? escapeHtml(project?.workspace.id ?? "Project") : "Global Defaults"}</h2>
-<section class="settings-fields">${projectScope ? this.projectForm(fields) : fields}</section></main>`;
+<section class="settings-fields">${projectScope ? this.projectForm(fields) : fields}</section>
+${projectScope && project ? '<p>Project settings are read-only with this Sarga SDK.</p>' : ""}</main>`;
     }
 }
 
 const recordSelection = `document.addEventListener("change", event => {
     if (event.target.matches("[data-settings-record]")) host.postMessage({ action: "record:" + event.target.value });
+});
+document.addEventListener("input", event => {
+    if (event.target.id === "java-home") host.postMessage({ action: "java-draft:" + event.target.value });
+});
+document.addEventListener("submit", event => {
+    if (event.target.id !== "java-settings") return;
+    event.preventDefault();
+    host.postMessage({ action: "java-draft:" + document.getElementById("java-home").value });
+    host.postMessage({ action: "apply-java" });
 });`;
+
+async function validateJavaHome(home: string): Promise<void> {
+    if (!home) return;
+    if (!isAbsolute(home)) throw new Error("Enter an absolute JDK home path.");
+    const executable = join(home, "bin", process.platform === "win32" ? "java.exe" : "java");
+    let release: string;
+    try {
+        await access(executable, constants.X_OK);
+        release = await readFile(join(home, "release"), "utf8");
+    } catch {
+        throw new Error("Select an installed JDK with a Java launcher and release metadata.");
+    }
+    const version = /^JAVA_VERSION="(\d+)/mu.exec(release);
+    if (!version || Number(version[1]) < 21) throw new Error("Select JDK 21 or later.");
+}
 
 function setting(label: string, value: string | readonly string[], source: string): string {
     const values = typeof value === "string" ? [value] : value;
