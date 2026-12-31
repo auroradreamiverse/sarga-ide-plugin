@@ -51,6 +51,15 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
 
     fun testSelectedProjectHasOneStoryboardSectionAcrossAStandaloneTransition() =
         withInventory { fixture ->
+            val empty =
+                fixture
+                    .awaitProject()
+                    .children()
+                    .toList()
+                    .filterIsInstance<DefaultMutableTreeNode>()
+                    .single { it.toString() == "Storyboards" }
+            fixture.tree.expandPath(TreePath(empty.path))
+            await { empty.firstChild.toString() == "No storyboards in this project." }
             val workspace = fixture.target.workspace
             val presentation = PresentationWorkspaceSnapshot(workspace, null, null, null, emptyList())
             val hybrid = fixture.snapshot.copy(presentation = presentation)

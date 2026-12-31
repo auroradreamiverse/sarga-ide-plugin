@@ -121,12 +121,13 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
                 if (item.collapsibleState === vscode.TreeItemCollapsibleState.None) return;
                 const request = ++this.requestId;
                 this.requests.set(event.id, request);
-                const children = await this.tree.getChildren(item);
-                if (this.item(event.revision, event.id) === item && this.requests.get(event.id) === request) {
+                const publish = (children: ProjectTreeItem[]) => {
+                    if (this.item(event.revision, event.id) !== item || this.requests.get(event.id) !== request) return;
                     this.discardChildren(event.id);
                     const rows = this.describe(children, event.id);
                     this.post({ type: "children", revision: event.revision, id: event.id, rows });
-                }
+                };
+                publish(await this.tree.getChildren(item, publish));
             } else if (item.command) {
                 try {
                     await vscode.commands.executeCommand(item.command.command, ...item.command.arguments ?? []);

@@ -28,7 +28,8 @@ export interface ProjectTreeSelection {
 }
 
 interface ProjectOutputs {
-    storyboards(workspace: WorkspaceRef, token: vscode.CancellationToken): Promise<readonly StoryboardView[]>;
+    storyboards(workspace: WorkspaceRef, token: vscode.CancellationToken,
+        showPage?: (boards: readonly StoryboardView[]) => void): Promise<readonly StoryboardView[]>;
     openBoard(ref: PresentationBoardRef): Promise<void>;
 }
 
@@ -255,7 +256,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         this.revealModuleWhenPresent(root);
     }
 
-    async getChildren(item?: ProjectTreeItem): Promise<ProjectTreeItem[]> {
+    async getChildren(item?: ProjectTreeItem, showPage?: (items: ProjectTreeItem[]) => void): Promise<ProjectTreeItem[]> {
         if (!item) {
             const selected = this.selectedRoot && this.projects.get(this.selectedRoot);
             return selected ? [selected.item] : [];
@@ -272,7 +273,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                 const games = project && this.gameTargets(project);
                 const modules = project && this.moduleIds(project).size
                     ? this.projectSection(item, "projectModules", "Modules", "folder-library") : undefined;
-                const storyboards = presentation ? this.projectSection(item, "projectStoryboards", "Storyboards", "preview") : undefined;
+                const storyboards = presentation || project ? this.projectSection(item, "projectStoryboards", "Storyboards", "preview") : undefined;
                 const entries = [pipelines, games, modules, storyboards].filter((entry): entry is ProjectTreeItem => !!entry).concat(problems);
                 return entries.length ? entries : [this.notice(item, "No declared modules or targets")];
             }
@@ -295,9 +296,19 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                         .map(child => this.buildNode(item, project, child.item, items, parents, child.placement)),
                 ];
             }
-            case "projectStoryboards":
-                return presentation ? this.projectContents(item, async token =>
-                    this.storyboardTree(item, await this.outputs.storyboards(presentation.workspace, token))) : [];
+            case "projectStoryboards": {
+                const empty = "No storyboards in this project.";
+                if (!presentation) {
+                    const problem = change.diagnostics.find(diagnostic => diagnostic.code.startsWith("PRESENTATION_"));
+                    return [this.notice(item, problem?.message ?? empty, problem?.code)];
+                }
+                return this.projectContents(item, async token => this.storyboardTree(item,
+                    await this.outputs.storyboards(presentation.workspace, token, boards => {
+                        if (showPage && !token.isCancellationRequested) {
+                            showPage([...this.storyboardTree(item, boards), this.notice(item, "Loading storyboards…")]);
+                        }
+                    })), empty);
+            }
             case "storyboardBranch":
             case "gameTargets":
                 return item.children;
@@ -597,14 +608,14 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     }
 
     private async projectContents(item: ProjectTreeItem,
-        read: (token: vscode.CancellationToken) => Promise<ProjectTreeItem[]>): Promise<ProjectTreeItem[]> {
+        read: (token: vscode.CancellationToken) => Promise<ProjectTreeItem[]>, empty = "No items"): Promise<ProjectTreeItem[]> {
         const cancellation = new vscode.CancellationTokenSource();
         this.reads.get(item)?.cancel();
         this.reads.set(item, cancellation);
         try {
             const entries = await read(cancellation.token);
             if (cancellation.token.isCancellationRequested) return [];
-            return entries.length ? entries : [this.notice(item, "No items")];
+            return entries.length ? entries : [this.notice(item, empty)];
         } catch (failure) {
             return cancellation.token.isCancellationRequested ? [] :
                 [this.notice(item, failure instanceof Error ? failure.message : String(failure))];

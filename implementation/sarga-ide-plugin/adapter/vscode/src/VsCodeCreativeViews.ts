@@ -73,8 +73,12 @@ export class VsCodeCreativeViews {
         ];
     }
 
-    async workspaceStoryboards(workspace: WorkspaceRef, token: vscode.CancellationToken): Promise<readonly StoryboardView[]> {
-        return this.presentation.catalogue(workspace, token);
+    async workspaceStoryboards(workspace: WorkspaceRef, token: vscode.CancellationToken,
+        showPage?: (boards: readonly StoryboardView[]) => void): Promise<readonly StoryboardView[]> {
+        return this.presentation.catalogue(workspace, token, (boards, more) => {
+            if (more) showPage?.(boards);
+            return !token.isCancellationRequested;
+        });
     }
 
     async openProjectBoard(ref: PresentationBoardRef): Promise<void> {

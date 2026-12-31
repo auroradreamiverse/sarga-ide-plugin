@@ -359,8 +359,11 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
                 assert.deepEqual(input, { board: fixture.exact, entryId: undefined, playback: true });
                 return { viewUri: player, board: fixture.exact };
             case "sarga/storyboards/project":
+                if ((input as { cursor?: string }).cursor === "second") {
+                    return { revision: "gallery-3", items: [] };
+                }
                 assert.deepEqual(input, { workspace: fixture.workspace, cursor: undefined });
-                return { revision: "gallery-3", items: [fixture.board] };
+                return { revision: "gallery-3", items: [fixture.board], next: "second" };
             case "sarga/storyboards/board":
                 assert.deepEqual(input, fixture.exact);
                 return { ...fixture.board, presentationPreviews: [{
@@ -389,7 +392,7 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     const projects = new VsCodeProjectActions(source, requests);
     const views = new VsCodeCreativeViews(projects, requests, fixture.views);
     const tree = new VsCodeProjectTree(source, inventory, {
-        storyboards: (workspace, token) => views.workspaceStoryboards(workspace, token),
+        storyboards: (workspace, token, showPage) => views.workspaceStoryboards(workspace, token, showPage),
         openBoard: ref => views.openProjectBoard(ref),
     });
     const handlers = new Map(views.contextualHandlers(async () => assert.fail("unexpected native view")));
@@ -402,7 +405,9 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         const [gallery] = await tree.getChildren(studio);
         assert.equal(gallery.label, "Storyboards");
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
-        const [kind] = await tree.getChildren(gallery);
+        const pages: string[][] = [];
+        const [kind] = await tree.getChildren(gallery, rows => pages.push(rows.map(row => String(row.label))));
+        assert.deepEqual(pages, [[String(kind.label), "Loading storyboards…"]]);
         const [board] = await tree.getChildren(kind);
         assert.ok(board.command);
         await commands.executeCommand(board.command.command, ...board.command.arguments ?? []);
@@ -416,6 +421,12 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         const hybridItems = await tree.getChildren(hybrid);
         assert.equal(hybridItems.filter(item => item.label === "Storyboards").length, 1);
         assert.equal(hybridItems.some(item => item.label === "View Storyboards"), false);
+        changes.fire({ ...owner, project: { ...sdk, active: sdkTarget, presentation: undefined } });
+        const [emptyProject] = await tree.getChildren();
+        const emptyGallery = (await tree.getChildren(emptyProject)).find(item => item.label === "Storyboards");
+        assert.ok(emptyGallery);
+        assert.deepEqual((await tree.getChildren(emptyGallery)).map(item => item.label), ["No storyboards in this project."]);
+        changes.fire(owner);
 
         const openSource = commands.executeCommand("sarga.openStoryboardSource", URI.parse(fixture.board.board.uri));
         await chooseQuickPickItem(port, fixture.board.title, "Sarga SDK receipt");

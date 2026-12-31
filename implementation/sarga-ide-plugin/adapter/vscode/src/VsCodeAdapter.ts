@@ -51,7 +51,7 @@ export class VsCodeAdapter {
         const resultActions = this.buildResultActions(requests);
         this.execution = new VsCodeRunDebugViews(context, requests, this.output, this.views, undefined, resultActions);
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests), {
-            storyboards: (workspace, token) => this.creative.workspaceStoryboards(workspace, token),
+            storyboards: (workspace, token, showPage) => this.creative.workspaceStoryboards(workspace, token, showPage),
             openBoard: ref => this.creative.openProjectBoard(ref),
         });
         this.newProject = new VsCodeScaffoldProjectForm(requests, context.extensionUri, destination => this.tree.selectWhenDiscovered(destination));

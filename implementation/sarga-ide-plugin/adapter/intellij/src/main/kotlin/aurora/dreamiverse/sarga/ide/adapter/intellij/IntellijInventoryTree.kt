@@ -185,8 +185,9 @@ internal class IntellijInventoryTree(
                 }
             },
         )
-        adapter.snapshots().forEach { snapshot -> addProject(snapshot) }
-        adapter.presentationSnapshots().filter { it.workspace.root !in projects }.forEach(::addPresentation)
+        val presentation = adapter.presentationSnapshots().associateBy { it.workspace.root }
+        adapter.snapshots().forEach { snapshot -> addProject(snapshot, presentation[snapshot.workspace.root]) }
+        presentation.values.filter { it.workspace.root !in projects }.forEach(::addPresentation)
         refreshPicker()
     }
 
@@ -194,11 +195,17 @@ internal class IntellijInventoryTree(
         val snapshot = adapter.snapshots().firstOrNull { it.workspace.root == uri }
         val presentation = adapter.presentationSnapshots().firstOrNull { it.workspace.root == uri }
         val previous = projects[uri]
-        if (snapshot != null && previous?.selection()?.project == snapshot ||
-            snapshot == null && previous?.userObject.let { it is PresentationInventory && it.snapshot == presentation }
-        ) {
-            return
-        }
+        val previousSection =
+            previous
+                ?.children()
+                ?.toList()
+                ?.filterIsInstance<DefaultMutableTreeNode>()
+                ?.firstNotNullOfOrNull { it.userObject as? OutputSection.Storyboards }
+        val sameProject = snapshot != null && previous?.selection()?.project == snapshot
+        val sameCatalogue = previousSection?.catalogue == presentation?.workspace
+        val standalone = previous?.userObject as? PresentationInventory
+        val sameStandalone = snapshot == null && standalone != null && standalone.snapshot == presentation
+        if ((sameProject && sameCatalogue) || sameStandalone) return
         val state = TreeState.createOn(tree)
         if (previous != null) {
             val nodes = previous.depthFirstEnumeration()
@@ -210,7 +217,7 @@ internal class IntellijInventoryTree(
             projects.remove(uri)
         }
         if (snapshot != null) {
-            addProject(snapshot)
+            addProject(snapshot, presentation)
         } else if (presentation != null) {
             addPresentation(presentation)
         }
@@ -219,12 +226,15 @@ internal class IntellijInventoryTree(
         revealCreatedModule(tree, (picker.selectedItem as? ProjectChoice)?.root, createdModules)
     }
 
-    private fun addProject(snapshot: ProjectSnapshot) {
+    private fun addProject(
+        snapshot: ProjectSnapshot,
+        presentation: PresentationWorkspaceSnapshot?,
+    ) {
         val key = snapshot.workspace.root
         val title = "${snapshot.workspace.id} · ${snapshot.dialect.id}"
         val project = DefaultMutableTreeNode(IntellijInventoryNode(title, snapshot))
         project.add(outputSection(OutputSection.Pipelines(snapshot)))
-        snapshot.presentation?.let { project.add(outputSection(OutputSection.Storyboards(it.workspace))) }
+        project.add(outputSection(OutputSection.Storyboards(snapshot.workspace, presentation?.workspace)))
         val gameTargets = snapshot.targets.filter { it.gameTarget != null }
         if (gameTargets.isNotEmpty()) {
             val games = DefaultMutableTreeNode("Game Targets")
@@ -254,7 +264,7 @@ internal class IntellijInventoryTree(
     private fun addPresentation(snapshot: PresentationWorkspaceSnapshot) {
         val key = snapshot.workspace.root
         val project = DefaultMutableTreeNode(PresentationInventory(snapshot))
-        project.add(outputSection(OutputSection.Storyboards(snapshot.workspace)))
+        project.add(outputSection(OutputSection.Storyboards(snapshot.workspace, snapshot.workspace)))
         projects[key] = project
     }
 
@@ -351,7 +361,18 @@ internal class IntellijInventoryTree(
                                 }
 
                                 is OutputSection.Storyboards -> {
-                                    storyboardNodes(project.service<IntellijPresentationGallery>().catalogue(section.workspace))
+                                    val catalogue = section.catalogue ?: return@withContext emptyList()
+                                    val gallery = project.service<IntellijPresentationGallery>()
+                                    val boards =
+                                        gallery.catalogue(catalogue) { page, more ->
+                                            if (more) {
+                                                val nodes = storyboardNodes(page) + "Loading storyboards…"
+                                                withContext(Dispatchers.EDT) {
+                                                    if (node.root === model.root) replaceChildren(node, nodes)
+                                                }
+                                            }
+                                        }
+                                    storyboardNodes(boards)
                                 }
                             }
                         }
@@ -367,7 +388,8 @@ internal class IntellijInventoryTree(
                 loading.remove(node)
                 if (node.root !== model.root) return@launch
                 loaded.add(node)
-                replaceChildren(node, entries.ifEmpty { listOf("No items") })
+                val empty = if (section is OutputSection.Storyboards) "No storyboards in this project." else "No items"
+                replaceChildren(node, entries.ifEmpty { listOf(empty) })
             }
     }
 
@@ -600,6 +622,7 @@ private sealed class OutputSection(
 
     class Storyboards(
         workspace: WorkspaceRef,
+        val catalogue: WorkspaceRef?,
     ) : OutputSection(workspace, "Storyboards")
 
     override fun toString(): String = title
