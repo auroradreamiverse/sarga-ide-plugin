@@ -3,6 +3,8 @@ package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
@@ -23,6 +25,14 @@ class ScaffoldingService : ScaffoldingPort {
 
     override fun reviewProject(selection: ScaffoldProjectSelection): Result<ScaffoldProjectReview> =
         scaffoldResult("scaffold.review") { Result.success(ScaffoldProjectReviewer(catalogue).review(selection)) }
+
+    override fun reviewModule(
+        project: ProjectSnapshot,
+        selection: ScaffoldModuleSelection,
+    ): Result<ScaffoldModulePlan> =
+        scaffoldResult("scaffold.module-review") {
+            Result.success(ScaffoldModulePlanner(catalogue).prepare(project, selection).review)
+        }
 
     override fun moduleChoices(project: ProjectSnapshot): Result<ScaffoldModuleContext> =
         scaffoldResult("scaffold.module-choices") { Result.success(ScaffoldModuleChoices(catalogue).context(project)) }

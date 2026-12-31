@@ -391,8 +391,38 @@ export interface ScaffoldModuleContext {
     readonly workspace: WorkspaceRef;
     readonly dialect: SourceDialect;
     readonly catalogueRevision: string;
-    readonly parents: readonly { readonly id: string; readonly directory: string }[];
+    readonly declarationRevision: string;
+    readonly parents: readonly ScaffoldModuleParent[];
     readonly layouts: readonly { readonly id: string; readonly label: string }[];
+}
+
+export interface ScaffoldModuleParent {
+    readonly id: string;
+    readonly directory: string;
+}
+
+export interface ScaffoldModuleSelection {
+    readonly workspace: WorkspaceRef;
+    readonly catalogueRevision: string;
+    readonly declarationRevision: string;
+    readonly parent: ScaffoldModuleParent;
+    readonly layoutId: string;
+    readonly name: string;
+}
+
+interface ScaffoldModuleFingerprint {
+    readonly algorithm: string;
+    readonly digest: string;
+}
+
+export interface ScaffoldModulePlan {
+    readonly selection: ScaffoldModuleSelection;
+    readonly module: { readonly id: string; readonly directory: string; readonly targetId?: string; readonly targetKind?: string };
+    readonly destination: string;
+    readonly directories: readonly string[];
+    readonly files: readonly { readonly relativePath: string; readonly before?: ScaffoldModuleFingerprint;
+        readonly after: ScaffoldModuleFingerprint }[];
+    readonly revision: string;
 }
 
 export interface ScaffoldProjectCatalogue {

@@ -4,6 +4,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectModelPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectScaffoldingClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
@@ -28,6 +30,12 @@ internal class ProjectCreation(
     override fun moduleChoices(workspace: WorkspaceRef): Result<ScaffoldModuleContext> =
         when (val project = model.current(workspace)) {
             is Result.Success -> scaffold.moduleChoices(project.value)
+            is Result.Failure -> project
+        }
+
+    override fun reviewModule(selection: ScaffoldModuleSelection): Result<ScaffoldModulePlan> =
+        when (val project = model.current(selection.workspace)) {
+            is Result.Success -> scaffold.reviewModule(project.value, selection)
             is Result.Failure -> project
         }
 }

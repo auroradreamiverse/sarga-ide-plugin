@@ -13,4 +13,10 @@ interface ScaffoldingPort {
 
     /** Resolves module choices from the selected project and its existing declarations. */
     fun moduleChoices(project: ProjectSnapshot): Result<ScaffoldModuleContext>
+
+    /** Resolves exact module files without writing to the workspace. */
+    fun reviewModule(
+        project: ProjectSnapshot,
+        selection: ScaffoldModuleSelection,
+    ): Result<ScaffoldModulePlan>
 }

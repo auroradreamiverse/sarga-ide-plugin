@@ -199,6 +199,8 @@ test("opens New Module on the selected project and preserves its declared parent
     });
     await writeFile(join(chosen, "sarga.project.json"), declaration);
     await writeFile(join(chosen, "gradle.properties"), "sarga.dialect=java\n");
+    const settings = 'rootProject.name = "Beacon"\ninclude(":worlds:course")\n';
+    await writeFile(join(chosen, "settings.gradle.kts"), settings);
     await writeFile(join(chosen, "sarga.ide.yaml"), "schemaVersion: 1\nprojectType: game\nlayout: game\nlayoutRevision: 1\n");
     registerEditorHost();
     const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
@@ -247,9 +249,26 @@ test("opens New Module on the selected project and preserves its declared parent
             picker.dispatchEvent(new Event("change"));
         })()`);
         assert.equal(form.evaluate(`document.querySelector("#module-destination").value`), "worlds/course/gameplay");
+        form.evaluate(`document.querySelector("#review-files").click()`);
+        await until(() => form.evaluate(`!document.querySelector("#module-review").hidden`) ? true : undefined, "module file review");
+        assert.equal(form.evaluate(`document.querySelector("#review-gradle-path").textContent`), ":worlds:course:gameplay");
+        assert.ok(String(form.evaluate(`document.querySelector("#module-changes").textContent`)).includes("worlds/course/gameplay/build.gradle.kts"));
+        assert.match(String(form.evaluate(`Array.from(document.querySelectorAll("#module-changes tr"))
+            .find(row => row.textContent.includes("sarga.project.json")).title`)), /Before sha256 [a-f0-9]{64}\s+After sha256 [a-f0-9]{64}/u);
+        form.evaluate(`document.querySelector("#review-back").click()`);
+        await mkdir(join(parent, "occupied"));
+        form.evaluate(`(() => {
+            const input = document.querySelector("#module-name");
+            input.value = "occupied";
+            input.dispatchEvent(new Event("input"));
+            document.querySelector("#review-files").click();
+        })()`);
+        await until(() => form.evaluate(`document.querySelector("#module-error").textContent.includes("already exists")`)
+            ? true : undefined, "occupied module destination is reported on Details");
         form.evaluate(`document.querySelector("#cancel").click()`);
         await until(() => !webviewTabs().some(panel => panel.label === "New Sarga Module") ? true : undefined, "module form closes");
         assert.equal(await readFile(join(chosen, "sarga.project.json"), "utf8"), declaration);
+        assert.equal(await readFile(join(chosen, "settings.gradle.kts"), "utf8"), settings);
         await assert.rejects(access(join(parent, "gameplay")), { code: "ENOENT" });
     } finally {
         await plugin.deactivate();

@@ -4,7 +4,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleParent
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -12,51 +14,59 @@ import java.nio.file.Path
 internal class ScaffoldModuleChoices(
     private val catalogue: ScaffoldCatalogue,
 ) {
-    fun context(project: ProjectSnapshot): ScaffoldModuleContext {
+    fun context(project: ProjectSnapshot): ScaffoldModuleContext = inspect(project).context
+
+    fun inspect(project: ProjectSnapshot): ScaffoldModuleProject {
         val root = Path.of(project.workspace.root).toRealPath()
-        val policy = root.resolve("sarga.ide.yaml")
-        val own = readLayout(policy)
-        val type = own?.let { catalogue.resolve(it.first, it.second) }
+        val policy = scaffoldInput(root.resolve("sarga.ide.yaml"), MAX_METADATA_BYTES)
+        val type = policy?.let(::readLayout)
+        val declaration = scaffoldInput(root.resolve("sarga.project.json"), MAX_DECLARATION_BYTES)
+        val graph = declaration?.let { moduleJson.readTree(it) }
         val candidates = catalogue.projectTypes()
         val dialect = project.dialect.id
         val shared = candidates.sharedModuleLayouts.filter { dialect in it.dialects }
-        val sharedOptions = shared.map { ScaffoldModuleOption(it.id, it.label) }
-        val ownOptions =
+        val own =
             type
+                ?.takeIf { dialect in it.dialects }
                 ?.moduleLayouts
                 .orEmpty()
-                .filter { it.registerGradleModule && type != null && dialect in type.dialects }
-                .map { definition -> ScaffoldModuleOption(definition.id, definition.label) }
-        val parents = declaredParents(root, project)
-        val options = sharedOptions + ownOptions
-        require(options.distinctBy(ScaffoldModuleOption::id).size == options.size) {
-            "The module catalogue contains duplicate layout IDs."
-        }
-        return ScaffoldModuleContext(project.workspace, project.dialect, candidates.revision, parents, options)
+                .filter { it.registerGradleModule }
+        val layouts =
+            shared.associate {
+                it.id to
+                    catalogue.sharedLayout(it.id).moduleLayouts.single { module -> module.registerGradleModule }
+            }
+        val definitions = layouts + own.associateBy(ScaffoldModuleDefinition::id)
+        require(definitions.size == shared.size + own.size) { "The module catalogue contains duplicate layout IDs." }
+        val options =
+            shared.map { ScaffoldModuleOption(it.id, it.label) } + own.map { ScaffoldModuleOption(it.id, it.label) }
+        val parents = declaredParents(root, project, graph)
+        val revision =
+            reviewRevision(
+                policy?.let(::scaffoldDigest).orEmpty(),
+                declaration?.let(::scaffoldDigest).orEmpty(),
+                parents.toString(),
+                dialect,
+            )
+        val context =
+            ScaffoldModuleContext(project.workspace, project.dialect, candidates.revision, revision, parents, options)
+        return ScaffoldModuleProject(context, root, definitions, graph as? ObjectNode, declaration)
     }
 
-    private fun readLayout(path: Path): Pair<String, String>? {
-        if (Files.notExists(path, NOFOLLOW_LINKS)) return null
-        require(Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.size(path) <= MAX_METADATA_BYTES) {
-            "The IDE project settings must be a local YAML file."
-        }
-        val data = ScaffoldYaml.parse(path.fileName.toString(), Files.readAllBytes(path))
+    private fun readLayout(bytes: ByteArray): ScaffoldLayoutDefinition {
+        val data = ScaffoldYaml.parse("sarga.ide.yaml", bytes)
         require(data.revision("schemaVersion") == 1) { "Unsupported IDE project settings schema." }
         data.revision("layoutRevision")
-        return data.text("projectType") to data.text("layout")
+        return catalogue.resolve(data.text("projectType"), data.text("layout"))
     }
 
     private fun declaredParents(
         root: Path,
         project: ProjectSnapshot,
+        declaration: JsonNode?,
     ): List<ScaffoldModuleParent> {
-        val file = root.resolve("sarga.project.json")
         val paths =
-            if (Files.notExists(file, NOFOLLOW_LINKS)) {
-                project.declaredModules.mapValues { Path.of(it.value) }
-            } else {
-                readDeclaration(root, file)
-            }
+            declaration?.let { readDeclaration(root, it) } ?: project.declaredModules.mapValues { Path.of(it.value) }
         val candidates = paths + (":" to root)
         return candidates.toSortedMap().map { (id, path) ->
             require(id == ":" || MODULE_ID.matches(id)) { "Invalid declared Gradle module ID: '$id'." }
@@ -72,13 +82,9 @@ internal class ScaffoldModuleChoices(
 
     private fun readDeclaration(
         root: Path,
-        file: Path,
+        graph: JsonNode,
     ): Map<String, Path> {
-        require(Files.isRegularFile(file, NOFOLLOW_LINKS) && Files.size(file) <= MAX_DECLARATION_BYTES) {
-            "The Sarga project declaration must be a local JSON file."
-        }
-        val graph = Files.newInputStream(file).use { ObjectMapper().readTree(it) }
-        require(graph?.path("schemaVersion")?.intValue() == 1 && graph.path("projects").isArray) {
+        require(graph.isObject && graph.path("schemaVersion").intValue() == 1 && graph.path("projects").isArray) {
             "Unsupported Sarga project declaration schema."
         }
         val modules = graph.path("projects")
@@ -104,6 +110,30 @@ internal class ScaffoldModuleChoices(
     }
 }
 
+internal data class ScaffoldModuleProject(
+    val context: ScaffoldModuleContext,
+    val root: Path,
+    val definitions: Map<String, ScaffoldModuleDefinition>,
+    val declaration: ObjectNode?,
+    val originalDeclaration: ByteArray?,
+)
+
+internal fun scaffoldInput(
+    path: Path,
+    limit: Long,
+): ByteArray? {
+    if (Files.notExists(path, NOFOLLOW_LINKS)) return null
+    require(Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.size(path) <= limit) {
+        "Scaffolding needs a readable local file at ${path.fileName}."
+    }
+    return Files.newInputStream(path).use {
+        it.readNBytes(limit.toInt() + 1).also { bytes ->
+            require(bytes.size <= limit) { "The file ${path.fileName} is too large to review." }
+        }
+    }
+}
+
+internal val moduleJson = ObjectMapper()
 private const val MAX_METADATA_BYTES = 64 * 1024L
 private const val MAX_DECLARATION_BYTES = 4 * 1024 * 1024L
 private val MODULE_ID = Regex("(?::[A-Za-z0-9][A-Za-z0-9_-]*)+")

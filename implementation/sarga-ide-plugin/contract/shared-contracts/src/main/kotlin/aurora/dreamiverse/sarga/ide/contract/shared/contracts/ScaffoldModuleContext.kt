@@ -5,6 +5,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property workspace The current editor project which owns the module.
  * @property dialect Syntax inherited by every new module in this project.
  * @property catalogueRevision Bundled starter catalogue revision.
+ * @property declarationRevision Fingerprint of the metadata and declarations read for these choices.
  * @property parents The root and declared parent modules.
  * @property layouts Eligible plugin-owned module layouts.
  */
@@ -12,6 +13,7 @@ data class ScaffoldModuleContext(
     val workspace: WorkspaceRef,
     val dialect: SourceDialect,
     val catalogueRevision: String,
+    val declarationRevision: String,
     val parents: List<ScaffoldModuleParent>,
     val layouts: List<ScaffoldModuleOption>,
 )

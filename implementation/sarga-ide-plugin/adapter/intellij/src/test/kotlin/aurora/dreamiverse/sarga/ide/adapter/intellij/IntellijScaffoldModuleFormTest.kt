@@ -10,6 +10,7 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
+import com.intellij.ui.table.JBTable
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -54,6 +55,7 @@ internal class IntellijScaffoldModuleFormTest : IntellijSdkPlatformTestCase() {
             assertEquals(game.workspace, form.workspace)
             assertEquals(SourceDialect.JAVA, game.dialect)
             checkModuleFields(form)
+            reviewModuleFiles(form)
             button(form, "Cancel").doClick()
             await { file !in manager.openFiles }
             assertFalse(Files.exists(chosen.resolve("worlds/course/gameplay")))
@@ -94,9 +96,26 @@ internal class IntellijScaffoldModuleFormTest : IntellijSdkPlatformTestCase() {
         assertTrue(labels.any { it.text == "worlds/course/gameplay" })
     }
 
+    private fun reviewModuleFiles(form: IntellijScaffoldModuleForm) {
+        val actions = UIUtil.findComponentsOfType(form, JButton::class.java)
+        val review = actions.single { it.text == "Review Files" }
+        assertTrue(review.isEnabled)
+        review.doClick()
+        val path = "worlds/course/gameplay/build.gradle.kts"
+        val table = checkNotNull(UIUtil.findComponentOfType(form, JBTable::class.java))
+        await { (0 until table.rowCount).any { table.getValueAt(it, 1) == path } }
+        assertTrue((0 until table.rowCount).any { table.getValueAt(it, 1) == "sarga.project.json" })
+        assertTrue(UIUtil.findComponentsOfType(form, JBLabel::class.java).any { it.text == ":worlds:course:gameplay" })
+        button(form, "Back").doClick()
+    }
+
     private fun writeProject(root: Path): Path {
         Files.createDirectories(root.resolve("worlds/course"))
         Files.writeString(root.resolve("gradle.properties"), "sarga.dialect=java\n")
+        Files.writeString(
+            root.resolve("settings.gradle.kts"),
+            "rootProject.name = \"Fixture\"\ninclude(\":worlds:course\")\n",
+        )
         Files.writeString(
             root.resolve("sarga.project.json"),
             """

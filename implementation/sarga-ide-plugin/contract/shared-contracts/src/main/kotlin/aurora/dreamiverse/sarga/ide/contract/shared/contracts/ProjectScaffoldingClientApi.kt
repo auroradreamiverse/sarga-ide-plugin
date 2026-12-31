@@ -13,4 +13,7 @@ interface ProjectScaffoldingClientApi {
 
     /** Resolves module choices from the selected project and its existing declarations. */
     fun moduleChoices(workspace: WorkspaceRef): Result<ScaffoldModuleContext>
+
+    /** Resolves exact module files without writing to the workspace. */
+    fun reviewModule(selection: ScaffoldModuleSelection): Result<ScaffoldModulePlan>
 }

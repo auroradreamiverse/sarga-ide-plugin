@@ -191,7 +191,7 @@ internal class ScaffoldProjectPaths(
     private fun gradleId(path: String) = ":" + path.replace('/', ':')
 }
 
-private fun reviewRevision(vararg fields: String): String {
+internal fun reviewRevision(vararg fields: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
     for (field in fields) {
         digest.update(field.encodeToByteArray())

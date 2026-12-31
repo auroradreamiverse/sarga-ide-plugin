@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { relative, sep } from "node:path";
 import * as vscode from "vscode";
 import { escapeHtml } from "./ReadOnlyViews";
-import type { ScaffoldModuleContext, WorkspaceRef } from "./SargaProtocol";
+import type { ModuleFormRequest, ModuleFormUpdate } from "./ScaffoldModuleFormProtocol";
+import type { ScaffoldModuleContext, ScaffoldModulePlan, WorkspaceRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
 
 export class VsCodeScaffoldModuleForm implements vscode.Disposable {
@@ -42,15 +43,43 @@ export class VsCodeScaffoldModuleForm implements vscode.Disposable {
         const panel = vscode.window.createWebviewPanel("sarga.module.create", "New Sarga Module",
             vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [scripts], retainContextWhenHidden: true });
         this.forms.set(workspace.root, { workspace, panel });
-        const messages = panel.webview.onDidReceiveMessage((event: { readonly type: string }) => {
-            if (event.type === "cancel") panel.dispose();
-        });
+        this.bindReview(panel, context);
         panel.onDidDispose(() => {
-            messages.dispose();
             if (this.forms.get(workspace.root)?.panel === panel) this.forms.delete(workspace.root);
         });
         const script = panel.webview.asWebviewUri(vscode.Uri.joinPath(scripts, "scaffold-module-form.js"));
         panel.webview.html = moduleFormMarkup(context, label, script.toString());
+    }
+
+    private bindReview(panel: vscode.WebviewPanel, context: ScaffoldModuleContext): void {
+        let pending: vscode.CancellationTokenSource | undefined;
+        const send = (update: ModuleFormUpdate) => { void panel.webview.postMessage(update); };
+        const messages = panel.webview.onDidReceiveMessage(async (event: ModuleFormRequest) => {
+            pending?.cancel();
+            if (event.type === "cancel") { panel.dispose(); return; }
+            if (event.type !== "review") return;
+            const source = new vscode.CancellationTokenSource();
+            pending = source;
+            try {
+                const parent = context.parents.find(item => item.id === event.parentId);
+                if (!parent || !context.layouts.some(item => item.id === event.layoutId)) {
+                    throw new Error("Choose a parent and starter from the selected project.");
+                }
+                const plan = await this.requests.read<ScaffoldModulePlan>("sarga/project/reviewModule", {
+                    workspace: context.workspace, catalogueRevision: context.catalogueRevision, declarationRevision: context.declarationRevision,
+                    parent, name: event.name, layoutId: event.layoutId,
+                }, source.token);
+                if (!source.token.isCancellationRequested) send({ type: "plan", request: event.request, plan });
+            } catch (failure) {
+                if (!source.token.isCancellationRequested) {
+                    send({ type: "problem", request: event.request, message: failure instanceof Error ? failure.message : String(failure) });
+                }
+            } finally {
+                if (pending === source) pending = undefined;
+                source.dispose();
+            }
+        });
+        panel.onDidDispose(() => { pending?.cancel(); messages.dispose(); });
     }
 
     dispose(): void {
@@ -96,6 +125,12 @@ footer button { border: 1px solid transparent; border-radius: 4px; padding: 6px 
 #module-error { color: var(--vscode-errorForeground); }
 button:disabled { opacity: .55; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+nav button:not(:disabled) { cursor: pointer; }
+table { width: 100%; margin-top: 16px; border-collapse: collapse; }
+td, th { text-align: left; padding: 8px; border: 1px solid var(--vscode-panel-border); overflow-wrap: anywhere; }
+th { color: var(--vscode-descriptionForeground); background: var(--vscode-sideBar-background); }
+#module-changes td:nth-child(2) { color: var(--vscode-textLink-foreground); }
+[hidden] { display: none; }
 </style></head>
 <body><main>
 <h1>New Sarga Module</h1>
@@ -111,6 +146,16 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 1px s
 <div class="field"><span>Destination</span><output id="module-destination" for="module-parent module-name"></output></div>
 <p role="alert" id="module-error" hidden></p>
 </section>
-<footer><button id="cancel" type="button">Cancel</button><button id="review-files" type="button" disabled>Review Files</button></footer>
+<section id="module-review" role="tabpanel" aria-labelledby="review-tab" hidden>
+<div class="field"><span>Parent</span><span id="review-parent"></span></div>
+<div class="field"><span>Starter</span><span id="review-starter"></span></div>
+<div class="field"><span>Module name</span><span id="review-name"></span></div>
+<div class="field"><span>Source syntax</span><span>${syntax} · inherited from project</span></div>
+<div class="field"><span>Gradle path</span><strong id="review-gradle-path"></strong></div>
+<div class="field"><span>Gradle Wrapper</span><span>Use the project’s wrapper</span></div>
+<table><thead><tr><th>Change</th><th>Path</th></tr></thead><tbody id="module-changes"></tbody></table>
+</section>
+<footer><button id="cancel" type="button">Cancel</button><button id="review-files" type="button" disabled>Review Files</button>
+<button id="review-back" type="button" hidden>Back</button><button id="create-module" type="button" hidden disabled>Create Module</button></footer>
 </main><script nonce="${nonce}" src="${escapeHtml(script)}"></script></body></html>`;
 }

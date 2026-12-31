@@ -68,7 +68,7 @@ internal class ScaffoldValidator {
             return hex(digest.digest())
         }
 
-        private fun settings(root: Path): Path {
+        internal fun settings(root: Path): Path {
             val candidates = listOf(root.resolve("settings.gradle.kts"), root.resolve("settings.gradle"))
             return candidates.singleOrNull { Files.isRegularFile(it, NOFOLLOW_LINKS) }
                 ?: error("Select a project with an unambiguous Gradle settings file.")

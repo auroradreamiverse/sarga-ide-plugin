@@ -128,22 +128,15 @@ internal class ScaffoldProjectFiles(
         template: String,
         ownerId: String? = null,
         ownerName: String? = null,
-    ): String {
-        val fields =
-            mapOf(
-                "projectName" to escapeGradle(selection.projectName),
-                "dialect" to selection.dialect,
-                "package" to ownerId?.let(::starterPackage),
-                "moduleName" to ownerName,
-                "ownerId" to ownerId,
-                "ownerName" to ownerName,
-            )
-        return TEMPLATE_FIELD.replace(catalogue.resource(template).decodeToString()) { match ->
-            checkNotNull(
-                fields[match.groupValues[1]],
-            ) { "Unresolved scaffold template field ${match.value} in $template." }
-        }
-    }
+    ): String =
+        renderScaffoldTemplate(
+            catalogue,
+            template,
+            ownerId,
+            ownerName,
+            selection.dialect,
+            selection.projectName,
+        )
 
     private fun target(
         module: ScaffoldModuleReview,
@@ -157,7 +150,7 @@ internal class ScaffoldProjectFiles(
     }
 }
 
-private data class StarterTarget(
+internal data class StarterTarget(
     val module: ScaffoldModuleReview,
     val sourceRoot: String,
     val packageName: String,
@@ -178,7 +171,7 @@ private data class StarterTarget(
     val coordinate: String get() = module.id.drop(1).replace(':', '-') + "-$dialect"
 }
 
-private fun targetDeclaration(target: StarterTarget): Map<String, Any?> =
+internal fun targetDeclaration(target: StarterTarget): Map<String, Any?> =
     buildMap {
         put("id", target.module.targetId)
         put("kind", target.module.targetKind?.uppercase())
@@ -211,7 +204,7 @@ private fun targetDeclaration(target: StarterTarget): Map<String, Any?> =
         }
     }
 
-private fun moduleGradle(target: StarterTarget?): String {
+internal fun moduleGradle(target: StarterTarget?): String {
     if (target == null) return pluginBlock()
     return buildString {
         val dsl = "aurora.dreamiverse.sarga.gradle.plugin.dsl"
@@ -263,10 +256,32 @@ internal fun starterPackage(ownerId: String) = "sargaproject.m_" + ownerId.repla
 
 private fun escapeGradle(value: String) = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
 
-private fun quoted(value: String) = "\"${escapeGradle(value)}\""
+internal fun quoted(value: String) = "\"${escapeGradle(value)}\""
 
 internal fun scaffoldDigest(bytes: ByteArray): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+internal fun renderScaffoldTemplate(
+    catalogue: ScaffoldCatalogue,
+    template: String,
+    ownerId: String?,
+    ownerName: String?,
+    dialect: String,
+    projectName: String,
+): String {
+    val fields =
+        mapOf(
+            "projectName" to escapeGradle(projectName),
+            "dialect" to dialect,
+            "package" to ownerId?.let(::starterPackage),
+            "moduleName" to ownerName,
+            "ownerId" to ownerId,
+            "ownerName" to ownerName,
+        )
+    return TEMPLATE_FIELD.replace(catalogue.resource(template).decodeToString()) { match ->
+        checkNotNull(fields[match.groupValues[1]]) { "Unresolved scaffold template field ${match.value} in $template." }
+    }
+}
 
 private val TEMPLATE_FIELD = Regex("""\{\{([a-zA-Z]+)}}""")
 private val VERSION_CATALOGUE =

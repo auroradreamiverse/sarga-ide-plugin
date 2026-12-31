@@ -3,8 +3,11 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleOption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleParent
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -15,7 +18,9 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTabbedPane
 import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Component
@@ -43,13 +48,14 @@ internal fun openScaffoldModuleForm(
         check(options.workspace == workspace) { "The selected Sarga project changed. Open New Module again." }
         withContext(Dispatchers.EDT) {
             if (project.isDisposed) return@withContext
-            showModuleForm(FileEditorManager.getInstance(project), options, label)
+            showModuleForm(FileEditorManager.getInstance(project), requests, options, label)
         }
     }
 }
 
 private fun showModuleForm(
     manager: FileEditorManager,
+    requests: IntellijRequests,
     options: ScaffoldModuleContext,
     label: String,
 ) {
@@ -66,20 +72,18 @@ private fun showModuleForm(
         manager.closeFile(previous)
     }
     lateinit var file: SargaEditorFile
-    file =
-        SargaEditorFile(
-            "New Sarga Module",
-            IntellijScaffoldModuleForm(options, label) { manager.closeFile(file) },
-            null,
-        )
+    val form = IntellijScaffoldModuleForm(requests, options, label) { manager.closeFile(file) }
+    file = SargaEditorFile("New Sarga Module", form, form)
     manager.openFile(file, true)
 }
 
 internal class IntellijScaffoldModuleForm(
-    options: ScaffoldModuleContext,
+    private val requests: IntellijRequests,
+    private val options: ScaffoldModuleContext,
     label: String,
     cancel: () -> Unit,
-) : JPanel(BorderLayout()) {
+) : JPanel(BorderLayout()),
+    Disposable {
     val workspace = options.workspace
     private val dialect = if (options.dialect == SourceDialect.JAVA) "Java" else "Kotlin"
     private val root = Path.of(workspace.root)
@@ -98,32 +102,36 @@ internal class IntellijScaffoldModuleForm(
     private val destination = JBLabel()
     private val problem = JBLabel().apply { foreground = UIManager.getColor("Component.errorFocusOutlineColor") }
 
+    private val tabs = JBTabbedPane()
+    private val preview = IntellijModuleReview { tabs.selectedIndex = 0 }
+    private val reviewButton = JButton("Review Files")
+    private val detailsActions = JPanel(FlowLayout(FlowLayout.TRAILING, JBUI.scale(FIELD_SPACING), 0))
+    private var pending: Job? = null
+    private var draftRevision = 0
+
     init {
         border = JBUI.Borders.empty(FORM_PADDING)
         add(
             JBLabel("New Sarga Module").apply { font = JBUI.Fonts.label().deriveFont(JBUI.scale(TITLE_SIZE)) },
             BorderLayout.NORTH,
         )
-        val tabs = JBTabbedPane()
         tabs.addTab("Details", details(label))
-        tabs.addTab("Review Files", JPanel())
-        tabs.setEnabledAt(1, false)
+        tabs.addTab("Review Files", preview)
+        tabs.setEnabledAt(REVIEW_TAB, false)
         add(tabs, BorderLayout.CENTER)
-        add(
-            JPanel(FlowLayout(FlowLayout.TRAILING, JBUI.scale(FIELD_SPACING), 0)).apply {
-                add(JButton("Cancel").apply { addActionListener { cancel() } })
-                add(JButton("Review Files").apply { isEnabled = false })
-            },
-            BorderLayout.SOUTH,
-        )
-        parents.addActionListener { showDestination() }
+        detailsActions.add(JButton("Cancel").apply { addActionListener { cancel() } })
+        detailsActions.add(reviewButton.apply { addActionListener { reviewFiles() } })
+        add(detailsActions, BorderLayout.SOUTH)
+        tabs.addChangeListener { detailsActions.isVisible = tabs.selectedIndex == 0 }
+        parents.addActionListener { invalidatePreview() }
+        layouts.addActionListener { invalidatePreview() }
         moduleName.document.addDocumentListener(
             object : DocumentListener {
-                override fun insertUpdate(event: DocumentEvent) = showDestination()
+                override fun insertUpdate(event: DocumentEvent) = invalidatePreview()
 
-                override fun removeUpdate(event: DocumentEvent) = showDestination()
+                override fun removeUpdate(event: DocumentEvent) = invalidatePreview()
 
-                override fun changedUpdate(event: DocumentEvent) = showDestination()
+                override fun changedUpdate(event: DocumentEvent) = invalidatePreview()
             },
         )
         showDestination()
@@ -146,6 +154,64 @@ internal class IntellijScaffoldModuleForm(
         return JBScrollPane(JPanel(BorderLayout()).apply { add(form, BorderLayout.NORTH) })
     }
 
+    private fun invalidatePreview() {
+        draftRevision++
+        pending?.cancel()
+        tabs.selectedIndex = 0
+        tabs.setEnabledAt(REVIEW_TAB, false)
+        showDestination()
+    }
+
+    private fun reviewFiles() {
+        val parent = parents.selectedItem as? ScaffoldModuleParent ?: return
+        val starter = layouts.selectedItem as? ScaffoldModuleOption ?: return
+        val draft =
+            ScaffoldModuleSelection(
+                workspace,
+                options.catalogueRevision,
+                options.declarationRevision,
+                parent,
+                starter.id,
+                moduleName.text,
+            )
+        val revision = ++draftRevision
+        pending?.cancel()
+        problem.text = ""
+        reviewButton.isEnabled = false
+        pending =
+            requests.launchOperation {
+                val result = runCatching { requests.read { it.reviewModule(draft) } }
+                result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+                withContext(Dispatchers.EDT) {
+                    if (draftRevision == revision) showReview(starter, result)
+                }
+            }
+    }
+
+    private fun showReview(
+        starter: ScaffoldModuleOption,
+        result: Result<ScaffoldModulePlan>,
+    ) {
+        reviewButton.isEnabled = true
+        result.fold(
+            onSuccess = { plan ->
+                preview.show(plan, starter.label, dialect)
+                tabs.setEnabledAt(REVIEW_TAB, true)
+                tabs.selectedIndex = REVIEW_TAB
+            },
+            onFailure = { failure ->
+                tabs.setEnabledAt(REVIEW_TAB, false)
+                tabs.selectedIndex = 0
+                problem.text = failure.message ?: "Sarga could not review the module."
+            },
+        )
+    }
+
+    override fun dispose() {
+        draftRevision++
+        pending?.cancel()
+    }
+
     private fun showDestination() {
         val parent = parents.selectedItem as? ScaffoldModuleParent
         val entered = moduleName.text
@@ -157,10 +223,11 @@ internal class IntellijScaffoldModuleForm(
             } else {
                 root.relativize(Path.of(parent.directory).resolve(entered)).joinToString("/")
             }
+        reviewButton.isEnabled = destination.text.isNotEmpty() && layouts.selectedItem != null
     }
 }
 
-private fun moduleField(
+internal fun moduleField(
     title: String,
     control: JComponent,
 ): JComponent =
@@ -188,5 +255,6 @@ private fun moduleRenderer(label: (Any?) -> String) =
 private const val FORM_PADDING = 24
 private const val LABEL_WIDTH = 174
 private const val FIELD_SPACING = 12
+private const val REVIEW_TAB = 1
 private const val TITLE_SIZE = 22f
 private val MODULE_NAME = Regex("[a-zA-Z0-9][a-zA-Z0-9_-]*")
