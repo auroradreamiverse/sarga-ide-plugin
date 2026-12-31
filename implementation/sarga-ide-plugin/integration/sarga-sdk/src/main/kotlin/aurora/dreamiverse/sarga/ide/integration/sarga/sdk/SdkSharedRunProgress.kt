@@ -16,9 +16,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunStep
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunUpdate
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.fasterxml.jackson.databind.JsonNode
+import java.io.IOException
 import java.net.URI
+import java.net.URISyntaxException
 import java.time.Instant
+import java.time.format.DateTimeParseException
 import java.util.UUID
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
 
 /** Observes public CLI Runs through the installed SDK host without starting or controlling them. */
 internal class SdkSharedRunProgress(
@@ -86,11 +91,26 @@ internal class SdkSharedRunProgress(
         }
         return try {
             val owner = SdkBuildScope.resolve(target)
-            val requests = channel.ideAt(owner.root).sharedRunRequests(target.dialect)
+            val requests = channel.ideAt(owner.root).workspaceRequests(target.dialect, includeGraph = false)
             val scope = requests.exportScope.second
             action(requests, SharedRunScope(URI(scope.getValue("workspaceUri")), scope.getValue("sdkRevision")))
-        } catch (failure: Exception) {
-            sdkFailure("run.progress", failure, "The installed SDK could not read Run progress.")
+        } catch (failure: IOException) {
+            progressFailure(failure)
+        } catch (failure: URISyntaxException) {
+            progressFailure(failure)
+        } catch (failure: DateTimeParseException) {
+            progressFailure(failure)
+        } catch (failure: ExecutionException) {
+            progressFailure(failure)
+        } catch (failure: TimeoutException) {
+            progressFailure(failure)
+        } catch (failure: InterruptedException) {
+            Thread.currentThread().interrupt()
+            progressFailure(failure)
+        } catch (failure: IllegalArgumentException) {
+            progressFailure(failure)
+        } catch (failure: IllegalStateException) {
+            progressFailure(failure)
         }
     }
 }
@@ -118,8 +138,16 @@ private class SharedRunRelay(
             require(!attached) { "Sarga attached the Run observer twice." }
             attached = true
             publish(envelope.copy(attached = runIdentity(record)))
-            return
+        } else {
+            replay(envelope, type, record)
         }
+    }
+
+    private fun replay(
+        envelope: SharedRunRecord,
+        type: String,
+        record: JsonNode,
+    ) {
         require(attached && exit == null) { "Sarga returned progress outside an attached Run." }
         val sequence = record.number("sequence")
         require(sequence > 0) { "Sarga returned an invalid Run progress sequence." }
@@ -148,19 +176,25 @@ private class SharedRunRelay(
         val record = terminal ?: return sdkFailure("run.progress-transport", reply.problem())
         val status = sdkIdeText(record, "status")
         val ended = exit
-        if (ended == null) {
+        return if (ended == null) {
             require(status != "ok") { "Sarga completed observation without a native Run outcome." }
-            return Result.failure(
+            val diagnostics =
                 sdkIdeDiagnostics(record).ifEmpty {
-                    listOf(
-                        sdkDiagnostic(
-                            "run.progress-ended",
-                            "The SDK ended Run observation without a native Run outcome.",
-                        ),
-                    )
-                },
-            )
+                    val message = "The SDK ended Run observation without a native Run outcome."
+                    listOf(sdkDiagnostic("run.progress-ended", message))
+                }
+            Result.failure(diagnostics)
+        } else {
+            completed(record, ended, status, reply.exitCode)
         }
+    }
+
+    private fun completed(
+        record: JsonNode,
+        ended: SharedRunRecord,
+        status: String,
+        transportExit: Int,
+    ): Result<SharedRunRecord> {
         val result = record.required("result")
         val code = exitCode(result)
         require(runId(result) == selection.runId && code == ended.exit?.exitCode) { "Sarga completed a different Run." }
@@ -170,7 +204,7 @@ private class SharedRunRelay(
                 130 -> "cancelled" to 130
                 else -> "failed" to 1
             }
-        require(status == expected.first && reply.exitCode == expected.second) {
+        require(status == expected.first && transportExit == expected.second) {
             "Sarga returned an inconsistent Run outcome."
         }
         return Result.success(ended)
@@ -244,3 +278,6 @@ private fun JsonNode.optionalNumber(field: String): Long? {
     }
     return value.longValue()
 }
+
+private fun progressFailure(failure: Exception): Result<Nothing> =
+    sdkFailure("run.progress", failure, "The installed SDK could not read Run progress.")
