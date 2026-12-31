@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -10,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.util.messages.Topic
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -71,7 +73,14 @@ internal sealed interface IntellijInventorySelection {
         val run: RunRef,
     ) : IntellijInventorySelection
 
-    data class Operation(val id: String) : IntellijInventorySelection
+    data class Operation(
+        val id: String,
+    ) : IntellijInventorySelection
+
+    data class GameEntry(
+        val id: String,
+        val actions: List<BuildAction>,
+    ) : IntellijInventorySelection
 }
 
 internal data class IntellijInventoryEntry(
@@ -86,8 +95,10 @@ internal class IntellijProjectInventory(
     private val requests: IntellijRequests,
     private val runs: IntellijRunDebugViews,
 ) {
-    suspend fun gameEntries(target: TargetRef): List<String> =
-        requests.read { it.buildActions(target) }.flatMap { it.native?.entryIds.orEmpty() }.distinct()
+    suspend fun hierarchy(workspace: WorkspaceRef) = requests.read { it.buildHierarchy(workspace) }
+
+    suspend fun gameEntries(target: TargetRef): List<IntellijInventoryEntry> =
+        gameEntrySelections(requests.read { it.buildActions(target) })
 
     suspend fun entries(
         section: IntellijInventorySection,
@@ -184,3 +195,20 @@ internal class IntellijProjectInventory(
             ?.substringAfterLast('/')
             ?.takeIf(String::isNotBlank) ?: ref.format
 }
+
+internal fun gameEntrySelections(actions: List<BuildAction>): List<IntellijInventoryEntry> =
+    actions
+        .flatMap { action ->
+            action.native
+                ?.entryIds
+                .orEmpty()
+                .distinct()
+                .map { id -> id to action }
+        }.groupBy({ it.first }, { it.second })
+        .map { (id, candidates) ->
+            IntellijInventoryEntry(
+                id.substringAfterLast(':'),
+                null,
+                IntellijInventorySelection.GameEntry(id, candidates),
+            )
+        }

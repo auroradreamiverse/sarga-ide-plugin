@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
@@ -19,6 +20,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationInstallationRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
@@ -77,6 +79,8 @@ class SargaSdkAdapter(
         val scope = checkNotNull(saved.scope(target)) { "Select the SDK target that produced the saved output." }
         saved.resolve(scope, ref.receiptId, ref.digest).presentationValue()
     }
+
+    override fun buildHierarchy(project: ProjectSnapshot): Result<BuildHierarchy> = SdkBuildHierarchy().read(project)
 
     override fun declaredTargets(
         workspace: WorkspaceRef,

@@ -1,0 +1,46 @@
+import type { Diagnostic } from "./SargaProtocol";
+
+export enum BuildHierarchyKind {
+    Pipeline = 0,
+    Assembly = 1,
+    Component = 2,
+    Operation = 3,
+    GameTarget = 4,
+}
+
+export interface BuildHierarchy {
+    readonly items: readonly BuildHierarchyItem[];
+    readonly diagnostics: readonly Diagnostic[];
+}
+
+export interface BuildHierarchyItem {
+    readonly id: string;
+    readonly selector: string;
+    readonly kind: BuildHierarchyKind;
+    readonly targetId?: string;
+    readonly source?: string;
+    readonly sourceType?: string;
+    readonly outputs: readonly string[];
+    readonly uses: readonly string[];
+    readonly usedBy: readonly string[];
+    readonly stages?: readonly BuildHierarchyStage[];
+}
+
+export interface BuildHierarchyStage {
+    readonly id: string;
+    readonly selector: string;
+    readonly itemId: string;
+    readonly dependencies: readonly string[];
+}
+
+export function buildItemTitle(item: BuildHierarchyItem): string {
+    return item.selector.split(":").at(-1) || item.selector;
+}
+
+export const buildItemLabels: Readonly<Record<BuildHierarchyKind, string>> = {
+    [BuildHierarchyKind.Pipeline]: "Pipeline",
+    [BuildHierarchyKind.Assembly]: "Assembly",
+    [BuildHierarchyKind.Component]: "Component",
+    [BuildHierarchyKind.Operation]: "Operation",
+    [BuildHierarchyKind.GameTarget]: "Game target",
+};

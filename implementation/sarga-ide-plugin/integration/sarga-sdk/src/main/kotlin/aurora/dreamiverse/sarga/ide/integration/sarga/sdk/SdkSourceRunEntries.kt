@@ -115,10 +115,10 @@ internal class SdkSourceRunEntries(
                 rows
                     .mapNotNull { item ->
                         val declaration = item.required("declaration")
-                        val owner = selector(declaration.required("modelTarget"))
+                        val owner = publishedRunSelector(declaration.required("modelTarget"))
                         if (owner == target) {
                             PublishedOperation(
-                                selector(declaration.required("task")),
+                                publishedRunSelector(declaration.required("task")),
                                 qualifiedType(item, "class"),
                                 qualifiedType(item, "planEntry"),
                                 declaration.path("instance").path("instanceId").textValue(),
@@ -132,13 +132,6 @@ internal class SdkSourceRunEntries(
                         }
                     }
             }.orEmpty()
-
-    private fun selector(record: JsonNode): String {
-        val module = sdkIdeText(record, "projectPath")
-        val local = sdkIdeText(record, "localId")
-        require(module.startsWith(':') && ':' !in local) { "Sarga published an invalid operation selector." }
-        return module.trimEnd(':') + ":" + local
-    }
 
     private fun qualifiedType(
         item: JsonNode,

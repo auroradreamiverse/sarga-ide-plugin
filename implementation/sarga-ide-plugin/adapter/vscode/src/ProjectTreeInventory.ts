@@ -1,8 +1,9 @@
 import { basename } from "node:path";
 import type { CancellationToken } from "vscode";
 import type { ActionContextSubject } from "./ActionContextProtocol";
+import type { BuildHierarchy } from "./BuildHierarchyProtocol";
 import type { AssetView, PipelineEntry, StoryboardView } from "./CreativeProtocol";
-import type { ArtefactSummary, BuildAction, Page, RunRef, TargetRef, TestCaseRef } from "./SargaProtocol";
+import type { ArtefactSummary, BuildAction, Page, RunRef, TargetRef, TestCaseRef, WorkspaceRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
 
 export const inventorySections = {
@@ -30,9 +31,12 @@ export class ProjectTreeInventory {
         private readonly activeRuns: (target: TargetRef) => readonly RunRef[],
         private readonly uriPath: (resource: string) => string) {}
 
-    async gameEntries(target: TargetRef, token: CancellationToken): Promise<readonly string[]> {
-        const actions = await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target, token);
-        return actions.flatMap(action => action.native?.entryIds ?? []);
+    hierarchy(workspace: WorkspaceRef, token: CancellationToken): Promise<BuildHierarchy> {
+        return this.requests.read<BuildHierarchy>("sarga/project/buildHierarchy", workspace, token);
+    }
+
+    async gameEntries(target: TargetRef, token: CancellationToken): Promise<readonly NativeGameEntry[]> {
+        return gameEntrySelections(await this.requests.read<readonly BuildAction[]>("sarga/build/actions", target, token));
     }
 
     async read(section: InventorySection, target: TargetRef, cursor: string | undefined,
@@ -96,6 +100,23 @@ export class ProjectTreeInventory {
         const path = this.uriPath(value);
         return basename(path) || path || value;
     }
+}
+
+export interface NativeGameEntry {
+    readonly id: string;
+    readonly actions: readonly BuildAction[];
+}
+
+export function gameEntrySelections(actions: readonly BuildAction[]): readonly NativeGameEntry[] {
+    const selections = new Map<string, BuildAction[]>();
+    for (const action of actions) {
+        for (const id of new Set(action.native?.entryIds ?? [])) {
+            const matches = selections.get(id) ?? [];
+            matches.push(action);
+            selections.set(id, matches);
+        }
+    }
+    return [...selections].map(([id, candidates]) => ({ id, actions: candidates }));
 }
 
 function artefactId(ref: { receiptId?: string; uri: string; identity: string }): string {

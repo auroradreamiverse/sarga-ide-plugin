@@ -2,6 +2,9 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes project import and target selection to clients. */
 interface ProjectModelPort {
+    /** Reads the current published build-item hierarchy without invoking a build. */
+    fun buildHierarchy(workspace: WorkspaceRef): Result<BuildHierarchy> = Result.success(BuildHierarchy(emptyList()))
+
     /** Opens the separately declared Presentation project, including workspaces without Sarga code. */
     fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> =
         Result.failure(listOf(Diagnostic("PRESENTATION_PROJECT_UNAVAILABLE", "error",

@@ -104,6 +104,9 @@ internal class SargaWorkflowRequests(
         }
     }
 
+    @JsonRequest("project/buildHierarchy")
+    fun buildHierarchy(workspace: WorkspaceRef) = operations.read { clients.project.buildHierarchy(workspace) }
+
     @JsonRequest("project/select")
     fun selectTarget(request: TargetRef) = operations.read { workspaces.select(request) }
 

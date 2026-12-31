@@ -5,6 +5,9 @@ import java.util.HexFormat
 
 /** Exposes the open, import, target selection and creation interactions. */
 interface ProjectClientApi : ProjectScaffoldingClientApi {
+    /** Reads the current published build-item hierarchy without invoking a build. */
+    fun buildHierarchy(workspace: WorkspaceRef): Result<BuildHierarchy> = Result.success(BuildHierarchy(emptyList()))
+
     fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> =
         Result.failure(listOf(Diagnostic("PRESENTATION_PROJECT_UNAVAILABLE", "error",
             "The workspace does not expose a Presentation project.", null, null, null)))

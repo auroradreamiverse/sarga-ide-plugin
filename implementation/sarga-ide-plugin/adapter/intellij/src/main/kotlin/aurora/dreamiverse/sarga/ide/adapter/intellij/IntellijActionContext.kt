@@ -108,6 +108,10 @@ private fun IntellijInventoryNode.actionSubject(): IntellijActionSubject? =
             IntellijActionSubject(workflow = IntellijWorkflowSelection(operationId = choice.id))
         }
 
+        is IntellijInventorySelection.GameEntry -> {
+            null
+        }
+
         is IntellijInventorySelection.Test -> {
             val test = IntellijContextTestSelection(choice.test, suite = choice.suite)
             IntellijActionSubject(workflow = IntellijWorkflowSelection(test = test))
@@ -127,10 +131,13 @@ private fun IntellijInventoryNode.actionSubject(): IntellijActionSubject? =
         }
 
         null -> {
-            when {
-                target != null -> IntellijActionSubject(target = target)
-                module != null -> project.declaredModules[module]?.let { IntellijActionSubject(resource = it) }
-                else -> IntellijActionSubject(resource = project.workspace.root)
-            }
+            ownerSubject()
         }
+    }
+
+private fun IntellijInventoryNode.ownerSubject(): IntellijActionSubject? =
+    when {
+        target != null -> IntellijActionSubject(target = target)
+        module != null -> project.declaredModules[module]?.let { IntellijActionSubject(resource = it) }
+        else -> IntellijActionSubject(resource = project.workspace.root)
     }

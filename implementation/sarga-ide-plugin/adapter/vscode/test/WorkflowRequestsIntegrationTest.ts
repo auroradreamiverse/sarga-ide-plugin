@@ -305,6 +305,78 @@ test("reviews and creates a module under the selected project parent and reveals
     }
 });
 
+test("navigates LotusRing pipeline, assembly and component relations in the Sarga view", async () => {
+    const root = await project("Lotus Ring Hierarchy", "kotlin");
+    await writeFile(join(root, "sarga.project.json"), JSON.stringify({
+        schemaVersion: 1, dialect: "kotlin", projects: [{ projectPath: ":", directory: "" }], targets: [],
+    }));
+    const registrations = {
+        pipelines: [{ id: ":lotus-m1-ring", source: "lotus-m1-ring.yaml" }],
+        operations: [
+            { role: "assembly", class: "artwork.lotus.assembly.LotusRingAssembly",
+                declaration: { task: ":lotus-ring-assembly-direct", modelTarget: ":ring:assemblies:complete-ring:main" } },
+            { role: "component", class: "artwork.lotus.models.band.RingBand",
+                declaration: { task: ":band", modelTarget: ":ring:components:band:main" } },
+        ],
+    };
+    await writeFile(join(root, "sarga.run.json"), JSON.stringify(registrations));
+    await writeFile(join(root, "lotus-m1-ring.yaml"),
+        "pipeline: lotus-m1-ring\nsteps:\n  - id: band\n    component: band\n" +
+        "    outputs: {component: {path: build/results/band.blend}}\n" +
+        "  - id: assembly\n    assembly: lotus-ring-assembly-direct\n" +
+        "    inputs: {band: {step: band, output: component}}\n");
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    const folder = URI.file(root);
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as Parameters<typeof plugin.activate>[0];
+    const registered = { uri: uri(root), name: "Lotus Ring Hierarchy" };
+    editor.resetEditor(folder);
+    useLanguageConnection(connection);
+    try {
+        await plugin.activate(context);
+        const sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [registered], removed: [] } });
+        const snapshot = await open(root);
+        const graph = await requestWorkflow<import("../src/BuildHierarchyProtocol").BuildHierarchy>(connection,
+            "sarga/project/buildHierarchy", snapshot.workspace, ignoreDiagnostics);
+        const { BuildHierarchyKind } = require("../src/BuildHierarchyProtocol") as typeof import("../src/BuildHierarchyProtocol");
+        assert.equal(graph.items.find(item => item.selector === ":lotus-m1-ring")?.kind, BuildHierarchyKind.Pipeline);
+        const row = (label: string) => `Array.from(document.querySelectorAll(".tree-row"))
+            .find(item => item.querySelector(".summary")?.textContent === ${JSON.stringify(label)})`;
+        const expand = async (label: string) => {
+            await until(() => sidebar.evaluate(`!!(${row(label)})`) ? true : undefined, label);
+            sidebar.evaluate(`(${row(label)}).querySelector(".disclosure").click()`);
+        };
+        await expand("Pipelines");
+        await expand("lotus-m1-ring");
+        await expand("assembly");
+        await until(() => sidebar.evaluate(`!!(${row("band")})`) ? true : undefined, "Band component");
+        sidebar.evaluate(`(${row("band")}).click()`);
+        const detail = await until(() => webviewTabs().find(panel => panel.label === "band"), "Band details");
+        assert.equal(detail.evaluate(`document.querySelector("h1").textContent`), "band");
+        assert.equal(detail.evaluate(`Array.from(document.querySelectorAll("button")).some(button =>
+            button.textContent === "lotus-ring-assembly-direct")`), true);
+        detail.evaluate(`Array.from(document.querySelectorAll("button"))
+            .find(button => button.textContent === "lotus-ring-assembly-direct").click()`);
+        await until(() => detail.evaluate(`document.querySelector("h1").textContent === "lotus-ring-assembly-direct"`)
+            ? true : undefined, "assembly consumer details");
+        assert.equal(detail.evaluate(`Array.from(document.querySelectorAll("button")).some(button => button.textContent === "band")`), true);
+    } finally {
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(folder);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [], removed: [registered] } });
+    }
+});
+
 test("discovers an independent Presentation workspace and passes its pin diagnostic through the adapter client", async () => {
     const root = join(sandbox, "Standalone Presentation");
     const lockDirectory = join(root, "gradle");

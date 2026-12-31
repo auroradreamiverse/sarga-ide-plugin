@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.client.project
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PreparedProjectTarget
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
@@ -38,6 +39,8 @@ class ProjectClient(
     ): Operation<PreparedProjectTarget> = preparation.prepare(target, grant)
 
     override fun select(target: TargetRef): Result<TargetModel> = model.select(target)
+
+    override fun buildHierarchy(workspace: WorkspaceRef): Result<BuildHierarchy> = model.buildHierarchy(workspace)
 
     override fun current(workspace: WorkspaceRef): Result<ProjectSnapshot> = model.current(workspace)
 

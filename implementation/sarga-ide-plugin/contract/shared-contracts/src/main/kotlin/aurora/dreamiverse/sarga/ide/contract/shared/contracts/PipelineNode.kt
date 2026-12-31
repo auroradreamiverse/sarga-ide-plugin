@@ -7,6 +7,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property sdkStage Resolved SDK detail when the stage came from the native graph.
  * @property authoredInputs Named YAML input ports with a declared path when present.
  * @property authoredOutputs Named YAML output ports with their declared destinations.
+ * @property authoredTarget Authored build-item selector and kind when available.
  */
 data class PipelineNode(
     val id: String,
@@ -19,6 +20,17 @@ data class PipelineNode(
     val sdkStage: PipelineStageDetails? = null,
     val authoredInputs: List<PipelineAuthoredPort> = emptyList(),
     val authoredOutputs: List<PipelineAuthoredPort> = emptyList(),
+    val authoredTarget: PipelineAuthoredTarget? = null,
+)
+
+/**
+ * The kind and exact selector written on an authored pipeline step.
+ * @property kind Type of build item selected by the step.
+ * @property selector Exact authored reference including its version when given.
+ */
+data class PipelineAuthoredTarget(
+    val kind: BuildHierarchyKind,
+    val selector: String,
 )
 
 /**

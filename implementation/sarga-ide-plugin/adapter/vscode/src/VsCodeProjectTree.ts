@@ -1,13 +1,15 @@
 import { basename, resolve } from "node:path";
 import * as vscode from "vscode";
-import { inventorySections, ProjectTreeInventory } from "./ProjectTreeInventory";
-import type { InventoryEntry, InventorySection } from "./ProjectTreeInventory";
+import { gameEntrySelections, inventorySections, ProjectTreeInventory } from "./ProjectTreeInventory";
+import type { InventoryEntry, InventorySection, NativeGameEntry } from "./ProjectTreeInventory";
 import type { ArtefactRef, ProjectChange, ProjectSnapshot, TargetModel, TargetRef, WorkspaceInventoryChange, WorkspaceRef } from "./SargaProtocol";
 import type { PresentationBoardRef, StoryboardView } from "./CreativeProtocol";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
+import { buildItemTitle, BuildHierarchyKind, type BuildHierarchyItem, type BuildHierarchyStage } from "./BuildHierarchyProtocol";
+import { VsCodeBuildHierarchyView } from "./VsCodeBuildHierarchyView";
 import { VsCodeProjectSidebar } from "./VsCodeProjectSidebar";
 
-type TreeKind = "gameTargets" | "gameEntry" | "project" | "module" | "target" | "section" | "entry" | "next" | "notice" | "projectStoryboards" | "projectArtefacts" | "storyboardBranch";
+type TreeKind = "gameTargets" | "gameEntry" | "project" | "module" | "target" | "section" | "entry" | "next" | "notice" | "projectStoryboards" | "projectArtefacts" | "storyboardBranch" | "projectPipelines" | "buildItem";
 
 export interface ProjectTreeSelection {
     readonly root: string;
@@ -15,6 +17,9 @@ export interface ProjectTreeSelection {
     readonly target?: TargetRef;
     readonly section?: InventorySection;
     readonly entry?: InventoryEntry;
+    readonly buildItem?: BuildHierarchyItem;
+    readonly pipelineStage?: BuildPlacement;
+    readonly gameEntry?: NativeGameEntry;
 }
 
 interface ProjectOutputs {
@@ -32,6 +37,7 @@ interface InventoryPosition {
 
 export class ProjectTreeItem extends vscode.TreeItem {
     readonly children: ProjectTreeItem[] = [];
+    hierarchy?: { readonly workspace: WorkspaceRef; readonly items: ReadonlyMap<string, BuildHierarchyItem>; readonly parents: readonly string[] };
 
     constructor(readonly kind: TreeKind, id: string, label: string, readonly selection: ProjectTreeSelection,
         collapsibleState: vscode.TreeItemCollapsibleState = vscode.TreeItemCollapsibleState.None,
@@ -56,6 +62,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     private readonly sections = new Map<string, ProjectTreeItem>();
     private readonly reads = new Map<ProjectTreeItem, vscode.CancellationTokenSource>();
     private readonly bindings: vscode.Disposable[] = [];
+    private readonly hierarchyView = new VsCodeBuildHierarchyView(workspace => this.isCurrentWorkspace(workspace));
 
     constructor(private readonly source: Pick<VsCodeSourceFeatures, "onProjectChanged"> & Partial<Pick<VsCodeSourceFeatures, "onInventoryChanged">>,
         private readonly inventory: ProjectTreeInventory, private readonly outputs: ProjectOutputs) {}
@@ -77,6 +84,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                 const section = (await this.getChildren(current)).find(child => child.kind === "projectStoryboards");
                 if (section) sidebar?.reveal(section);
             }),
+            vscode.commands.registerCommand("sarga.openBuildItem", (item: ProjectTreeItem) => this.openBuildItem(item)),
             vscode.commands.registerCommand("sarga.openProjectBoard", (root: string, ref: PresentationBoardRef) =>
                 this.openOutput(root, () => this.outputs.openBoard(ref))),
             vscode.commands.registerCommand("sarga.openProjectArtefact", (root: string, ref: ArtefactRef) =>
@@ -153,8 +161,25 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                     ...(project ? [this.projectSection(item, "projectArtefacts", "Artefacts", "package")] : []),
                 ];
                 const games = project && this.gameTargets(project);
-                const entries = [...(games ? [games] : []), ...storyboards, ...artefacts, ...sections, ...modules, ...problems];
+                const pipelines = project ? [this.projectSection(item, "projectPipelines", "Pipelines", "type-hierarchy")] : [];
+                const entries = [...pipelines, ...(games ? [games] : []), ...storyboards, ...artefacts, ...sections, ...modules, ...problems];
                 return entries.length ? entries : [this.notice(item, "No declared modules or targets")];
+            }
+            case "projectPipelines":
+                return project ? this.projectContents(item, async token => {
+                    const graph = await this.inventory.hierarchy(project.workspace, token);
+                    const items = new Map(graph.items.map(entry => [entry.id, entry]));
+                    return [
+                        ...graph.items.filter(entry => entry.kind === BuildHierarchyKind.Pipeline).map(entry => this.buildNode(item, project, entry, items, [])),
+                        ...graph.diagnostics.map(problem => this.notice(item, problem.message, problem.code)),
+                    ];
+                }) : [];
+            case "buildItem": {
+                const { buildItem } = item.selection;
+                if (!project || !buildItem || !item.hierarchy) return [];
+                const { items, parents } = item.hierarchy;
+                return buildChildren(buildItem, items, parents, item.selection.pipelineStage)
+                    .map(child => this.buildNode(item, project, child.item, items, parents, child.placement));
             }
             case "projectStoryboards":
                 return presentation ? this.projectContents(item, async token =>
@@ -196,6 +221,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
 
     dispose(): void {
         for (const binding of this.bindings.splice(0)) binding.dispose();
+        this.hierarchyView.dispose();
         this.invalidate();
         this.projects.clear();
         this.changes.dispose();
@@ -238,7 +264,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     private inventoryChanged(change: WorkspaceInventoryChange): void {
         for (const section of this.sections.values()) {
             if (section.selection.root !== change.workspace.root) continue;
-            const kind = section.kind === "projectStoryboards" ? "STORYBOARDS" :
+            const kind = section.kind === "projectPipelines" ? "PIPELINES" : section.kind === "projectStoryboards" ? "STORYBOARDS" :
                 section.kind === "projectArtefacts" ? "RESULTS" : section.selection.section?.toUpperCase();
             if (!change.sections.some(changed => changed === kind)) continue;
             for (const [pending, read] of this.reads) {
@@ -246,6 +272,34 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             }
             this.changes.fire(section);
         }
+    }
+
+    private isCurrentWorkspace(workspace: WorkspaceRef): boolean {
+        const current = this.activeWorkspace;
+        return current?.root === workspace.root && current.id === workspace.id && current.revision === workspace.revision;
+    }
+
+    private openBuildItem(node: ProjectTreeItem): void {
+        if (node.selection.buildItem && node.hierarchy) {
+            this.hierarchyView.open(node.hierarchy.workspace, node.hierarchy.items, node.selection.buildItem, node.selection.pipelineStage?.stage.id);
+        }
+    }
+
+    private buildNode(parent: ProjectTreeItem, project: ProjectSnapshot, item: BuildHierarchyItem,
+        items: ReadonlyMap<string, BuildHierarchyItem>, ancestors: readonly string[], placement?: BuildPlacement): ProjectTreeItem {
+        const parents = [...ancestors, item.id];
+        const target = project.targets.find(({ ref }) => item.targetId === (ref.target.startsWith(":")
+            ? ref.target : `${ref.module === ":" ? "" : ref.module}:${ref.target}`))?.ref;
+        const children = buildChildren(item, items, parents, placement);
+        const state = children.length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None;
+        const label = placement?.stage.id ?? buildItemTitle(item);
+        const row = new ProjectTreeItem("buildItem", treeId(parent.id, item.id, placement?.stage.id), label,
+            { root: project.workspace.root, module: target?.module, target, buildItem: item, pipelineStage: placement }, state);
+        row.hierarchy = { workspace: project.workspace, items, parents };
+        row.iconPath = new vscode.ThemeIcon(buildIcons[item.kind]);
+        row.command = { command: "sarga.openBuildItem", title: "Open", arguments: [row] };
+        row.tooltip = item.selector;
+        return row;
     }
 
     private gameTargets(project: ProjectSnapshot): ProjectTreeItem | undefined {
@@ -287,14 +341,17 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         item.tooltip = `${root}\n${ref.module} · ${ref.target} · ${dialectLabel(ref.dialect)}`;
         item.iconPath = new vscode.ThemeIcon("target");
         item.command = { command: "sarga.selectTarget", title: "Select Sarga Target", arguments: [item] };
-        if (game) item.children.push(...this.gameEntries(item, buildActions.flatMap(action => action.native?.entryIds ?? [])));
+        if (game) item.children.push(...this.gameEntries(item, gameEntrySelections(buildActions)));
         return item;
     }
 
-    private gameEntries(item: ProjectTreeItem, entries: readonly string[]): ProjectTreeItem[] {
-        return [...new Set(entries)].map(id => {
-            const entry = new ProjectTreeItem("gameEntry", treeId(item.id, id), id.split(":").at(-1) || id, item.selection);
+    private gameEntries(item: ProjectTreeItem, entries: readonly NativeGameEntry[]): ProjectTreeItem[] {
+        return entries.map(gameEntry => {
+            const { id } = gameEntry;
+            const entry = new ProjectTreeItem("gameEntry", treeId(item.id, id), id.split(":").at(-1) || id,
+                { ...item.selection, gameEntry });
             entry.iconPath = new vscode.ThemeIcon("play");
+            entry.tooltip = id;
             return entry;
         });
     }
@@ -371,7 +428,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         return item;
     }
 
-    private projectSection(parent: ProjectTreeItem, kind: "projectStoryboards" | "projectArtefacts", title: string, icon: string) {
+    private projectSection(parent: ProjectTreeItem, kind: "projectStoryboards" | "projectArtefacts" | "projectPipelines", title: string, icon: string) {
         const id = treeId(parent.id, kind);
         const previous = this.sections.get(id);
         if (previous) return previous;
@@ -458,6 +515,42 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             if (!root || item.selection.root === root) this.sections.delete(id);
         }
     }
+}
+
+const buildIcons: Readonly<Record<BuildHierarchyKind, string>> = {
+    [BuildHierarchyKind.Pipeline]: "type-hierarchy",
+    [BuildHierarchyKind.Assembly]: "layers",
+    [BuildHierarchyKind.Component]: "symbol-class",
+    [BuildHierarchyKind.Operation]: "symbol-method",
+    [BuildHierarchyKind.GameTarget]: "device-desktop",
+};
+
+interface BuildPlacement {
+    readonly pipeline: BuildHierarchyItem;
+    readonly stage: BuildHierarchyStage;
+}
+
+interface BuildChild {
+    readonly item: BuildHierarchyItem;
+    readonly placement?: BuildPlacement;
+}
+
+function buildChildren(item: BuildHierarchyItem, items: ReadonlyMap<string, BuildHierarchyItem>,
+    ancestors: readonly string[], parent?: BuildPlacement): BuildChild[] {
+    const direct = item.uses.flatMap(id => {
+        const child = items.get(id);
+        return child && !ancestors.includes(id) ? [child] : [];
+    });
+    const pipeline = item.kind === BuildHierarchyKind.Pipeline ? item : parent?.pipeline;
+    const steps = pipeline?.stages ?? [];
+    const nestedIds = new Set(steps.flatMap(stage => stage.dependencies));
+    const placements = pipeline ? steps.flatMap(stage => {
+        const selected = items.get(stage.itemId);
+        const matches = pipeline === item ? !nestedIds.has(stage.id) : parent?.stage.dependencies.includes(stage.id);
+        return selected && matches && !ancestors.includes(selected.id) ? [{ item: selected, placement: { pipeline, stage } }] : [];
+    }) : [];
+    const represented = new Set((pipeline === item ? steps : placements.map(child => child.placement.stage)).map(stage => stage.itemId));
+    return [...placements, ...direct.filter(child => !represented.has(child.id)).map(child => ({ item: child }))];
 }
 
 function moduleParent(module: string, ids: ReadonlySet<string>): string | undefined {

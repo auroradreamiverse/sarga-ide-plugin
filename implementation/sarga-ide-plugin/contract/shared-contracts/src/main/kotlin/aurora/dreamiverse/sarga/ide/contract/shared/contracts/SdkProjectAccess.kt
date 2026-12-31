@@ -12,6 +12,9 @@ data class DeclaredProjectTargets(
 
 /** Reads declared targets and capabilities and uses supported SDK workspace preparation operations. */
 interface SdkProjectAccess {
+    /** Projects the opened workspace's authored build-item declarations. */
+    fun buildHierarchy(project: ProjectSnapshot): Result<BuildHierarchy> = Result.success(BuildHierarchy(emptyList()))
+
     fun presentationInstallation(workspace: WorkspaceRef): Result<PresentationInstallationRef?> = Result.success(null)
 
     /** Reads the current declarations for this workspace and dialect without preparing the Gradle model. */
