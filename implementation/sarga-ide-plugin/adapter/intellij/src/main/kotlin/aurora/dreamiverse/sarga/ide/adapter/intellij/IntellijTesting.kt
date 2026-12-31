@@ -81,13 +81,32 @@ internal class IntellijTesting(
     }
 
     private suspend fun runTarget(target: TargetRef) {
-        val result =
-            runCatching {
-                selection.select(target) { views.editorText("Sarga Run", "No tests in this scope.") }
-            }.onFailure { if (it is CancellationException || it is Error) throw it }
-        result.exceptionOrNull()?.let { views.editorText("Sarga Run", it.message ?: "Sarga could not discover tests.") }
-        val prepared = result.getOrNull() ?: return
-        reviewRun(prepared.test, prepared)
+        val discovered =
+            runCatching { selection.discover(target) }
+                .getOrElse { failure ->
+                    if (failure is CancellationException || failure is Error) throw failure
+                    views.editorText("Sarga Run", failure.message ?: "Sarga could not discover tests.")
+                    null
+                } ?: return
+        val (build, cases) = discovered
+        if (cases.isEmpty()) {
+            views.editorText("Sarga Run", "No tests in this scope.")
+            return
+        }
+        withContext(Dispatchers.EDT) {
+            val view =
+                IntellijTestRunView(cases, requests, views) { selected ->
+                    val current = selection.catalogue(target, build)
+                    check(current.containsAll(selected)) {
+                        "The selected test catalogue changed. Discover its tests again."
+                    }
+                    for (test in selected) {
+                        val prepared = selection.prepare(test, build) ?: continue
+                        reviewRun(prepared.test, prepared)
+                    }
+                }
+            views.openEditor("Sarga Run", view.component)
+        }
     }
 
     private suspend fun runSelected(context: IntellijContextTestSelection) {

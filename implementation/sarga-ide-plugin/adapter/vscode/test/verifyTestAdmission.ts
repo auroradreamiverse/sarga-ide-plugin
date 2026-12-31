@@ -5,6 +5,7 @@ import type { ArtefactRef, NativeTestChoice, RunDestination, TargetRef, TestCase
 import { OperationPhase } from "../src/SargaProtocol";
 import { VsCodeTesting } from "../src/VsCodeTesting";
 import type { ContextualActionCandidate } from "../src/ActionContextProtocol";
+import { webviewTabs, assertWebview } from "./local/EditorWebviews";
 import { sdkReviews } from "./SdkReviewFixture";
 import { assertTestExplorerItem, chooseDialogButton, chooseQuickPickItem, dismissQuickInput } from "./WorkbenchSelection";
 
@@ -115,7 +116,7 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         projectSource,
         { ...gradleSuite, result: [] },
         projectSource, gradleSuite,
-        projectSource, gradleSuite,
+        projectSource, gradleSuite, gradleSuite,
         { method: "sarga/tests/run", input: { cases: [gradleTest], destinations: [] }, grantAction: "testing.run",
             result: undefined, snapshot: { id: "retained-lighting-test", diagnostics: [], cases: [reported] },
             failure: new Error("SDK test transport stopped after recording the assertion") },
@@ -261,14 +262,22 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         assert.ok(vscode.window.activeTextEditor?.document.getText().includes("No tests in this scope."));
         const cancelSuite = invoke("test.run", targetChoice);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
-        await dismissQuickInput(portFile, "Select a Sarga test case or suite");
         await cancelSuite;
+        const closed = [...webviewTabs()].reverse().find(panel => panel.label === "Sarga Run");
+        assert.ok(closed);
+        closed.dispose();
         const preserved = invoke("test.run", targetChoice);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
-        await chooseQuickPickItem(portFile, "Select a Sarga test case or suite", gradleTest.suite);
-        await chooseDialogButton(portFile, "Run the selected Sarga test?", "Approve");
         await preserved;
+        const runPanel = [...webviewTabs()].reverse().find(panel => panel.label === "Sarga Run");
+        assert.ok(runPanel);
+        assert.equal(runPanel.evaluate('document.querySelector("[data-action=run]").disabled'), true);
+        runPanel.evaluate('document.querySelector("[data-action^=suite]").click()');
+        assert.equal(runPanel.evaluate('document.querySelector("[role=checkbox]").getAttribute("aria-checked")'), "true");
+        runPanel.evaluate('document.querySelector("[data-action=run]").click()');
+        await chooseDialogButton(portFile, "Run the selected Sarga test?", "Approve");
         await assertTestExplorerItem(portFile, gradleTest.id, "failed");
+        await assertWebview(portFile, "Sarga Run", '!document.querySelector("[data-action=run]").disabled');
         await invoke("test.results", { ...targetChoice, workflow: { testResult: reported, artefacts: [], logUris: [] } });
         assert.ok(vscode.window.activeTextEditor?.document.getText().includes("Expected light output 12."));
         sdk.verify();

@@ -8,6 +8,7 @@ import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { testOutcome } from "./TestOutcome";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
+import { VsCodeTestRunView } from "./VsCodeTestRunView";
 
 type TestSubmission = { readonly method: string; readonly input: unknown; readonly previous?: TestCaseResult };
 type MatrixAction = vscode.QuickPickItem & { readonly cell?: TestCaseResult };
@@ -24,7 +25,7 @@ export class VsCodeTesting implements vscode.Disposable {
         private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
         private readonly requests: Pick<SargaRequests, "read" | "run">,
         private readonly output: vscode.LogOutputChannel,
-        private readonly views: Pick<ReadOnlyViews, "open">,
+        private readonly views: Pick<ReadOnlyViews, "open" | "presentationPanel" | "updatePresentationPanel" | "openSource">,
     ) {
         this.controller.refreshHandler = async () => {
             try {
@@ -142,18 +143,14 @@ export class VsCodeTesting implements vscode.Disposable {
             await this.views.open("Sarga Run", "No tests in this scope.");
             return;
         }
-        const suites = new Map<string, TestCaseRef[]>();
-        for (const test of cases) {
-            const members = suites.get(test.suite) ?? [];
-            members.push(test);
-            suites.set(test.suite, members);
-        }
-        const selection = await vscode.window.showQuickPick([
-            ...[...suites].map(([label, tests]) => ({ label, description: `Suite · ${tests.length} tests`, tests })),
-            ...cases.map(test => ({ label: test.id, description: test.suite, tests: [test] })),
-        ], { title: "Select a Sarga test case or suite" });
-        if (selection) await this.run(new vscode.TestRunRequest(selection.tests.map(test => this.install(test))), undefined,
-            (_item, test) => this.testSelection(test, source));
+        new VsCodeTestRunView(this.views, cases, async chosen => {
+            const current = await this.catalogue(target, source.build);
+            if (chosen.some(test => !current.some(candidate => isDeepStrictEqual(candidate, test)))) {
+                throw new Error("The selected test catalogue changed. Discover its tests again.");
+            }
+            await this.run(new vscode.TestRunRequest(chosen.map(test => this.install(test))), undefined,
+                (_item, test) => this.testSelection(test, source));
+        });
     }
 
     async refreshTarget(target: TargetRef, selectSource = false): Promise<void> {

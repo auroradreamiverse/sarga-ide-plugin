@@ -11,22 +11,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 internal class IntellijTestSelection(
     private val requests: IntellijRequests,
 ) {
-    suspend fun select(
-        target: TargetRef,
-        showEmpty: suspend () -> Unit = {},
-    ): IntellijReviewedTest? {
+    suspend fun discover(target: TargetRef): Pair<ArtefactRef?, List<TestCaseRef>>? {
         val sources =
             listOf("Project tests" to null) +
                 testBuilds(target).map { build ->
                     (build.format + " · " + build.uri) to build
                 }
         val selection = requests.choose("Sarga Test Discovery Source", sources) { it.first } ?: return null
-        val build = selection.second
-        val tests = catalogue(target, build)
-        if (tests.isEmpty()) showEmpty()
-        return requests.choose("Sarga Test Case", tests) { "${it.suite} · ${it.id}" }?.let { selected ->
-            prepare(selected, build)
-        }
+        return selection.second to catalogue(target, selection.second)
     }
 
     suspend fun prepare(

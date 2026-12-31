@@ -75,7 +75,7 @@ internal class IntellijEvidenceViews(
 
     private val galleries = mutableMapOf<URI, SargaEditorFile>()
 
-    private fun openEditor(
+    internal fun openEditor(
         title: String,
         component: JComponent,
         owner: Disposable? = null,

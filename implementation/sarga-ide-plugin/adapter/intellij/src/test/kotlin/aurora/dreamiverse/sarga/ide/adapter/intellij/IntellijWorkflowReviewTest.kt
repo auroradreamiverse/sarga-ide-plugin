@@ -22,12 +22,15 @@ internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
                 .ref
         val tests = IntellijTestSelection(requests)
         select("Sarga Test Discovery Source") { labels -> labels.single { it.endsWith(build.uri.toString()) } }
-        select("Sarga Test Case") { labels ->
-            assertTrue(labels.any { it.endsWith(" · incorrect-distance") })
-            labels.single { it.endsWith(" · correct-distance") }
-        }
         select("Review Sarga Test Cell") { labels -> labels.first() }
-        val selection = checkNotNull(interact { tests.select(target) })
+        val selection =
+            checkNotNull(
+                interact {
+                    val (retained, catalogue) = checkNotNull(tests.discover(target))
+                    assertTrue(catalogue.any { it.id == "incorrect-distance" })
+                    tests.prepare(catalogue.single { it.id == "correct-distance" }, retained)
+                },
+            )
         val cell = checkNotNull(selection.choice)
         assertEquals("correct-distance", selection.test.id)
         assertEquals(build, selection.build)
@@ -37,7 +40,7 @@ internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
         assertTrue(cell.prerequisites.isEmpty())
 
         select("Sarga Test Discovery Source", exit = DialogWrapper.CANCEL_EXIT_CODE) { "Project tests" }
-        assertNull(interact { tests.select(target) })
+        assertNull(interact { tests.discover(target) })
     }
 
     fun testSavedJvmArchiveCanBeReopenedAsReadOnlyPublicApiEvidence() {
