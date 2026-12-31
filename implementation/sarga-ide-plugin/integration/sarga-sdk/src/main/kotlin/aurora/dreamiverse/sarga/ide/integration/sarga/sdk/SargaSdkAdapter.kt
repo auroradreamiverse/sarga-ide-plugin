@@ -5,6 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
@@ -85,6 +87,11 @@ class SargaSdkAdapter(
     }
 
     override fun buildHierarchy(project: ProjectSnapshot): Result<BuildHierarchy> = SdkBuildHierarchy().read(project)
+
+    override fun reviewBuildItem(
+        project: ProjectSnapshot,
+        query: BuildItemReviewQuery,
+    ): Result<BuildItemReview> = SdkBuildItemReview { buildItemSource(project, it) }.read(project, query)
 
     override fun buildItemSource(
         project: ProjectSnapshot,

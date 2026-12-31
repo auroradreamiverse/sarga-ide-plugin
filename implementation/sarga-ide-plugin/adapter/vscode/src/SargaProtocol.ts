@@ -1,3 +1,4 @@
+import type { BuildItemReview } from "./BuildHierarchyProtocol";
 import type { SourceSpan } from "./ActionContextProtocol";
 import type { PresentationWorkspaceSnapshot } from "./CreativeProtocol";
 
@@ -192,6 +193,7 @@ export interface BuildRequest {
     readonly declaredAction?: BuildAction;
     readonly inputReceipts?: Readonly<Record<string, ArtefactRef>>;
     readonly destinationId?: string;
+    readonly itemReview?: BuildItemReview;
 }
 
 export interface BuildOutput {

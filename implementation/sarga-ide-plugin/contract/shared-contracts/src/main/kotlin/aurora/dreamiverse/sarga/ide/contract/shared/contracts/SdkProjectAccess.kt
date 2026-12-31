@@ -12,6 +12,12 @@ data class DeclaredProjectTargets(
 
 /** Reads declared targets and capabilities and uses supported SDK workspace preparation operations. */
 interface SdkProjectAccess {
+    /** Reads the current exact producer and source revision for an item Build. */
+    fun reviewBuildItem(
+        project: ProjectSnapshot,
+        query: BuildItemReviewQuery,
+    ): Result<BuildItemReview> = BuildItemReviewer.Unavailable.review(query)
+
     /** Resolves the canonical authored source for the selected build item. */
     fun buildItemSource(
         project: ProjectSnapshot,

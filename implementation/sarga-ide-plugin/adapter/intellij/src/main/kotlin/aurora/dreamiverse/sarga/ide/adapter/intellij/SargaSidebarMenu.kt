@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
@@ -114,11 +115,12 @@ private object SidebarEligibility {
     ): String? {
         val binding = node.measurement?.binding
         val override = binding != null && !isDeclaredMeasurement(binding)
-        if (override && action in setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG)) {
+        if (override && action in setOf(SidebarAction.RUN, SidebarAction.DEBUG)) {
             return "This Sarga action does not admit a measurement override."
         }
+        val authoredBuild = action == SidebarAction.BUILD && node.hierarchy != null
         val fallback = action in setOf(SidebarAction.BUILD, SidebarAction.TESTS) && target?.exposes("gradle") == true
-        return action.capability?.takeUnless { fallback }?.let {
+        return action.capability?.takeUnless { authoredBuild || fallback }?.let {
             target
                 ?.capabilities
                 ?.unavailable
@@ -180,7 +182,7 @@ private object SidebarEligibility {
         val pipeline = item?.kind == BuildHierarchyKind.PIPELINE
         val scopedPipeline = pipeline && target != null
         val source = node.measurement != null || item?.source != null || item?.sourceType != null
-        val build = target.exposes("build.actions.list") || target.exposes("gradle")
+        val build = itemBuildTarget(node, target) != null
         return listOfNotNull(
             SidebarAction.OPEN,
             SidebarAction.SOURCE.takeIf { source },
@@ -224,7 +226,8 @@ private class IntellijSidebarActions(
         check(
             adapter.snapshots().any { it.workspace == node.project.workspace },
         ) { "Select the current Sarga project." }
-        val target = itemTarget(node)
+        val owner = itemTarget(node)
+        val target = if (action == SidebarAction.BUILD) itemBuildTarget(node, owner) else owner
         val entry = node.entry?.selection as? IntellijInventorySelection.GameEntry
         if (action == SidebarAction.TESTS) {
             val test = node.entry?.selection as? IntellijInventorySelection.Test
@@ -402,15 +405,9 @@ private class IntellijSidebarActions(
                 },
             )
         } else if (action == SidebarAction.BUILD) {
-            menu.invoke(
-                IntellijActionAnchor(
-                    null,
-                    node,
-                    workspace,
-                    sidebarSubject = IntellijActionSubject(target = target.ref),
-                ),
-                "build.target",
-            )
+            val hierarchy = checkNotNull(node.hierarchy) { "Select a current registered build item." }
+            val bindings = hierarchy.item.measurementInputs.mapNotNull { hierarchy.measurement(workspace, it).binding }
+            IntellijBuildItemFlow(project).open(BuildItemReviewQuery(target.ref, hierarchy.item.id, bindings))
         } else if (buildItem?.kind == BuildHierarchyKind.PIPELINE) {
             pipeline(node, target, buildItem.selector, action)
         } else {
@@ -478,6 +475,21 @@ private fun itemTarget(node: IntellijInventoryNode): TargetModel? {
         }
     return project.targets.singleOrNull { it.ref.module == owner }
 }
+
+private fun itemBuildTarget(
+    node: IntellijInventoryNode,
+    owner: TargetModel?,
+): TargetModel? =
+    owner ?: node.hierarchy
+        ?.item
+        ?.libraryTargets
+        .orEmpty()
+        .firstNotNullOfOrNull { id ->
+            node.project.targets.find { model ->
+                val ref = model.ref
+                id == if (ref.target.startsWith(':')) ref.target else "${ref.module.trimEnd(':')}:${ref.target}"
+            }
+        }
 
 private fun isDeclaredMeasurement(binding: BuildMeasurementBinding): Boolean =
     Path.of(binding.variant) == Path.of(binding.query.workspace.root).resolve(binding.query.input)

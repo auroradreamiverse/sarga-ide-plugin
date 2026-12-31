@@ -5,6 +5,9 @@ import java.util.HexFormat
 
 /** Exposes the open, import, target selection and creation interactions. */
 interface ProjectClientApi : ProjectScaffoldingClientApi {
+    /** Reviews the current declared producer and its exact authored inputs. */
+    val buildItemReview: BuildItemReviewer get() = BuildItemReviewer.Unavailable
+
     /** Resolves the canonical authored source for the selected build item. */
     fun buildItemSource(query: BuildItemSourceQuery): Result<SourceSpan> =
         Result.failure(

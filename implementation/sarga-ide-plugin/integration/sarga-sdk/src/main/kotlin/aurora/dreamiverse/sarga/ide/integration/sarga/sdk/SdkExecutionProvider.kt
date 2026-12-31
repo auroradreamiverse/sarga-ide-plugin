@@ -77,19 +77,20 @@ internal class SdkExecutionProvider(
             sdkFailure("sdk.build-actions", failure)
         }
 
-    override fun check(request: BuildRequest): Result<List<Diagnostic>> = try {
-        if (!approved(request)) {
-            sdkFailure("sdk.unapproved", "Select and approve the exact Sarga compile request.")
-        } else if (declaredBuild.supports(request)) {
-            declaredBuild.check(request)
-        } else if (!supportsCompile(request)) {
-            channel.unsupported(missingCompileCommand ?: "validation of the requested compile selection")
-        } else {
-            compileSelection.check(request.target, selector(request.target))
+    override fun check(request: BuildRequest): Result<List<Diagnostic>> =
+        try {
+            if (!approved(request)) {
+                sdkFailure("sdk.unapproved", "Select and approve the exact Sarga compile request.")
+            } else if (declaredBuild.supports(request)) {
+                declaredBuild.check(request)
+            } else if (!supportsCompile(request)) {
+                channel.unsupported(missingCompileCommand ?: "validation of the requested compile selection")
+            } else {
+                compileSelection.check(request.target, selector(request))
+            }
+        } catch (failure: Exception) {
+            sdkFailure("sdk.compile-selection", failure)
         }
-    } catch (failure: Exception) {
-        sdkFailure("sdk.compile-selection", failure)
-    }
 
     override fun build(request: BuildRequest): Operation<BuildOutput> =
         SdkOperation(request.action) {
@@ -101,9 +102,11 @@ internal class SdkExecutionProvider(
                 val feature =
                     missingCompileCommand ?: "compilation for the requested dialect, variant, platform or profile"
                 channel.unsupported(feature)
+            } else if (request.itemReview?.let { !SdkBuildItemReview.unchanged(it) } == true) {
+                sdkFailure("sdk.compile-selection", "The authored build item changed. Review it again.")
             } else {
                 val output = channel.outputDirectory("build/sarga/ide/$id").resolve("code.jar")
-                val selection = selector(request.target)
+                val selection = selector(request)
                 val arguments = listOf("compile", "--target", selection, "--jar", output.toString())
                 val reply = execute(channel, listOf("-C", root.toString()) + arguments)
                 if (reply.exitCode != 0) {
@@ -118,8 +121,22 @@ internal class SdkExecutionProvider(
                             "The published archive is outside the workspace: $output",
                         )
                     }
+                    if (request.itemReview != null && !SdkPlanArchiveIndex.hasSelectedPlan(published, selection)) {
+                        return@SdkOperation sdkFailure(
+                            "sdk.build-output",
+                            "Sarga did not publish the reviewed plan for $selection.",
+                        )
+                    }
+                    val format = if (request.itemReview == null) "jar" else "sarga-plan-archive"
                     val artefact =
-                        ArtefactRef(output.toUri(), "jar", artefactDigest(published), request.target, id, null)
+                        ArtefactRef(
+                            output.toUri(),
+                            format,
+                            artefactDigest(published),
+                            request.target,
+                            id,
+                            request.itemReview?.source,
+                        )
                     channel.artefacts.record(artefact)
                     Result.success(BuildOutput(request, artefact, listOf(artefact), false, emptyList()))
                 }
@@ -140,7 +157,8 @@ internal class SdkExecutionProvider(
 
     private fun supportsCompile(request: BuildRequest): Boolean =
         request.action == "compile" && missingCompileCommand == null &&
-            request.target.dialect == SourceDialect.KOTLIN && request.variant == request.target.target &&
+            (request.itemReview != null || request.target.dialect == SourceDialect.KOTLIN) &&
+            request.variant == request.target.target &&
             request.profile == null &&
             request.platform in setOf("jvm", System.getProperty("os.name")) &&
             request.architecture in setOf("any", System.getProperty("os.arch"))
@@ -150,5 +168,6 @@ internal class SdkExecutionProvider(
             request.declaredAction?.matches(request) != false &&
             request.grant.approvesSdkAction(request.target, request.action, request.approvalFingerprint)
 
-    private fun selector(target: TargetRef): String = "${target.module.trimEnd(':')}:${target.target}"
+    private fun selector(request: BuildRequest): String =
+        request.itemReview?.item?.selector ?: request.target.sdkTargetId()
 }

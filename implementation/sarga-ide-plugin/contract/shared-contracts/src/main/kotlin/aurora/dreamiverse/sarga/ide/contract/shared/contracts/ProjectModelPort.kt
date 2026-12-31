@@ -2,6 +2,9 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes project import and target selection to clients. */
 interface ProjectModelPort {
+    /** Reviews the current declared producer and its exact authored inputs. */
+    val buildItemReview: BuildItemReviewer get() = BuildItemReviewer.Unavailable
+
     /** Resolves the canonical authored source for the selected build item. */
     fun buildItemSource(query: BuildItemSourceQuery): Result<SourceSpan> =
         Result.failure(

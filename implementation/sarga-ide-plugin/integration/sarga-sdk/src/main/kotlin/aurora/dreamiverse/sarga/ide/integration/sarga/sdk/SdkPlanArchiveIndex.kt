@@ -12,6 +12,14 @@ import java.util.jar.JarFile
 
 /** Presents the packaged declaration index for archives with a provider-specific plan format. */
 internal object SdkPlanArchiveIndex {
+    fun hasSelectedPlan(
+        path: Path,
+        selector: String,
+    ): Boolean =
+        readEntries(path, 0, DEFAULT_PAGE_SIZE).any { record ->
+            sdkIdeText(record, "target") == selector && declaration(record, emptyList()).relativeLocator != null
+        }
+
     fun continues(query: ArtefactProjectionQuery): Boolean =
         query.kind == "planDeclarations" && query.ref.format == "sarga-plan-archive" &&
             query.cursor?.startsWith("$CURSOR_ROOT.") == true

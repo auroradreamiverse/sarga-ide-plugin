@@ -8,18 +8,19 @@ import type { TargetModel } from "./SargaProtocol";
 import type { VsCodeCreativeViews } from "./VsCodeCreativeViews";
 import type { VsCodeContextualActions } from "./VsCodeContextualActions";
 import type { ProjectTreeItem, VsCodeProjectTree } from "./VsCodeProjectTree";
+import type { VsCodeRunDebugViews } from "./VsCodeRunDebugViews";
 import type { VsCodeTargetDetails } from "./VsCodeTargetDetails";
 
 export class VsCodeProjectItemActions {
     constructor(private readonly tree: VsCodeProjectTree, private readonly contextual: VsCodeContextualActions,
         private readonly views: ReadOnlyViews, private readonly targets: VsCodeTargetDetails,
-        private readonly creative: VsCodeCreativeViews) {}
+        private readonly creative: VsCodeCreativeViews, private readonly execution: Pick<VsCodeRunDebugViews, "buildItem">) {}
 
     async open(item: ProjectTreeItem, action: ProjectItemCommand): Promise<void> {
         const workspace = this.tree.itemWorkspace(item);
         if (!workspace) return;
         const { buildItem, gameEntry, measurement } = item.selection;
-        const target = this.tree.itemTarget(item);
+        const target = action === "build" ? this.tree.itemBuildTarget(item) : this.tree.itemTarget(item);
         if (action === "open") {
             if ((buildItem || item.contextValue === "sarga.storyboard") && item.command) await vscode.commands.executeCommand(item.command.command, ...item.command.arguments ?? []);
             else if (gameEntry && target) this.showGameEntry(target, gameEntry);
@@ -42,6 +43,11 @@ export class VsCodeProjectItemActions {
             return;
         }
         if (!target) throw new Error("The selected build item has no exact owning target.");
+        if (action === "build" && buildItem) {
+            const measurements = this.tree.buildMeasurements(buildItem, workspace);
+            await this.execution.buildItem({ target: target.ref, itemId: buildItem.id, measurements });
+            return;
+        }
         const binding = measurement?.binding;
         if (binding && action !== "artefacts" &&
             vscode.Uri.parse(binding.variant).fsPath !== vscode.Uri.joinPath(vscode.Uri.parse(workspace.root), binding.query.input).fsPath) {
@@ -74,10 +80,6 @@ export class VsCodeProjectItemActions {
             const pipeline = { request: { target: target.ref, pipeline: registration.ref, registration, inputs: [] } };
             const actionId = action === "artefacts" ? "pipeline.results" : action === "run" ? "pipeline.run" : undefined;
             if (actionId) await this.contextual.openSelection({ workspace, subject: { workflow: { pipeline } } }, actionId);
-            return;
-        }
-        if (action === "build") {
-            await this.contextual.openSelection({ workspace, subject: { target: target.ref } }, "build.target");
             return;
         }
         const source = await this.tree.itemSource(item, false);

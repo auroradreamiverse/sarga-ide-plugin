@@ -46,6 +46,8 @@ class ProjectClient(
 
     override fun buildHierarchy(workspace: WorkspaceRef): Result<BuildHierarchy> = model.buildHierarchy(workspace)
 
+    override val buildItemReview get() = model.buildItemReview
+
     override fun buildItemSource(query: BuildItemSourceQuery): Result<SourceSpan> = model.buildItemSource(query)
 
     override fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> = model.measurements(query)

@@ -3,11 +3,12 @@ import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type { ActionContextResult, ContextualActionCandidate, SourceSpan } from "./ActionContextProtocol";
 import type { ContextualActionHandler, ContextualActionInvocation } from "./VsCodeContextualActions";
+import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import type { ArtefactView } from "./CreativeProtocol";
 import { serverCommand } from "./PackagedServers";
 import {
-    ActionGrant, ArtefactRef, BuildAction, BuildOutput, BuildRequest, BuildRunRequest,
+    ActionGrant, ArtefactRef, BuildAction, BuildOutput, BuildRequest, BuildRunRequest, Diagnostic,
     LaunchRequest, OperationPhase, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
 } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
@@ -280,6 +281,37 @@ export class VsCodeRunDebugViews {
         const request = target && await this.chooseBuild(target);
         if (!request) return;
         await this.executeBuild(request);
+    }
+
+    async buildItem(query: BuildItemReviewQuery): Promise<void> {
+        const review = await this.requests.read<BuildItemReview>("sarga/build/reviewItem", query);
+        const { target } = query;
+        const details = [
+            `${buildItemLabels[review.item.kind]} · ${review.item.selector}`,
+            `Target · ${target.module} · ${target.target}`,
+            `Sarga compiler · ${target.sdk} · ${target.dialect === "JAVA" ? "Java" : "Kotlin"}`,
+            `Source · ${review.source.uri}`,
+            `Source SHA-256 · ${review.source.contentDigest}`,
+            ...review.measurements.map(binding => `${binding.query.input} · ${binding.variant} · SHA-256 ${binding.digest.digest}`),
+            ...(review.item.libraryTargets ?? []).map(input => `Declared library · ${input}`),
+            ...review.item.outputs.map(output => `Declared output · ${output}`),
+            "Build output · Sarga plan archive",
+            ...review.diagnostics.map(item => item.message),
+        ].join("\n");
+        await this.views.open("Sarga Run", details);
+        if (review.diagnostics.length) return;
+        const grant = await reviewGrant(target.workspace, "compile", review.fingerprint,
+            "Build the selected Sarga item?", details);
+        if (!grant) return;
+        const request: BuildRequest = {
+            target, action: "compile", variant: target.target, role: "client", platform: "jvm", architecture: "any",
+            grant, itemReview: review,
+        };
+        const diagnostics = await this.requests.read<readonly Diagnostic[]>("sarga/build/validate", request);
+        const error = diagnostics.find(issue => issue.severity === "error");
+        if (error) throw new Error(error.message);
+        const result = await this.executeBuild(request);
+        await this.views.open("Sarga Run", [details, "", ...result.produced.map(output => output.uri)].join("\n"));
     }
 
     async buildContext(choice: ContextualActionCandidate): Promise<void> {

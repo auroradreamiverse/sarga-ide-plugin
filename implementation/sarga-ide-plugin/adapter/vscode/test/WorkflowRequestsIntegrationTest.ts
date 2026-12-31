@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { after, before, test } from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type * as vscode from "vscode";
 import { CancellationToken, CancellationTokenSource, createMessageConnection, type MessageConnection } from "vscode-jsonrpc/node";
@@ -14,9 +14,10 @@ import { URI } from "vscode-uri";
 import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, WorkspaceEdit } from "vscode-languageclient/node";
 import type { ActionContextResult, ActionContextSelection, ActionSource, PreparedActionContext, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
 import type { PresentationWorkspaceSnapshot } from "../src/CreativeProtocol";
+import type { BuildHierarchy, BuildItemReview, BuildItemReviewQuery } from "../src/BuildHierarchyProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
-import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldProjectCatalogue, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
+import type { ActionGrant, BuildAction, BuildOutput, BuildRequest, Diagnostic, ProjectSnapshot, ScaffoldProjectCatalogue, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
 import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
 import { assertDialog, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
@@ -427,11 +428,81 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
         assert.equal(editor.explorerSelections.at(-1)?.toString(), exactInput);
         assert.equal(editor.window.activeTextEditor?.document.uri.toString(), exactInput);
         assert.equal(sidebar.evaluate(`(${measurementRow}).getAttribute("aria-selected")`), "true");
+        if (installedSdk) {
+            assert.equal(menu["sargaItem.build"], true);
+            await editor.commands.executeCommand("sarga.projectItem.build", menu);
+            const view = await until(() => editor.window.activeTextEditor?.document.getText().includes(
+                "does not admit a measurement override") ? editor.window.activeTextEditor : undefined, "selected measurement review");
+            assert.match(view.document.getText(), /alternate-band.*ring-band-measurements\.json/u);
+        }
     } finally {
         await plugin.deactivate();
         useLanguageConnection(undefined);
         editor.resetEditor(folder);
         await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [], removed: [registered] } });
+    }
+});
+
+const lotusBuildFixture = process.env.SARGA_IDE_LOTUS_BUILD_FIXTURE;
+
+test("builds the exact reviewed LotusRing component and pipeline and rejects a stale measurement", {
+    skip: !installedSdk || !lotusBuildFixture, timeout: 240_000,
+}, async () => {
+    const root = await realpath(lotusBuildFixture!);
+    const snapshot = await open(root);
+    const graph = await requestWorkflow<BuildHierarchy>(connection, "sarga/project/buildHierarchy",
+        snapshot.workspace, ignoreDiagnostics);
+    const band = await reviewedRequest(":band");
+    assert.equal(band.itemReview.measurements.length, 1);
+    const measurement = fileURLToPath(band.itemReview.measurements[0].variant);
+    const contents = await readFile(measurement);
+    await writeFile(measurement, Buffer.concat([contents, Buffer.from("\n")]));
+    try {
+        await assert.rejects(operation("sarga/build/start", band), /build\.item-stale/u);
+    } finally {
+        await writeFile(measurement, contents);
+    }
+    await assertPlan(band);
+    await assertPlan(await reviewedRequest(":lotus-m1-studio-assets"));
+
+    async function reviewedRequest(selector: string): Promise<BuildRequest & { itemReview: BuildItemReview }> {
+        const item = graph.items.find(candidate => candidate.selector === selector);
+        assert.ok(item, selector);
+        const model = snapshot.targets.find(({ ref }) => {
+            const id = `${ref.module.replace(/:$/u, "")}:${ref.target}`;
+            return item.targetId === id || item.libraryTargets?.includes(id);
+        });
+        assert.ok(model, JSON.stringify(snapshot.problems));
+        const target = model.ref;
+        const query: BuildItemReviewQuery = { target, itemId: item.id, measurements: [] };
+        const itemReview = await requestWorkflow<BuildItemReview>(connection, "sarga/build/reviewItem", query, ignoreDiagnostics);
+        assert.equal(itemReview.item.selector, selector);
+        assert.deepEqual(itemReview.diagnostics, []);
+        assert.match(itemReview.source.contentDigest ?? "", /^[a-f0-9]{64}$/u);
+        return {
+            target, itemReview, action: "compile", variant: target.target, role: "client", platform: "jvm", architecture: "any",
+            grant: { workspace: target.workspace, action: "compile", trusted: true, selectionFingerprint: itemReview.fingerprint,
+                confirmation: "Build this reviewed LotusRing plan" },
+        };
+    }
+
+    async function assertPlan(request: BuildRequest & { itemReview: BuildItemReview }) {
+        const problems = await requestWorkflow<readonly Diagnostic[]>(connection, "sarga/build/validate", request, ignoreDiagnostics);
+        assert.deepEqual(problems, []);
+        const output = await operation<BuildOutput>("sarga/build/start", request);
+        const archive = output.primary;
+        assert.ok(archive);
+        assert.equal(archive.format, "sarga-plan-archive");
+        assert.deepEqual(archive.source, request.itemReview.source);
+        const path = fileURLToPath(archive.uri);
+        assert.equal(archive.identity, createHash("sha256").update(await readFile(path)).digest("hex"));
+        const { stdout } = await execute("unzip", ["-p", path, "META-INF/sarga/plans/index.json"]);
+        const index = JSON.parse(stdout) as { default: string; entries: readonly { target: string; path: string; sha256: string }[] };
+        assert.equal(index.default, request.itemReview.item.selector);
+        const entry = index.entries.find(item => item.target === index.default);
+        assert.ok(entry);
+        const member = await execute("unzip", ["-p", path, entry.path], { encoding: "buffer" });
+        assert.equal(createHash("sha256").update(member.stdout).digest("hex"), entry.sha256);
     }
 });
 

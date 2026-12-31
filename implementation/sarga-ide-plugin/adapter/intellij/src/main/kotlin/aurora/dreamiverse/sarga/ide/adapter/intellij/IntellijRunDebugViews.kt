@@ -94,7 +94,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
         buildOutput(selection)
     }
 
-    private suspend fun buildOutput(selection: BuildRequest): BuildOutput {
+    suspend fun buildOutput(selection: BuildRequest): BuildOutput {
         val output = views.console("Build ${selection.target.target}")
         val published = ConcurrentHashMap.newKeySet<ArtefactRef>()
         val result =

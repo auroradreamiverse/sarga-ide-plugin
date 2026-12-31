@@ -1,4 +1,5 @@
-import type { BuildMeasurementQuery } from "./BuildMeasurementProtocol";
+import type { SourceSpan } from "./ActionContextProtocol";
+import type { BuildMeasurementBinding, BuildMeasurementQuery } from "./BuildMeasurementProtocol";
 import type { Diagnostic, TargetRef, WorkspaceRef } from "./SargaProtocol";
 
 export enum BuildHierarchyKind {
@@ -26,6 +27,7 @@ export interface BuildHierarchyItem {
     readonly usedBy: readonly string[];
     readonly stages?: readonly BuildHierarchyStage[];
     readonly measurementInputs?: readonly string[];
+    readonly libraryTargets?: readonly string[];
 }
 
 export interface BuildHierarchyStage {
@@ -53,4 +55,19 @@ export interface BuildItemSourceQuery {
     readonly measurement?: BuildMeasurementQuery;
     readonly variant?: string;
     readonly gameTarget?: TargetRef;
+}
+
+export interface BuildItemReviewQuery {
+    readonly target: TargetRef;
+    readonly itemId: string;
+    readonly measurements: readonly BuildMeasurementBinding[];
+}
+
+export interface BuildItemReview {
+    readonly query: BuildItemReviewQuery;
+    readonly item: BuildHierarchyItem;
+    readonly source: SourceSpan;
+    readonly measurements: readonly BuildMeasurementBinding[];
+    readonly fingerprint: string;
+    readonly diagnostics: readonly Diagnostic[];
 }

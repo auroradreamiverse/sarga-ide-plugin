@@ -11,7 +11,7 @@ export const projectItemCommands = [
 export type ProjectItemCommand = typeof projectItemCommands[number];
 
 export function projectItemMenu(item: ProjectTreeItem, target?: TargetModel,
-    scope: readonly TargetModel[] = []): readonly ProjectItemCommand[] {
+    scope: readonly TargetModel[] = [], buildAvailable = !!target): readonly ProjectItemCommand[] {
     const { buildItem, gameEntry, measurement, entry } = item.selection;
     const workflow = entry?.actionSubject && "workflow" in entry.actionSubject ? entry.actionSubject.workflow : undefined;
     if (workflow && "test" in workflow) return ["tests"];
@@ -36,7 +36,7 @@ export function projectItemMenu(item: ProjectTreeItem, target?: TargetModel,
         return ordered({
             open: true,
             source: !!(measurement || buildItem.source || buildItem.sourceType),
-            build: !!target && (applies("build.actions.list") || available.includes("gradle")),
+            build: buildAvailable,
             run: (pipeline && !!target) || applies("run.plan"),
             debug: !pipeline && applies("debug.launch"),
             artefacts: (pipeline && !!target) || applies("receipts.list"),
@@ -54,11 +54,12 @@ function ordered(enabled: Partial<Record<ProjectItemCommand, boolean>>): Project
 
 export function projectItemProblem(item: ProjectTreeItem, action: ProjectItemCommand, target?: TargetModel): string | undefined {
     const binding = item.selection.measurement?.binding;
-    if (binding && ["build", "run", "debug"].includes(action)) {
+    if (binding && ["run", "debug"].includes(action)) {
         const { query } = binding;
         const declared = posix.join(URI.parse(query.workspace.root).path, query.input);
         if (declared !== URI.parse(binding.variant).path) return "This Sarga action does not admit a measurement override.";
     }
+    if (action === "build" && item.selection.buildItem) return undefined;
     const capability = requirements[action];
     if (!capability || !target || target.capabilities.available.includes(capability)) return undefined;
     if ((action === "build" || action === "tests") && target.capabilities.available.includes("gradle")) return undefined;

@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 internal class BuildRoute {
     fun gradleRequest(request: BuildRequest): Result<GradleTaskRequest?> {
         val declared = request.declaredAction
+        val item = request.itemReview
         return when {
             !approved(request) -> {
                 failure("build.unapproved", "Approve the exact target and build action.")
@@ -17,6 +18,14 @@ internal class BuildRoute {
 
             !complete(request) -> {
                 failure("build.selection", "Choose a complete build target, variant and platform.")
+            }
+
+            item != null && !itemMatches(request) -> {
+                failure("build.item-selection", "Use the reviewed compiler and target for this build item.")
+            }
+
+            item?.diagnostics?.isNotEmpty() == true -> {
+                Result.failure(item.diagnostics)
             }
 
             declared?.matches(
@@ -44,6 +53,10 @@ internal class BuildRoute {
             }
         }
     }
+
+    private fun itemMatches(request: BuildRequest): Boolean =
+        request.itemReview?.query?.target == request.target &&
+            request.action == "compile" && request.declaredAction == null
 
     private fun approved(request: BuildRequest): Boolean {
         val grant = request.grant

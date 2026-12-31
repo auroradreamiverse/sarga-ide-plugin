@@ -7,6 +7,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
@@ -144,6 +145,10 @@ internal class SargaWorkflowRequests(
     fun createNewProject(approval: ScaffoldProjectApproval) =
         operations.read { clients.project.createProject(approval) }
 
+    @JsonRequest("build/reviewItem")
+    fun reviewBuildItem(request: BuildItemReviewQuery) =
+        operations.read { target(request.target) { clients.project.buildItemReview.review(request) } }
+
     @JsonRequest("build/actions")
     fun buildActions(request: TargetRef) =
         operations.read { target(request) { clients.execution.buildCatalogue.actions(request) } }
@@ -155,10 +160,16 @@ internal class SargaWorkflowRequests(
         }
 
     @JsonRequest("build/validate")
-    fun validate(request: BuildRequest) = operations.read { target(request.target) { clients.execution.validate(request) } }
+    fun validate(request: BuildRequest) =
+        operations.read { target(request.target) { reviewedBuild(request) { clients.execution.validate(request) } } }
 
     @JsonRequest("build/start")
-    fun build(request: WorkflowRequest<BuildRequest>) = launch(request, { it.target }, clients.execution::build)
+    fun build(request: WorkflowRequest<BuildRequest>) =
+        operations.run(request.progressToken, workspace = request.input.target.workspace) {
+            target(request.input.target) {
+                reviewedBuild(request.input) { Result.success(clients.execution.build(request.input)) }
+            }
+        }
 
     @JsonRequest("run/destinations")
     fun destinations(request: TargetRef) = operations.read { target(request) { clients.execution.destinations(request) } }
@@ -487,6 +498,35 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("operations/cancel")
     fun cancel(request: CancelOperation) = operations.read { operations.cancel(request.id) }
+
+    private inline fun <T> reviewedBuild(
+        request: BuildRequest,
+        work: () -> Result<T>,
+    ): Result<T> {
+        val review = request.itemReview ?: return work()
+        val current = clients.project.buildItemReview.review(review.query)
+        return when {
+            current is Result.Failure -> {
+                current
+            }
+
+            review.query.target != request.target || request.action != "compile" || request.declaredAction != null ||
+                (current as? Result.Success)?.value != review -> {
+                workspaceFailure(
+                    "build.item-stale",
+                    "The declared build item, source or input changed. Review it again.",
+                )
+            }
+
+            review.diagnostics.isNotEmpty() -> {
+                Result.failure(review.diagnostics)
+            }
+
+            else -> {
+                work()
+            }
+        }
+    }
 
     private fun <R, T> launch(
         request: WorkflowRequest<R>,

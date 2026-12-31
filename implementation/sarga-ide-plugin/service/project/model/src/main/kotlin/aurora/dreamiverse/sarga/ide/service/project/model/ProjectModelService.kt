@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.service.project.model
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewer
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
@@ -185,6 +186,14 @@ class ProjectModelService(
                     is Result.Failure -> checked
                     is Result.Success -> hierarchy
                 }
+            }
+        }
+
+    override val buildItemReview =
+        BuildItemReviewer { query ->
+            when (val current = snapshots.read(query.target.workspace)) {
+                is Result.Success -> sdk.reviewBuildItem(current.value, query)
+                is Result.Failure -> current
             }
         }
 

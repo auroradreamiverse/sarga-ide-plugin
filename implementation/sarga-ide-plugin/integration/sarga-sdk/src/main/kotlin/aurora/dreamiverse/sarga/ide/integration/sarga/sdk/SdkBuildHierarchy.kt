@@ -78,6 +78,7 @@ internal class SdkBuildHierarchy(
                     reverse[item.id].orEmpty(),
                     item.placements,
                     item.measurementInputs,
+                    if (item.kind == BuildHierarchyKind.PIPELINE) item.references else emptyList(),
                 )
             }
         return BuildHierarchy(rows, diagnostics)

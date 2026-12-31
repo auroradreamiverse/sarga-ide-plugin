@@ -67,7 +67,7 @@ export class VsCodeAdapter {
 
     async activate(): Promise<void> {
         this.bindings.push(this.tree, this.testing, this.newProject, this.newProject.bind(), this.newModule);
-        const itemActions = new VsCodeProjectItemActions(this.tree, this.contextual, this.views, this.targetDetails, this.creative);
+        const itemActions = new VsCodeProjectItemActions(this.tree, this.contextual, this.views, this.targetDetails, this.creative, this.execution);
         this.tree.bind(this.context.extensionUri, (workspace, label) => this.newModule.open(workspace, label),
             (item, action) => itemActions.open(item, action));
         await this.source.start();

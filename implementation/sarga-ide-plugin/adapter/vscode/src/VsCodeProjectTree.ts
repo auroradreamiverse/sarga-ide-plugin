@@ -104,7 +104,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         const project = this.projects.get(item.selection.root)?.change.project;
         const { target, module } = item.selection;
         const scope = project?.targets.filter(model => target ? sameTreeTarget(model.ref, target) : !module || model.ref.module === module);
-        return projectItemMenu(item, this.itemTarget(item), scope);
+        return projectItemMenu(item, this.itemTarget(item), scope, !!this.itemBuildTarget(item));
     }
 
     itemActionProblem(item: ProjectTreeItem, action: ProjectItemCommand): string | undefined {
@@ -125,6 +125,25 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         }).sort((left, right) => right.size - left.size);
         const preferred = project.targets.filter(({ ref }) => ref.module === owners[0]?.module);
         return preferred.length === 1 ? preferred[0] : undefined;
+    }
+
+    itemBuildTarget(item: ProjectTreeItem): TargetModel | undefined {
+        const owner = this.itemTarget(item);
+        if (owner || item.selection.buildItem?.kind !== BuildHierarchyKind.Pipeline) return owner;
+        const project = this.projects.get(item.selection.root)?.change.project;
+        for (const id of item.selection.buildItem.libraryTargets ?? []) {
+            const declared = project?.targets.find(({ ref }) => id === (ref.target.startsWith(":")
+                ? ref.target : `${ref.module === ":" ? "" : ref.module}:${ref.target}`));
+            if (declared) return declared;
+        }
+        return undefined;
+    }
+
+    buildMeasurements(item: BuildHierarchyItem, workspace: WorkspaceRef) {
+        return (item.measurementInputs ?? []).flatMap(input => {
+            const binding = this.measurementSelection({ workspace, itemSelector: item.selector, input }).binding;
+            return binding ? [binding] : [];
+        });
     }
 
     itemPipeline(target: TargetRef, selector: string) {
