@@ -13,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.gradle.tooling.model.GradleProject
 import java.io.OutputStream
@@ -178,10 +179,24 @@ private fun publishedDialect(root: Path): String? {
             // The SDK validates the complete declaration when it publishes project facts.
             null
         }
-    return manifest?.get("dialect")?.let { dialect ->
-        requireNotNull(dialect.textValue()) { "Sarga project declaration dialect must be kotlin or java." }
-    }
+    return manifest?.get("dialect")?.let(::declaredDialect) ?: sourceRootDialect(manifest)
 }
+
+private fun sourceRootDialect(manifest: JsonNode?): String? {
+    val dialects =
+        manifest
+            ?.path("targets")
+            ?.flatMap { target -> target.path("sourceRoots").toList() }
+            .orEmpty()
+            .mapNotNull { sourceRoot -> sourceRoot.get("dialect") }
+            .map(::declaredDialect)
+            .distinct()
+    require(dialects.size <= 1) { "Sarga project source roots must declare a single dialect." }
+    return dialects.singleOrNull()
+}
+
+private fun declaredDialect(dialect: JsonNode): String =
+    requireNotNull(dialect.textValue()) { "Sarga project declaration dialect must be kotlin or java." }
 
 private fun legacyDialect(root: Path): String? {
     val settings = root.resolve("gradle.properties")

@@ -11,6 +11,7 @@ import java.util.Properties
 
 /** Locates published and Gradle-backed Sarga projects without evaluating their build scripts. */
 internal object WorkspaceDiscovery {
+    private const val PRESENTATION_LOCK = "gradle/presentation.lock.json"
     private val declarations = setOf("sarga.project.json", "sarga.build.json", "sarga.run.json")
     private val gradleInputs =
         setOf(
@@ -60,18 +61,24 @@ internal object WorkspaceDiscovery {
     fun recognizes(
         directory: Path,
         parent: Path?,
-    ): Boolean =
-        Files.isRegularFile(directory.resolve("sarga.project.json"), NOFOLLOW_LINKS) ||
-            Files.isRegularFile(directory.resolve("sarga.build.json"), NOFOLLOW_LINKS) ||
-            presentation(directory) ||
-            ((parent == null || hasGradleSettings(directory)) && sargaGradleProject(directory))
+    ): Boolean {
+        if (Files.isRegularFile(directory.resolve("sarga.project.json"), NOFOLLOW_LINKS) ||
+            Files.isRegularFile(directory.resolve("sarga.build.json"), NOFOLLOW_LINKS)
+        ) {
+            return true
+        }
+        val independent = parent == null || hasGradleSettings(directory)
+        // Module catalogues belong to their project unless they declare an independent root.
+        val presentationRoot = independent || Files.isRegularFile(directory.resolve(PRESENTATION_LOCK), NOFOLLOW_LINKS)
+        return (independent && sargaGradleProject(directory)) || (presentationRoot && presentation(directory))
+    }
 
     fun presentation(directory: Path): Boolean =
-        listOf("src/main/storyboards/library.yaml", "gradle/presentation.lock.json")
+        listOf("src/main/storyboards/library.yaml", PRESENTATION_LOCK)
             .any { Files.isRegularFile(directory.resolve(it), NOFOLLOW_LINKS) }
 
     fun presentationRoot(path: Path): Path? = when {
-        path.endsWith("gradle/presentation.lock.json") -> path.parent?.parent
+        path.endsWith(PRESENTATION_LOCK) -> path.parent?.parent
         path.endsWith("src/main/storyboards/library.yaml") -> path.parent?.parent?.parent?.parent
         else -> null
     }

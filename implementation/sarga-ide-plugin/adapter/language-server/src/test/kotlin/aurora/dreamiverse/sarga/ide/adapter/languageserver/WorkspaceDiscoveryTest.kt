@@ -34,6 +34,26 @@ class WorkspaceDiscoveryTest {
     }
 
     @Test
+    fun keepsModuleStoryboardsWithTheirDeclaredProjectAndDiscoversIndependentRoots() {
+        val project = Files.createDirectory(sandbox.resolve("film"))
+        val module = Files.createDirectories(project.resolve("characters/lead"))
+        val game = Files.createDirectories(project.resolve("fixtures/beacon"))
+        val presentation = Files.createDirectories(project.resolve("tools/gallery"))
+        for (root in listOf(project, game)) {
+            Files.writeString(root.resolve("sarga.project.json"), """{"schemaVersion":1,"projects":[],"targets":[]}""")
+        }
+        for (root in listOf(project, module, presentation)) {
+            val library = Files.createDirectories(root.resolve("src/main/storyboards")).resolve("library.yaml")
+            Files.writeString(library, "schemaVersion: 2\n")
+        }
+        val lock = Files.createDirectories(presentation.resolve("gradle")).resolve("presentation.lock.json")
+        Files.writeString(lock, """{"schemaVersion":1}""")
+
+        assertEquals(listOf(project, game, presentation), WorkspaceDiscovery.projects(sandbox))
+        assertEquals(listOf(module), WorkspaceDiscovery.projects(module))
+    }
+
+    @Test
     fun stopsScanningNestedProjectsWhenTheDiscoveryThreadIsInterrupted() {
         val root = sandbox.toRealPath()
         Files.writeString(root.resolve("sarga.project.json"), "{\"schemaVersion\":1,\"projects\":[],\"targets\":[]}")

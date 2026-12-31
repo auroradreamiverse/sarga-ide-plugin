@@ -52,6 +52,8 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
     fun usesTheNearestPublishedProjectAndRefreshesItsDependencyInputs() {
         val outer = publishedProject(sandbox, SourceDialect.KOTLIN)
         val inner = publishedProject(Files.createDirectories(outer.resolve("src/main/sarga/tools")), SourceDialect.JAVA)
+        val board = presentationCatalogue(outer.resolve("characters/lead"))
+        writePresentationCatalogue(board)
         val outerSource = outer.resolve("src/main/sarga/example/Main.sarga").toUri()
         val innerSource = inner.resolve("src/main/sarga/example/Main.sarga").toUri()
         val changes = mutableListOf<ProjectChange>()
@@ -60,6 +62,7 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
             SargaWorkspaceService(clients.project, changes::add).use { workspace ->
                 workspace.discover(sandbox.toUri())
                 assertEquals(setOf(outer.toUri(), inner.toUri()), changes.map { it.root }.toSet())
+                assertEquals(outer.toUri(), workspace.projectFor(board.toUri())?.workspace?.root)
                 val parent = checkNotNull(workspace.targetFor(outerSource)).ref
                 val child = checkNotNull(workspace.targetFor(innerSource)).ref
                 assertEquals(outer.toUri(), parent.workspace.root)

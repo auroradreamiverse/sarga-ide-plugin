@@ -54,6 +54,42 @@ class GradleAdapterTest {
     }
 
     @Test
+    fun derivesTheDialectFromLegacyPublishedSourceRoots() {
+        val manifest = directory.resolve("sarga.project.json")
+        val project =
+            """
+            {
+              "schemaVersion": 1,
+              "projects": [{"projectPath": ":", "directory": ""}],
+              "targets": [
+                {"id": ":components:prop:main",
+                 "sourceRoots": [{"id": "main", "sargaRoot": "src/main/sarga", "dialect": "java"}]},
+                {"id": ":assemblies:course:main",
+                 "sourceRoots": [{"id": "main", "sargaRoot": "src/main/sarga", "dialect": "java"}]}
+              ]
+            }
+            """.trimIndent()
+        Files.writeString(manifest, project)
+        GradleAdapter().use { adapter ->
+            assertEquals(Result.Success(SourceDialect.JAVA), adapter.dialect(directory.toUri()))
+
+            Files.writeString(manifest, project.replaceFirst("java", "kotlin"))
+            val failure = assertInstanceOf(Result.Failure::class.java, adapter.dialect(directory.toUri()))
+            assertEquals(
+                "Sarga project source roots must declare a single dialect.",
+                failure.diagnostics.single().message,
+            )
+
+            Files.writeString(manifest, project.replaceFirst("\"java\"", "false"))
+            val invalid = assertInstanceOf(Result.Failure::class.java, adapter.dialect(directory.toUri()))
+            assertEquals(
+                "Sarga project declaration dialect must be kotlin or java.",
+                invalid.diagnostics.single().message,
+            )
+        }
+    }
+
+    @Test
     fun rejectsAnArchiveUriAsAWorkspace() {
         val archive = URI.create("jar:" + directory.resolve("gallery.jar").toUri() + "!/")
         val workspace = WorkspaceRef("review", archive, 1L)
