@@ -248,10 +248,8 @@ internal class SargaTextDocumentService(
     override fun documentSymbol(params: DocumentSymbolParams): CompletableFuture<List<Either<SymbolInformation, DocumentSymbol>>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             evaluation.result.value()?.outline.orEmpty().mapNotNull { symbol ->
-                if (symbol.source.uri != document.sourceUri) return@mapNotNull null
-                val range = mapping.authored(symbol.source, document) ?: return@mapNotNull null
                 val kind = symbolKinds[symbol.kind.lowercase()] ?: SymbolKind.Object
-                Either.forRight(DocumentSymbol(symbol.label, kind, range, range, symbol.detail))
+                mapping.outline(symbol, document, kind)?.let { Either.forRight(it) }
             }
         }
 

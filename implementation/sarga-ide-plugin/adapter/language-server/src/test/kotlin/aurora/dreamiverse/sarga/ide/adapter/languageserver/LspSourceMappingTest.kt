@@ -310,6 +310,24 @@ class LspSourceMappingTest {
     }
 
     @Test
+    fun `uses the compiler declaration extent and keeps the selected name inside it`() {
+        val uri = root.resolve("Studio.sarga").toUri()
+        val documents = LspDocuments()
+        val opened = documents.open(uri, 5, "class Studio {\n    val lights = 4\n}")
+        val name = SourceSpan(uri, 5, SourceRange(6, 12))
+        val extent = SourceSpan(uri, 5, SourceRange(0, opened.text.length))
+        val symbol = SourceMatch("Studio", "class", name, null, declaration = extent)
+        val mapper = LspSourceMapping(documents)
+        val outline = checkNotNull(mapper.outline(symbol, opened, SymbolKind.Class))
+        assertEquals(Range(Position(0, 6), Position(0, 12)), outline.selectionRange)
+        assertEquals(Range(Position(0, 0), Position(2, 1)), outline.range)
+        val stale = symbol.copy(declaration = extent.copy(revision = 4))
+        assertEquals(outline.selectionRange, mapper.outline(stale, opened, SymbolKind.Class)?.range)
+        val detached = symbol.copy(source = name.copy(revision = 4))
+        assertNull(mapper.outline(detached, opened, SymbolKind.Class))
+    }
+
+    @Test
     fun `presents SDK signature parameters and ignores an invalid active index`() {
         val uri = root.resolve("Render.sarga").toUri()
         val source = SourceSpan(uri, 5, SourceRange(0, 11))

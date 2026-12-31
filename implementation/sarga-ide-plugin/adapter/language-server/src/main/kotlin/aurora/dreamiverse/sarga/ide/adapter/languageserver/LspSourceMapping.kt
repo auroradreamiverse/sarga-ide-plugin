@@ -9,12 +9,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.DocumentSymbol
 import org.eclipse.lsp4j.InsertTextFormat
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.MarkupContent
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.SemanticTokens
+import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextDocumentEdit
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
@@ -199,3 +201,17 @@ internal fun declaredRoleToken(kind: String): String =
         "sarga.pipeline" -> "namespace"
         else -> kind
     }
+
+internal fun LspSourceMapping.outline(
+    symbol: SourceMatch,
+    current: LspDocument,
+    kind: SymbolKind,
+): DocumentSymbol? {
+    val name = symbol.source
+    val selection = name.takeIf { it.uri == current.sourceUri }?.let { authored(it, current) } ?: return null
+    val extent =
+        symbol.declaration
+            ?.takeIf { it.uri == name.uri && it.range.start <= name.range.start && it.range.end >= name.range.end }
+            ?.let { authored(it, current) } ?: selection
+    return DocumentSymbol(symbol.label, kind, extent, selection, symbol.detail)
+}

@@ -175,4 +175,20 @@ internal fun advertiseStaticAuthoring(
         server.semanticTokensProvider = SemanticTokensWithRegistrationOptions(legend, true)
     }
     if (client.inlayHint?.dynamicRegistration == false) server.setInlayHintProvider(true)
+    advertiseStaticNavigation(server, client)
+}
+
+private fun advertiseStaticNavigation(
+    server: ServerCapabilities,
+    client: TextDocumentClientCapabilities,
+) {
+    if (client.hover?.dynamicRegistration == false) server.setHoverProvider(true)
+    if (client.declaration?.dynamicRegistration == false) server.setDeclarationProvider(true)
+    if (client.definition?.dynamicRegistration == false) server.setDefinitionProvider(true)
+    if (client.typeDefinition?.dynamicRegistration == false) server.setTypeDefinitionProvider(true)
+    if (client.implementation?.dynamicRegistration == false) server.setImplementationProvider(true)
+    if (client.references?.dynamicRegistration == false) server.setReferencesProvider(true)
+    if (client.documentHighlight?.dynamicRegistration == false) server.setDocumentHighlightProvider(true)
+    if (client.documentSymbol?.dynamicRegistration == false) server.setDocumentSymbolProvider(true)
+    if (client.foldingRange?.dynamicRegistration == false) server.setFoldingRangeProvider(true)
 }
