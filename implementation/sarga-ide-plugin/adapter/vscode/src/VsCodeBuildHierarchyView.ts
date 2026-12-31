@@ -8,7 +8,8 @@ export class VsCodeBuildHierarchyView implements vscode.Disposable {
     private panel?: vscode.WebviewPanel;
     private scope?: { workspace: WorkspaceRef; items: ReadonlyMap<string, BuildHierarchyItem>; item: BuildHierarchyItem };
 
-    constructor(private readonly isCurrent: (workspace: WorkspaceRef) => boolean) {}
+    constructor(private readonly isCurrent: (workspace: WorkspaceRef) => boolean,
+        private readonly openMeasurement: (workspace: WorkspaceRef, item: BuildHierarchyItem, input: string) => Promise<void>) {}
 
     open(workspace: WorkspaceRef, items: ReadonlyMap<string, BuildHierarchyItem>, item: BuildHierarchyItem, label = buildItemTitle(item)): void {
         if (!this.isCurrent(workspace)) return;
@@ -24,11 +25,15 @@ export class VsCodeBuildHierarchyView implements vscode.Disposable {
             enableScripts: true,
             localResourceRoots: [],
         });
-        const messages = panel.webview.onDidReceiveMessage((message: { itemId?: string }) => {
+        const messages = panel.webview.onDidReceiveMessage(async (message: { itemId?: string; measurement?: string }) => {
             const scope = this.scope;
-            if (!scope || !message.itemId || ![...scope.item.uses, ...scope.item.usedBy].includes(message.itemId)) return;
-            const item = scope.items.get(message.itemId);
-            if (item) this.open(scope.workspace, scope.items, item);
+            if (!scope || !this.isCurrent(scope.workspace)) return;
+            if (message.measurement && scope.item.measurementInputs?.includes(message.measurement)) {
+                await this.openMeasurement(scope.workspace, scope.item, message.measurement);
+            } else if (message.itemId && [...scope.item.uses, ...scope.item.usedBy].includes(message.itemId)) {
+                const item = scope.items.get(message.itemId);
+                if (item) this.open(scope.workspace, scope.items, item);
+            }
         });
         panel.onDidDispose(() => { this.panel = undefined; this.scope = undefined; messages.dispose(); });
         return panel;
@@ -48,6 +53,8 @@ function hierarchyMarkup(item: BuildHierarchyItem, items: ReadonlyMap<string, Bu
         `<table><thead><tr><th>Item</th><th>Kind</th></tr></thead><tbody>${rows(ids)}</tbody></table>` :
         "<p>None declared</p>"}</section>`;
     const label = escapeHtml(title);
+    const measurements = (item.measurementInputs ?? []).map(input =>
+        `<button type="button" data-measurement="${escapeHtml(input)}">${escapeHtml(input.split("/").at(-2) ?? input)}</button>`);
     return `<!doctype html>
 <html lang="en"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy"
 content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'"><style nonce="${nonce}">
@@ -69,9 +76,11 @@ button:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 ${item.targetId ? `<dt>Owning target</dt><dd>${escapeHtml(item.targetId)}</dd>` : ""}
 ${item.source || item.sourceType ? `<dt>Source</dt><dd>${escapeHtml(item.sourceType ?? vscode.Uri.parse(item.source!).fsPath)}</dd>` : ""}
 ${item.outputs.length ? `<dt>Outputs</dt><dd>${item.outputs.map(escapeHtml).join(", ")}</dd>` : ""}</dl></section>
+${measurements.length ? `<section><h2>Measurements</h2>${measurements.map(link => `<p>${link}</p>`).join("")}</section>` : ""}
 <script nonce="${nonce}">const host = acquireVsCodeApi();
 document.addEventListener("click", event => {
-    const link = event.target.closest("button[data-item]");
-    if (link) host.postMessage({ itemId: link.dataset.item });
+    const link = event.target.closest("button");
+    if (link?.dataset.item) host.postMessage({ itemId: link.dataset.item });
+    if (link?.dataset.measurement) host.postMessage({ measurement: link.dataset.measurement });
 });</script></body></html>`;
 }

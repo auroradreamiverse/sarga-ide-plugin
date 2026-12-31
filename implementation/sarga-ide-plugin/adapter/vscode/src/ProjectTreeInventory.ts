@@ -1,6 +1,7 @@
 import { basename } from "node:path";
 import type { CancellationToken } from "vscode";
 import type { ActionContextSubject } from "./ActionContextProtocol";
+import type { BuildMeasurementQuery, BuildMeasurementSet } from "./BuildMeasurementProtocol";
 import type { BuildHierarchy } from "./BuildHierarchyProtocol";
 import type { AssetView, PipelineEntry, StoryboardView } from "./CreativeProtocol";
 import type { ArtefactSummary, BuildAction, Page, RunRef, TargetRef, TestCaseRef, WorkspaceRef } from "./SargaProtocol";
@@ -33,6 +34,10 @@ export class ProjectTreeInventory {
 
     hierarchy(workspace: WorkspaceRef, token: CancellationToken): Promise<BuildHierarchy> {
         return this.requests.read<BuildHierarchy>("sarga/project/buildHierarchy", workspace, token);
+    }
+
+    measurements(query: BuildMeasurementQuery): Promise<BuildMeasurementSet> {
+        return this.requests.read<BuildMeasurementSet>("sarga/project/measurements", query);
     }
 
     async gameEntries(target: TargetRef, token: CancellationToken): Promise<readonly NativeGameEntry[]> {

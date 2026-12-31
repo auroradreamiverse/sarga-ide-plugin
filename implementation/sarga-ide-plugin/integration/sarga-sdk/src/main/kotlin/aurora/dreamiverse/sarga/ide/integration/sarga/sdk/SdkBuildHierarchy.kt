@@ -77,6 +77,7 @@ internal class SdkBuildHierarchy(
                     item.uses.filter(byId::containsKey),
                     reverse[item.id].orEmpty(),
                     item.placements,
+                    item.measurementInputs,
                 )
             }
         return BuildHierarchy(rows, diagnostics)
@@ -99,6 +100,7 @@ internal class SdkBuildHierarchy(
             targetId = target,
             sourceType = record.path("class").textValue() ?: record.path("planEntry").textValue(),
             outputs = declaration.path("outputs").mapNotNull { it.path("outputKey").textValue() },
+            measurementInputs = declaredMeasurementInputs(record),
             references =
                 declaration.path("inputs").mapNotNull { binding ->
                     val source = binding.path("source")
@@ -243,6 +245,7 @@ internal class SdkBuildHierarchy(
         val references: List<String> = emptyList(),
         val steps: Map<String, PipelineAuthoredTarget> = emptyMap(),
         val dependencies: Map<String, List<String>> = emptyMap(),
+        val measurementInputs: List<String> = emptyList(),
     ) {
         val id = "$namespace:${targetId.takeIf { namespace == "game" } ?: selector}"
         val uses = linkedSetOf<String>()

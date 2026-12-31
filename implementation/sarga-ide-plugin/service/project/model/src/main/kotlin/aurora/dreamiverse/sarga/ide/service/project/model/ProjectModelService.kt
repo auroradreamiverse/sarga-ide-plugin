@@ -3,6 +3,8 @@ package aurora.dreamiverse.sarga.ide.service.project.model
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
@@ -110,11 +112,6 @@ class ProjectModelService(
             )
         }
 
-    private fun presentationDeclared(directory: Path): Boolean =
-        listOf(PRESENTATION_CATALOGUE, "gradle/presentation.lock.json").any {
-            Files.exists(directory.resolve(it), NOFOLLOW_LINKS)
-        }
-
     private fun sargaDeclared(directory: Path): Boolean {
         if (Files.exists(directory.resolve("sarga.project.json"), NOFOLLOW_LINKS) ||
             Files.isDirectory(directory.resolve("src/main/sarga"), NOFOLLOW_LINKS)) return true
@@ -202,6 +199,12 @@ class ProjectModelService(
             }
         }
 
+    override fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
+        when (val current = snapshots.read(query.workspace)) {
+            is Result.Failure -> current
+            is Result.Success -> sdk.measurements(query)
+        }
+
     override fun current(workspace: WorkspaceRef): Result<ProjectSnapshot> = snapshots.read(workspace)
 
     @Synchronized
@@ -219,7 +222,6 @@ class ProjectModelService(
     }
 
     private companion object {
-        const val PRESENTATION_CATALOGUE = "src/main/storyboards/library.yaml"
         const val CATALOGUE_LIMIT = 4 * 1024 * 1024
         const val PROPERTIES_LIMIT = 64 * 1024
     }
@@ -231,3 +233,10 @@ private fun directory(root: Uri): Path? =
     } catch (_: Exception) {
         null
     }
+
+private fun presentationDeclared(directory: Path): Boolean =
+    listOf(PRESENTATION_CATALOGUE, "gradle/presentation.lock.json").any {
+        Files.exists(directory.resolve(it), NOFOLLOW_LINKS)
+    }
+
+private const val PRESENTATION_CATALOGUE = "src/main/storyboards/library.yaml"

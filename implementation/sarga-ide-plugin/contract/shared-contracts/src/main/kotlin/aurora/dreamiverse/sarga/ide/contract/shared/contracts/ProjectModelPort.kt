@@ -2,6 +2,14 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Exposes project import and target selection to clients. */
 interface ProjectModelPort {
+    /** Reads the measurement set declared by the selected build item. */
+    fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
+        Result.failure(
+            listOf(
+                Diagnostic("project.measurement-set", "error", "Measurement sets are unavailable.", null, null, null),
+            ),
+        )
+
     /** Reads the current published build-item hierarchy without invoking a build. */
     fun buildHierarchy(workspace: WorkspaceRef): Result<BuildHierarchy> = Result.success(BuildHierarchy(emptyList()))
 

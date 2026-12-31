@@ -1,0 +1,116 @@
+package aurora.dreamiverse.sarga.ide.adapter.intellij
+
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.table.JBTable
+import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.swing.JButton
+
+internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
+    fun testSelectsBandVariantAndReviewsOneMeasurementPageAtATime() {
+        val root = Files.createTempDirectory("sarga-intellij-band-measurements-").toRealPath()
+        val adapter = project.service<IntellijAdapter>()
+        val editor = FileEditorManager.getInstance(project)
+        try {
+            val (input, alternate) = writeBandProject(root)
+            val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
+            adapter.projectChanged(ProjectChange(snapshot.workspace.root, snapshot, false))
+            UIUtil.dispatchAllInvocationEvents()
+            val selection = IntellijMeasurementSelection(BuildMeasurementQuery(snapshot.workspace, ":band", input))
+            openBuildMeasurement(project, adapter, selection)
+            val form =
+                interact {
+                    withTimeout(12_000) {
+                        var ready = withContext(Dispatchers.EDT) { measurementView(editor) }
+                        while (ready == null) {
+                            delay(25)
+                            ready = withContext(Dispatchers.EDT) { measurementView(editor) }
+                        }
+                        ready
+                    }
+                }
+            val values = checkNotNull(UIUtil.findComponentOfType(form, JBTable::class.java))
+            assertEquals("18.2", values.getValueAt(0, 1))
+            assertEquals("mm", values.getValueAt(0, 2))
+            assertTrue(labels(form).contains("1 of 2"))
+            UIUtil.findComponentsOfType(form, JButton::class.java).single { it.text == "Next" }.doClick()
+            assertTrue(labels(form).contains("Outer envelope"))
+            assertEquals("21.5", values.getValueAt(0, 1))
+            checkNotNull(UIUtil.findComponentOfType(form, ComboBox::class.java)).selectedIndex = 1
+            assertEquals("19.5", values.getValueAt(0, 1))
+            assertEquals(alternate.toUri(), selection.binding?.variant)
+            assertEquals(input, selection.binding?.query?.input)
+        } finally {
+            editor.openFiles
+                .filterIsInstance<SargaEditorFile>()
+                .filter { it.view is IntellijMeasurementView }
+                .forEach(editor::closeFile)
+            adapter.projectChanged(ProjectChange(root.toUri(), null, false))
+            UIUtil.dispatchAllInvocationEvents()
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    private fun measurementView(editor: FileEditorManager): IntellijMeasurementView? =
+        editor.selectedFiles
+            .filterIsInstance<SargaEditorFile>()
+            .mapNotNull {
+                it.view as? IntellijMeasurementView
+            }.firstOrNull()
+
+    private fun labels(form: IntellijMeasurementView): List<String> =
+        UIUtil.findComponentsOfType(form, JBLabel::class.java).map { it.text }
+
+    private fun writeBandProject(root: Path): Pair<String, Path> {
+        val input = writeVariant(root, "ring-band", "18.2")
+        val alternate = writeVariant(root, "alternate-band", "19.5")
+        val relative = root.relativize(input).joinToString("/")
+        Files.writeString(root.resolve("settings.gradle.kts"), "rootProject.name = \"Lotus Ring\"\n")
+        Files.writeString(root.resolve("gradle.properties"), "sarga.dialect=kotlin\n")
+        Files.writeString(
+            root.resolve("sarga.project.json"),
+            """{"schemaVersion":1,"dialect":"kotlin","projects":[{"projectPath":":","directory":""}],"targets":[]}""",
+        )
+        Files.writeString(
+            root.resolve("sarga.run.json"),
+            """
+            {"operations":[{
+              "role":"component",
+              "declaration":{"task":":band","modelTarget":":band:main"},
+              "planInputs":["$relative"]
+            }]}
+            """.trimIndent(),
+        )
+        return relative to alternate
+    }
+
+    private fun writeVariant(
+        root: Path,
+        variant: String,
+        width: String,
+    ): Path {
+        val directory =
+            Files.createDirectories(
+                root.resolve("band/src/main/resources/measurement-sets/$variant/shank-geometry"),
+            )
+        return Files.writeString(
+            directory.resolve("ring-band-measurements.json"),
+            """
+            {
+              "schema_version":1,"measurement_id":"production","component":{"id":"lotus-ring-band","version":"1.0.0"},
+              "values":{"parameters":{"band":{"inner_opening":{"width_mm":$width},"outer_envelope":{"width_mm":21.5}}}}
+            }
+            """.trimIndent(),
+        )
+    }
+}

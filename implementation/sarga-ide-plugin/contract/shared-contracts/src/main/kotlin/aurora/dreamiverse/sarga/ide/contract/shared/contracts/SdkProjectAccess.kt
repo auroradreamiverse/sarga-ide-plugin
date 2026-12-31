@@ -12,6 +12,14 @@ data class DeclaredProjectTargets(
 
 /** Reads declared targets and capabilities and uses supported SDK workspace preparation operations. */
 interface SdkProjectAccess {
+    /** Reads the measurement set declared by the selected build item. */
+    fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
+        Result.failure(
+            listOf(
+                Diagnostic("project.measurement-set", "error", "Measurement sets are unavailable.", null, null, null),
+            ),
+        )
+
     /** Projects the opened workspace's authored build-item declarations. */
     fun buildHierarchy(project: ProjectSnapshot): Result<BuildHierarchy> = Result.success(BuildHierarchy(emptyList()))
 

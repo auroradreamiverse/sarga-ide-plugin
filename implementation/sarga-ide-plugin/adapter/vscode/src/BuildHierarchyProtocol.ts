@@ -24,6 +24,7 @@ export interface BuildHierarchyItem {
     readonly uses: readonly string[];
     readonly usedBy: readonly string[];
     readonly stages?: readonly BuildHierarchyStage[];
+    readonly measurementInputs?: readonly string[];
 }
 
 export interface BuildHierarchyStage {

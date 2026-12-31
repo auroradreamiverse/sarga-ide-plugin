@@ -54,6 +54,7 @@ internal data class IntellijInventoryNode(
     val section: IntellijInventorySection? = null,
     val entry: IntellijInventoryEntry? = null,
     val hierarchy: IntellijBuildBranch? = null,
+    val measurement: IntellijMeasurementSelection? = null,
 ) {
     override fun toString(): String = title
 }
@@ -76,14 +77,10 @@ internal class IntellijInventoryTree(
             override fun processMouseEvent(event: MouseEvent) {
                 if (event.isPopupTrigger) selectionPath = getPathForLocation(event.x, event.y)
                 val node = getPathForLocation(event.x, event.y)?.lastPathComponent as? DefaultMutableTreeNode
-                val clickCount =
-                    if (node?.userObject is OutputItem.Board ||
-                        node?.selection()?.hierarchy != null
-                    ) {
-                        1
-                    } else {
-                        2
-                    }
+                val selection = node?.selection()
+                val buildItem = selection?.hierarchy != null || selection?.measurement != null
+                val singleClick = node?.userObject is OutputItem.Board || buildItem
+                val clickCount = if (singleClick) 1 else 2
                 if (event.id == MouseEvent.MOUSE_CLICKED && event.button == MouseEvent.BUTTON1 &&
                     event.clickCount == clickCount && openItem(node)
                 ) {
@@ -359,7 +356,7 @@ internal class IntellijInventoryTree(
     private fun openItem(node: Any?): Boolean =
         when (val item = (node as? DefaultMutableTreeNode)?.userObject) {
             is IntellijInventoryNode -> {
-                item.hierarchy?.let { openBuildHierarchyItem(project, it) } != null
+                openBuildOrMeasurement(item, project, adapter)
             }
 
             is OutputItem -> {
@@ -483,7 +480,7 @@ internal class IntellijInventoryTree(
                 if (hierarchy == null) {
                     loadTarget(node, item)
                 } else if (loaded.add(node)) {
-                    replaceChildren(node, hierarchy.children(item.project))
+                    replaceChildren(node, hierarchy.children(item))
                 }
             }
         }
@@ -731,3 +728,18 @@ private fun revealCreatedModule(
 
 private fun storyboardLabel(value: String): String =
     value.split('-', '_').joinToString(" ") { it.replaceFirstChar(Char::titlecaseChar) }
+
+private fun openBuildOrMeasurement(
+    item: IntellijInventoryNode,
+    project: Project,
+    adapter: IntellijAdapter,
+): Boolean {
+    val measurement = item.measurement
+    if (measurement ==
+        null
+    ) {
+        return item.hierarchy?.let { openBuildHierarchyItem(project, item.project.workspace, it) } != null
+    }
+    openBuildMeasurement(project, adapter, measurement)
+    return true
+}

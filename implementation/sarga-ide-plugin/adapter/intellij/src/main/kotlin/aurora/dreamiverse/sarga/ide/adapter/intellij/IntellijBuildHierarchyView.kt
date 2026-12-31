@@ -3,7 +3,10 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyStage
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.ui.components.ActionLink
@@ -21,11 +24,20 @@ internal class IntellijBuildBranch(
     private val items: Map<String, BuildHierarchyItem>,
     private val ancestors: Set<String> = setOf(item.id),
     internal val placement: IntellijBuildPlacement? = null,
+    private val measurements: MutableMap<BuildMeasurementQuery, IntellijMeasurementSelection> = mutableMapOf(),
 ) {
     val title: String get() = placement?.stage?.id ?: item.label()
 
-    fun children(project: ProjectSnapshot): List<DefaultMutableTreeNode> =
-        visibleChildren().map { it.treeNode(project) }
+    fun children(parent: IntellijInventoryNode): List<DefaultMutableTreeNode> =
+        item.measurementInputs.map { input ->
+            DefaultMutableTreeNode(
+                parent.copy(
+                    title = measurementName(input),
+                    hierarchy = null,
+                    measurement = measurement(parent.project.workspace, input),
+                ),
+            )
+        } + visibleChildren().map { it.treeNode(parent.project) }
 
     fun treeNode(project: ProjectSnapshot): DefaultMutableTreeNode {
         val target =
@@ -38,11 +50,22 @@ internal class IntellijBuildBranch(
         return DefaultMutableTreeNode(
             IntellijInventoryNode(title, project, target?.module, target, hierarchy = this),
         ).apply {
-            if (visibleChildren().isNotEmpty()) add(DefaultMutableTreeNode("Expand to load"))
+            if (item.measurementInputs.isNotEmpty() || visibleChildren().isNotEmpty()) {
+                add(DefaultMutableTreeNode("Expand to load"))
+            }
         }
     }
 
-    fun related(id: String): IntellijBuildBranch = IntellijBuildBranch(items.getValue(id), items)
+    fun related(id: String): IntellijBuildBranch =
+        IntellijBuildBranch(items.getValue(id), items, measurements = measurements)
+
+    fun measurement(
+        workspace: WorkspaceRef,
+        input: String,
+    ): IntellijMeasurementSelection {
+        val query = BuildMeasurementQuery(workspace, item.selector, input)
+        return measurements.getOrPut(query) { IntellijMeasurementSelection(query) }
+    }
 
     private fun visibleChildren(): List<IntellijBuildBranch> {
         val pipeline = if (item.kind == BuildHierarchyKind.PIPELINE) item else placement?.pipeline
@@ -67,12 +90,13 @@ internal class IntellijBuildBranch(
                         items,
                         ancestors + it.id,
                         IntellijBuildPlacement(checkNotNull(pipeline), stage),
+                        measurements,
                     )
                 }
             }
         val unplaced =
             item.uses.filterNot(represented::contains).mapNotNull { id ->
-                available(id)?.let { IntellijBuildBranch(it, items, ancestors + it.id) }
+                available(id)?.let { IntellijBuildBranch(it, items, ancestors + it.id, measurements = measurements) }
             }
         return located + unplaced
     }
@@ -87,6 +111,7 @@ internal data class IntellijBuildPlacement(
 
 internal fun openBuildHierarchyItem(
     project: Project,
+    workspace: WorkspaceRef,
     branch: IntellijBuildBranch,
 ) {
     val manager = FileEditorManager.getInstance(project)
@@ -94,22 +119,32 @@ internal fun openBuildHierarchyItem(
         manager.openFiles.filterIsInstance<SargaEditorFile>().firstOrNull {
             it.view is IntellijBuildHierarchyView
         }
+    val adapter = project.service<IntellijAdapter>()
+    val openMeasurement = { selection: IntellijMeasurementSelection ->
+        openBuildMeasurement(project, adapter, selection)
+    }
     if (existing != null) {
-        (existing.view as IntellijBuildHierarchyView).show(branch)
+        (existing.view as IntellijBuildHierarchyView).show(workspace, branch)
         manager.openFile(existing, true)
     } else {
-        manager.openFile(SargaEditorFile(branch.title, IntellijBuildHierarchyView(branch), null), true)
+        val view = IntellijBuildHierarchyView(workspace, branch, openMeasurement)
+        manager.openFile(SargaEditorFile(branch.title, view, null), true)
     }
 }
 
 internal class IntellijBuildHierarchyView(
+    workspace: WorkspaceRef,
     initial: IntellijBuildBranch,
+    private val openMeasurement: (IntellijMeasurementSelection) -> Unit,
 ) : JPanel(BorderLayout()) {
     init {
-        show(initial)
+        show(workspace, initial)
     }
 
-    fun show(branch: IntellijBuildBranch) {
+    fun show(
+        workspace: WorkspaceRef,
+        branch: IntellijBuildBranch,
+    ) {
         removeAll()
         val item = branch.item
         val body =
@@ -120,10 +155,23 @@ internal class IntellijBuildHierarchyView(
                 add(JBLabel(branch.title).apply { font = JBUI.Fonts.label().deriveFont(22f) })
                 add(
                     JPanel(GridLayout(1, 2, JBUI.scale(12), 0)).apply {
-                        add(relationships("Uses", branch, item.uses))
-                        add(relationships("Used by", branch, item.usedBy))
+                        add(relationships("Uses", workspace, branch, item.uses))
+                        add(relationships("Used by", workspace, branch, item.usedBy))
                     },
                 )
+                if (item.measurementInputs.isNotEmpty()) {
+                    add(
+                        group("Measurements").apply {
+                            for (input in item.measurementInputs) {
+                                add(
+                                    ActionLink(
+                                        measurementName(input),
+                                    ) { openMeasurement(branch.measurement(workspace, input)) },
+                                )
+                            }
+                        },
+                    )
+                }
                 add(
                     group("Declaration").apply {
                         add(moduleField("Selector", JBLabel(item.selector)))
@@ -140,6 +188,7 @@ internal class IntellijBuildHierarchyView(
 
     private fun relationships(
         title: String,
+        workspace: WorkspaceRef,
         branch: IntellijBuildBranch,
         ids: List<String>,
     ): JPanel =
@@ -149,7 +198,7 @@ internal class IntellijBuildHierarchyView(
                 add(
                     moduleField(
                         related.item.kind.label(),
-                        ActionLink(related.item.label()) { show(related) },
+                        ActionLink(related.item.label()) { show(workspace, related) },
                     ),
                 )
             }
@@ -176,3 +225,5 @@ private fun BuildHierarchyKind.label() =
     }
 
 private const val GROUP_PADDING = 12
+
+private fun measurementName(input: String): String = input.substringBeforeLast('/').substringAfterLast('/')

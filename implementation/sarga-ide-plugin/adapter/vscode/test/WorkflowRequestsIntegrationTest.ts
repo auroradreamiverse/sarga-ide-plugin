@@ -305,18 +305,28 @@ test("reviews and creates a module under the selected project parent and reveals
     }
 });
 
-test("navigates LotusRing pipeline, assembly and component relations in the Sarga view", async () => {
+test("navigates LotusRing pipeline, assembly and component relations with Band measurement variants", async () => {
     const root = await project("Lotus Ring Hierarchy", "kotlin");
     await writeFile(join(root, "sarga.project.json"), JSON.stringify({
         schemaVersion: 1, dialect: "kotlin", projects: [{ projectPath: ":", directory: "" }], targets: [],
     }));
+    const measurementRoot = "ring/components/band/src/main/resources/measurement-sets";
+    const bandInput = (variant: string) => `${measurementRoot}/${variant}/shank-geometry/ring-band-measurements.json`;
+    for (const [variant, width] of [["ring-band", 18.2], ["alternate-band", 19.5]] as const) {
+        const input = join(root, bandInput(variant));
+        await mkdir(dirname(input), { recursive: true });
+        await writeFile(input, JSON.stringify({
+            schema_version: 1, measurement_id: "production", component: { id: "lotus-ring-band", version: "1.0.0" },
+            values: { parameters: { band: { inner_opening: { width_mm: width }, outer_envelope: { width_mm: 21.5 } } } },
+        }));
+    }
     const registrations = {
         pipelines: [{ id: ":lotus-m1-ring", source: "lotus-m1-ring.yaml" }],
         operations: [
             { role: "assembly", class: "artwork.lotus.assembly.LotusRingAssembly",
                 declaration: { task: ":lotus-ring-assembly-direct", modelTarget: ":ring:assemblies:complete-ring:main" } },
             { role: "component", class: "artwork.lotus.models.band.RingBand",
-                declaration: { task: ":band", modelTarget: ":ring:components:band:main" } },
+                declaration: { task: ":band", modelTarget: ":ring:components:band:main" }, planInputs: [bandInput("ring-band")] },
         ],
     };
     await writeFile(join(root, "sarga.run.json"), JSON.stringify(registrations));
@@ -369,6 +379,25 @@ test("navigates LotusRing pipeline, assembly and component relations in the Sarg
         await until(() => detail.evaluate(`document.querySelector("h1").textContent === "lotus-ring-assembly-direct"`)
             ? true : undefined, "assembly consumer details");
         assert.equal(detail.evaluate(`Array.from(document.querySelectorAll("button")).some(button => button.textContent === "band")`), true);
+        detail.evaluate(`Array.from(document.querySelectorAll("button")).find(button => button.textContent === "band").click()`);
+        detail.evaluate(`document.querySelector("button[data-measurement]").click()`);
+        const measured = await until(() => webviewTabs().find(panel => panel.label === "Shank geometry"), "shank measurements");
+        assert.equal(measured.evaluate(`document.querySelector("#heading").textContent`), "Inner opening");
+        assert.match(String(measured.evaluate(`document.querySelector("#values").textContent`)), /18\.2 mm/u);
+        assert.equal(measured.evaluate(`document.querySelector("#position").textContent`), "1 of 2");
+        measured.evaluate(`document.querySelector("#next").click()`);
+        assert.equal(measured.evaluate(`document.querySelector("#heading").textContent`), "Outer envelope");
+        measured.evaluate(`(() => {
+            const variants = document.querySelector("#variant");
+            variants.selectedIndex = 1;
+            variants.dispatchEvent(new Event("change"));
+        })()`);
+        assert.match(String(measured.evaluate(`document.querySelector("#values").textContent`)), /19\.5 mm/u);
+        await expand("band");
+        await until(() => sidebar.evaluate(`!!(${row("shank-geometry")})`) ? true : undefined, "Band measurement scope");
+        sidebar.evaluate(`(${row("shank-geometry")}).click()`);
+        const reopened = await until(() => webviewTabs().find(panel => panel !== measured && panel.label === "Shank geometry"), "reopened measurement");
+        assert.equal(reopened.evaluate(`document.querySelector("#variant").selectedOptions[0].textContent`), "alternate-band");
     } finally {
         await plugin.deactivate();
         useLanguageConnection(undefined);

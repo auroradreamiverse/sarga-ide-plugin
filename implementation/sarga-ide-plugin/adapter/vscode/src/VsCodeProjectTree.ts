@@ -6,10 +6,12 @@ import type { ArtefactRef, ProjectChange, ProjectSnapshot, TargetModel, TargetRe
 import type { PresentationBoardRef, StoryboardView } from "./CreativeProtocol";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 import { buildItemTitle, BuildHierarchyKind, type BuildHierarchyItem, type BuildHierarchyStage } from "./BuildHierarchyProtocol";
+import type { BuildMeasurementBinding, BuildMeasurementQuery } from "./BuildMeasurementProtocol";
+import { VsCodeMeasurementView } from "./VsCodeMeasurementView";
 import { VsCodeBuildHierarchyView } from "./VsCodeBuildHierarchyView";
 import { VsCodeProjectSidebar } from "./VsCodeProjectSidebar";
 
-type TreeKind = "gameTargets" | "gameEntry" | "project" | "module" | "target" | "section" | "entry" | "next" | "notice" | "projectStoryboards" | "projectArtefacts" | "storyboardBranch" | "projectPipelines" | "buildItem";
+type TreeKind = "gameTargets" | "gameEntry" | "project" | "module" | "target" | "section" | "entry" | "next" | "notice" | "projectStoryboards" | "projectArtefacts" | "storyboardBranch" | "projectPipelines" | "buildItem" | "measurement";
 
 export interface ProjectTreeSelection {
     readonly root: string;
@@ -20,6 +22,7 @@ export interface ProjectTreeSelection {
     readonly buildItem?: BuildHierarchyItem;
     readonly pipelineStage?: BuildPlacement;
     readonly gameEntry?: NativeGameEntry;
+    readonly measurement?: MeasurementSelection;
 }
 
 interface ProjectOutputs {
@@ -62,7 +65,14 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     private readonly sections = new Map<string, ProjectTreeItem>();
     private readonly reads = new Map<ProjectTreeItem, vscode.CancellationTokenSource>();
     private readonly bindings: vscode.Disposable[] = [];
-    private readonly hierarchyView = new VsCodeBuildHierarchyView(workspace => this.isCurrentWorkspace(workspace));
+    private readonly hierarchyView = new VsCodeBuildHierarchyView(
+        workspace => this.isCurrentWorkspace(workspace),
+        (workspace, item, input) => this.openOutput(workspace.root,
+            () => this.loadMeasurement({ workspace, itemSelector: item.selector, input }, buildItemTitle(item))),
+    );
+    private readonly measurementView = new VsCodeMeasurementView();
+    private readonly selectedMeasurements = new Map<string, MeasurementSelection>();
+    private measurementRead = 0;
 
     constructor(private readonly source: Pick<VsCodeSourceFeatures, "onProjectChanged"> & Partial<Pick<VsCodeSourceFeatures, "onInventoryChanged">>,
         private readonly inventory: ProjectTreeInventory, private readonly outputs: ProjectOutputs) {}
@@ -85,6 +95,8 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                 if (section) sidebar?.reveal(section);
             }),
             vscode.commands.registerCommand("sarga.openBuildItem", (item: ProjectTreeItem) => this.openBuildItem(item)),
+            vscode.commands.registerCommand("sarga.openMeasurement", (item: ProjectTreeItem) =>
+                this.openOutput(item.selection.root, () => this.openMeasurement(item))),
             vscode.commands.registerCommand("sarga.openProjectBoard", (root: string, ref: PresentationBoardRef) =>
                 this.openOutput(root, () => this.outputs.openBoard(ref))),
             vscode.commands.registerCommand("sarga.openProjectArtefact", (root: string, ref: ArtefactRef) =>
@@ -178,8 +190,11 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                 const { buildItem } = item.selection;
                 if (!project || !buildItem || !item.hierarchy) return [];
                 const { items, parents } = item.hierarchy;
-                return buildChildren(buildItem, items, parents, item.selection.pipelineStage)
-                    .map(child => this.buildNode(item, project, child.item, items, parents, child.placement));
+                return [
+                    ...(buildItem.measurementInputs ?? []).map(input => this.measurementNode(item, project.workspace, buildItem, input)),
+                    ...buildChildren(buildItem, items, parents, item.selection.pipelineStage)
+                        .map(child => this.buildNode(item, project, child.item, items, parents, child.placement)),
+                ];
             }
             case "projectStoryboards":
                 return presentation ? this.projectContents(item, async token =>
@@ -222,6 +237,8 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     dispose(): void {
         for (const binding of this.bindings.splice(0)) binding.dispose();
         this.hierarchyView.dispose();
+        this.measurementView.dispose();
+        this.selectedMeasurements.clear();
         this.invalidate();
         this.projects.clear();
         this.changes.dispose();
@@ -291,7 +308,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         const target = project.targets.find(({ ref }) => item.targetId === (ref.target.startsWith(":")
             ? ref.target : `${ref.module === ":" ? "" : ref.module}:${ref.target}`))?.ref;
         const children = buildChildren(item, items, parents, placement);
-        const state = children.length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None;
+        const state = children.length || item.measurementInputs?.length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None;
         const label = placement?.stage.id ?? buildItemTitle(item);
         const row = new ProjectTreeItem("buildItem", treeId(parent.id, item.id, placement?.stage.id), label,
             { root: project.workspace.root, module: target?.module, target, buildItem: item, pipelineStage: placement }, state);
@@ -300,6 +317,41 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         row.command = { command: "sarga.openBuildItem", title: "Open", arguments: [row] };
         row.tooltip = item.selector;
         return row;
+    }
+
+    private measurementNode(parent: ProjectTreeItem, workspace: WorkspaceRef, item: BuildHierarchyItem, input: string): ProjectTreeItem {
+        const query = { workspace, itemSelector: item.selector, input };
+        const selection = this.measurementSelection(query);
+        const label = input.split("/").at(-2) ?? input;
+        const row = new ProjectTreeItem("measurement", treeId(parent.id, input), label, { ...parent.selection, measurement: selection });
+        row.iconPath = new vscode.ThemeIcon("wrench");
+        row.command = { command: "sarga.openMeasurement", title: "Open", arguments: [row] };
+        return row;
+    }
+
+    private async openMeasurement(row: ProjectTreeItem): Promise<void> {
+        const selection = row.selection.measurement;
+        if (!selection) return;
+        await this.loadMeasurement(selection.query, row.selection.buildItem?.selector.replace(/^:/u, "") ?? selection.query.itemSelector);
+    }
+
+    private measurementSelection(query: BuildMeasurementQuery): MeasurementSelection {
+        const key = measurementKey(query);
+        const selection = this.selectedMeasurements.get(key) ?? { query };
+        this.selectedMeasurements.set(key, selection);
+        return selection;
+    }
+
+    private async loadMeasurement(query: BuildMeasurementQuery, owner: string): Promise<void> {
+        if (!this.isCurrentWorkspace(query.workspace)) return;
+        const selection = this.measurementSelection(query);
+        const read = ++this.measurementRead;
+        const set = await this.inventory.measurements(query);
+        if (read !== this.measurementRead || !this.isCurrentWorkspace(query.workspace)) return;
+        this.measurementView.show(owner, set, binding => {
+            if (!this.isCurrentWorkspace(query.workspace)) return;
+            selection.binding = binding;
+        }, selection.binding?.variant);
     }
 
     private gameTargets(project: ProjectSnapshot): ProjectTreeItem | undefined {
@@ -524,6 +576,15 @@ const buildIcons: Readonly<Record<BuildHierarchyKind, string>> = {
     [BuildHierarchyKind.Operation]: "symbol-method",
     [BuildHierarchyKind.GameTarget]: "device-desktop",
 };
+
+interface MeasurementSelection {
+    readonly query: BuildMeasurementQuery;
+    binding?: BuildMeasurementBinding;
+}
+
+function measurementKey(query: BuildMeasurementQuery): string {
+    return treeId(query.workspace.id, String(query.workspace.revision), query.itemSelector, query.input);
+}
 
 interface BuildPlacement {
     readonly pipeline: BuildHierarchyItem;
