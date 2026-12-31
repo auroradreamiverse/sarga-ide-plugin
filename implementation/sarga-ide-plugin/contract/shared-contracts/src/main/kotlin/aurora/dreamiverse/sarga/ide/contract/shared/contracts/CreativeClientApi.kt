@@ -4,7 +4,8 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 @Suppress("TooManyFunctions") // The editor-facing interface groups the creative calls used by both hosts.
 interface CreativeClientApi :
     ArtefactProjectionAccess,
-    PipelineSourceClientApi {
+    PipelineSourceClientApi,
+    SharedRunAccess {
     val presentation: PresentationCreativeClientApi? get() = null
 
     fun artefacts(query: ArtefactQuery): Result<Page<ArtefactView>>

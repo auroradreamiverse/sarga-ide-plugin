@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -189,6 +190,32 @@ class SdkPipelineCatalogueTest {
             assertFalse(definition.runnable)
             assertNull(definition.ref)
             assertNull(page.next)
+        }
+    }
+
+    @Test
+    fun usesTheExactSavedYamlWhenTheCataloguePointsAtRunDeclarations() {
+        val source = Files.writeString(project.resolve("lotus-m1-ring.yaml"), "pipeline: lotus-m1-ring\nsteps: []\n")
+        Files.writeString(
+            declarations,
+            """{"pipelines":[{"id":":lotus-m1-ring","source":"lotus-m1-ring.yaml"}]}""",
+        )
+        withCatalogue { catalogue ->
+            val row = lotusRow().also { it.remove(listOf("runnable", "version", "definitionId")) }
+            val entry =
+                catalogue
+                    .page(
+                        target,
+                        null,
+                        null,
+                    ) { reply(1, 1, listOf(row)) }
+                    .presentationValue()
+                    .items
+                    .single()
+            assertEquals("", entry.version)
+            assertTrue(entry.runnable)
+            assertEquals(source.toUri(), entry.ref?.uri)
+            assertEquals(artefactDigest(source), entry.ref?.identity)
         }
     }
 

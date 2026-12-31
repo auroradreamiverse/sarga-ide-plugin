@@ -1,7 +1,7 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Reads a workflow projection and executes the selected eligible workflow or stage. */
-interface SdkPipelineAccess {
+interface SdkPipelineAccess : SharedRunAccess {
     /** Standalone actions in the selected SDK command catalogue. */
     val sourceActions: Set<PipelineSourceAction>
         get() = emptySet()

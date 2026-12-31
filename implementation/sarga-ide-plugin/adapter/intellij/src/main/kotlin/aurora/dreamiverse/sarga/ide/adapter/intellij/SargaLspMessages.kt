@@ -36,12 +36,44 @@ internal data class ProjectChange(
     val needsImport: Boolean,
     val presentation: PresentationWorkspaceSnapshot? = null,
 )
-internal data class OpenProject(val root: URI)
-internal data class Confirmed<T>(val selection: T, val grant: ActionGrant)
-internal data class WorkflowInput<T>(val input: T, val progressToken: String)
-internal data class RuntimeTool(val run: RunRef, val tool: String, val grant: ActionGrant)
-internal data class BoardList(val target: TargetRef, val cursor: String?)
-internal data class ShotPreview(val board: ArtefactRef, val id: String, val time: Duration, val media: ArtefactRef?)
+
+internal data class OpenProject(
+    val root: URI,
+)
+
+internal data class Confirmed<T>(
+    val selection: T,
+    val grant: ActionGrant,
+)
+
+internal data class WorkflowInput<T>(
+    val input: T,
+    val progressToken: String,
+)
+
+internal data class RuntimeTool(
+    val run: RunRef,
+    val tool: String,
+    val grant: ActionGrant,
+)
+
+internal data class BoardList(
+    val target: TargetRef,
+    val cursor: String?,
+)
+
+internal data class SavedPipelineList(
+    val target: TargetRef,
+    val cursor: String?,
+    val savedYamlOnly: Boolean = true,
+)
+
+internal data class ShotPreview(
+    val board: ArtefactRef,
+    val id: String,
+    val time: Duration,
+    val media: ArtefactRef?,
+)
 
 internal data class SargaReply<T>(
     val value: T?,
@@ -188,6 +220,12 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/pipelines/run")
     fun runPipeline(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/listRuns")
+    fun listSharedPipelineRuns(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/pipelines/observeRun")
+    fun observeSharedPipelineRun(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/assets/search")
     fun assets(request: JsonElement): CompletableFuture<JsonObject>

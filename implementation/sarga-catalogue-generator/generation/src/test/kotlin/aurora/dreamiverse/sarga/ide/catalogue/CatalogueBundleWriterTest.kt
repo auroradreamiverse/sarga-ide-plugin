@@ -28,11 +28,12 @@ class CatalogueBundleWriterTest {
     @Test
     fun `writes and reopens both dialect payloads with matching digests`() {
         val generator = HighlightingGrammarGenerator()
-        val kotlin = DialectCatalogue(
-            CatalogueDialect.KOTLIN,
-            TemplateInputs().entries(listOf(builderCall("input"), builderCall("output"))),
-            generator.generate(CatalogueDialect.KOTLIN),
-        )
+        val kotlin =
+            DialectCatalogue(
+                CatalogueDialect.KOTLIN,
+                TemplateInputs().entries(listOf(worldCall("createMap", "spec"), worldCall("openMap", "packagePath"))),
+                generator.generate(CatalogueDialect.KOTLIN),
+            )
         val java = DialectCatalogue(CatalogueDialect.JAVA, emptyList(), generator.generate(CatalogueDialect.JAVA))
 
         val first = writer.write(listOf(kotlin, java), provenance, directory.resolve("first"))
@@ -58,15 +59,18 @@ class CatalogueBundleWriterTest {
         }
         val payload = reader.readTree(first.dialectFiles.getValue(CatalogueDialect.KOTLIN).toFile())
         assertEquals(
-            listOf("input", "output"),
+            listOf("createMap", "openMap"),
             payload.at("/completion/modules/0/entries").map { it[1].asText() },
         )
         val input = payload.at("/completion/modules/0/entries/0")
         assertEquals(
-            "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring.PipelineDocumentBuilder",
+            "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi",
             payload.at("/completion/strings")[input[0].intValue()].asText(),
         )
-        assertEquals("input(\${1:id})", payload.at("/completion/strings")[input[6].intValue()].asText())
+        assertEquals(
+            "createMap(\${1:spec}, \${2:source})",
+            payload.at("/completion/strings")[input[6].intValue()].asText(),
+        )
     }
 
     @Test
@@ -99,17 +103,20 @@ class CatalogueBundleWriterTest {
         assertEquals(listOf(blocked), actual)
     }
 
-    private fun builderCall(name: String): PublicDeclaration {
-        val receiver = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring.PipelineDocumentBuilder"
+    private fun worldCall(
+        name: String,
+        argument: String,
+    ): PublicDeclaration {
+        val receiver = "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi"
         return PublicDeclaration(
-            module = ":orchestration.pipeline",
+            module = ":authoring.unreal.core",
             dialect = CatalogueDialect.KOTLIN,
             qualifiedName = "$receiver.$name",
             kind = DeclarationKind.FUNCTION,
             invocation = name,
             importPath = null,
             receiver = receiver,
-            parameters = listOf(ParameterSyntax("id", "String")),
+            parameters = listOf(ParameterSyntax(argument, "String"), ParameterSyntax("source", "SourceLocation")),
         )
     }
 }

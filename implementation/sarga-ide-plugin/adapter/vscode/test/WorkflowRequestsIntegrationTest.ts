@@ -547,6 +547,9 @@ test("binds the production extension to the live language server and clears deta
     const boards = join(sandbox, "Editorial Boards");
     const lockDirectory = join(boards, "gradle");
     const boardsUri = URI.file(boards);
+    const storyboards = join(boards, "src/main/storyboards");
+    await mkdir(storyboards, { recursive: true });
+    await writeFile(join(storyboards, "library.yaml"), "library: { id: editorial }\n");
     await mkdir(lockDirectory, { recursive: true });
     await writeFile(join(lockDirectory, "presentation.lock.json"), JSON.stringify({
         schemaVersion: 1, pluginId: "aurora.dreamiverse.sarga.presentation", version: "98.3.0", manifestSha256: "f".repeat(64),
@@ -576,16 +579,23 @@ test("binds the production extension to the live language server and clears deta
         await until(() => kotlinDoc.languageId === "sarga-kotlin" ? true : undefined, "Kotlin project recognition");
         const javaDoc = await editor.workspace.openTextDocument(javaFile);
         await until(() => javaDoc.languageId === "sarga-java" ? true : undefined, "Java project recognition");
-        await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
-            event: { added: [{ uri: boardsUri.toString(), name: "Editorial Boards" }], removed: [] },
-        });
-        let galleryProject: Awaited<ReturnType<ProjectTree["getChildren"]>>[number] | undefined;
-        for (let attempt = 0; attempt < 120 && !galleryProject; attempt++) {
-            galleryProject = (await tree.getChildren()).find(item => item.label === "Editorial Boards");
-            if (!galleryProject) await new Promise(resolve => setTimeout(resolve, 25));
+        let galleryChanged = false;
+        const galleryUpdates = tree.onDidChangeTreeData(() => { galleryChanged = true; });
+        try {
+            const galleryWorkspace = await requestWorkflow<PresentationWorkspaceSnapshot>(
+                connection, "sarga/project/openPresentation", { root: boardsUri.toString() }, ignoreDiagnostics,
+            );
+            assert.equal(galleryWorkspace.workspace.root, uri(boards));
+            await until(() => galleryChanged ? true : undefined, "standalone Presentation project notification");
+        } finally {
+            galleryUpdates.dispose();
         }
-        assert.ok(galleryProject, "The standalone lock should populate the project tree through the live server");
-        assert.deepEqual((await tree.getChildren()).map(item => item.label).sort(), ["Adapter Studio", "Adapter Tools", "Editorial Boards"]);
+        const selectProject = editor.commands.executeCommand("sarga.chooseProject");
+        await chooseQuickPickItem("node-editor", "Select Sarga Project", "Editorial Boards");
+        await selectProject;
+        const projects = await tree.getChildren();
+        assert.deepEqual(projects.map(item => item.label), ["Select Project", "Editorial Boards"]);
+        const galleryProject = projects[1];
         const gallery = (await tree.getChildren(galleryProject)).find(item => item.label === "View Storyboards");
         assert.ok(gallery?.command);
         await editor.commands.executeCommand(gallery.command.command, ...gallery.command.arguments ?? []);
@@ -593,7 +603,7 @@ test("binds the production extension to the live language server and clears deta
         editor.setFolders([toolsUri]);
         await until(() => kotlinDoc.languageId === "sarga" ? true : undefined, "dialect cleared for detached workspace");
         assert.equal(javaDoc.languageId, "sarga-java");
-        assert.deepEqual((await tree.getChildren()).map(item => item.label), ["Adapter Tools"]);
+        assert.deepEqual((await tree.getChildren()).map(item => item.label), ["Select Project", "Adapter Tools"]);
         assert.equal(await readFile(kotlinFile.fsPath, "utf8"), "val light = 3\n");
     } finally {
         await plugin.deactivate();

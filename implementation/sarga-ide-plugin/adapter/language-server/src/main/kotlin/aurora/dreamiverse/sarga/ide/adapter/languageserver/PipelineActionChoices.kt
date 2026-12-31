@@ -67,10 +67,10 @@ internal class PipelineActionChoices(
                 ).copy(workflow = ContextualWorkflowChoice(pipeline = request.copy(grant = null)))
             add(action("pipeline.view", "View Pipeline", listOf(chosen)))
             add(action("pipeline.results", "View Pipeline Results", listOf(chosen)))
-            val unavailable =
-                capabilityDiagnostic(target, "pipeline.start").takeUnless {
-                    request.stageId == null && "run pipeline search" in target.capabilities.available
-                }
+            val publicRun =
+                request.stageId == null && selection.graph?.resolved != true && request.profile == null &&
+                    request.inputs.isEmpty() && request.inputBindings.orEmpty().isEmpty() &&
+                    supportsPublicPipelineRun(target)
             val diagnostic =
                 when {
                     request.registration?.runnable != true -> {
@@ -83,8 +83,12 @@ internal class PipelineActionChoices(
                         )
                     }
 
+                    publicRun -> {
+                        null
+                    }
+
                     else -> {
-                        unavailable
+                        reviewedPipelineRunDiagnostic(target)
                     }
                 }
             val executable = chosen.copy(diagnostic = diagnostic)
@@ -141,12 +145,11 @@ internal class PipelineActionChoices(
                     },
             )
         val conversionProblem =
-            problem
+            pipelineConversionPrerequisite(binding)
+                ?: problem
                 ?: noSelection("an SDK with standalone pipeline conversion").takeUnless {
-                    PipelineSourceAction.CONVERT in
-                        choices
+                    PipelineSourceAction.CONVERT in choices
                 }
-                ?: pipelineConversionPrerequisite(binding)
         val convert =
             PipelineSourceFormat.entries.map { format ->
                 ContextualActionCandidate(

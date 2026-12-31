@@ -15,6 +15,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunRecord
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 
 /** Validates the approved pipeline selection before forwarding SDK requests and evidence. */
@@ -68,6 +70,27 @@ class PipelineService(
         return PipelineOperation(sdk.run(request), request, projector)
     }
 
+    override fun listSharedRuns(target: TargetRef) = sdk.listSharedRuns(target)
+
+    override fun observeSharedRun(request: SharedRunSelection): Result<Operation<SharedRunRecord>> {
+        val current =
+            request.previousGraph?.let { previous ->
+                previous.scope == request.scope &&
+                    previous.runId == request.runId &&
+                    previous.lastSequence == request.afterSequence
+            } ?: true
+        if (!current) {
+            return pipelineFailure(
+                "pipeline.observation-scope",
+                "Resume with the graph and cursor for the selected Run UUID.",
+            )
+        }
+        return when (val observer = sdk.observeSharedRun(request)) {
+            is Result.Failure -> observer
+            is Result.Success -> Result.success(SharedRunProjection(observer.value, request))
+        }
+    }
+
     override fun validateSource(source: PipelineSourceSelection): Result<List<Diagnostic>> = sdk.validateSource(source)
 
     override fun convertSource(
@@ -81,6 +104,7 @@ class PipelineService(
         }
 
     private fun validRunSelection(request: PipelineRequest): Boolean {
+        if (request.authoredPreview) return false
         val named = request.inputBindings.orEmpty()
         val selectors = listOfNotNull(request.stageId, request.profile, request.graphRevision) + named.keys
         val inputs = request.inputs + named.values

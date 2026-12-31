@@ -20,13 +20,17 @@ class CatalogueCommandIntegrationTest {
     lateinit var workspace: Path
 
     @Test
-    fun commandWritesReviewedPipelineOverrideAndBothDialects() {
+    fun commandWritesReviewedSceneOverrideAndBothDialects() {
         val input = workspace.resolve("sarga")
         val revision = commitPreviewModule(input)
         val checkout = SargaCheckout.open(input, revision)
-        val declaration = PublicSyntaxReader().read(checkout).single { it.qualifiedName == "studio.preview.pipeline" }
+        val declaration =
+            PublicSyntaxReader()
+                .read(
+                    checkout,
+                ).single { it.qualifiedName == "studio.preview.previewScene" }
         val proposed = TemplateInputs().entries(listOf(declaration)).single().insertion
-        val insertion = proposed.copy(text = proposed.text.replace("pipeline(", "pipeline(name = "))
+        val insertion = proposed.copy(text = proposed.text.replace("previewScene(", "previewScene(name = "))
         val templates = workspace.resolve("templates.json")
         val output = workspace.resolve("bundle")
         val json = ObjectMapper()
@@ -102,9 +106,9 @@ class CatalogueCommandIntegrationTest {
         val malformedTemplates =
             listOf(
                 """{"text":false,"imports":[],"placeholders":[]}""",
-                """{"text":"pipeline()","imports":"studio.preview.pipeline","placeholders":[]}""",
-                """{"text":"pipeline()","imports":[false],"placeholders":[]}""",
-                """{"text":"pipeline()","imports":[],"placeholders":{}}""",
+                """{"text":"previewScene()","imports":"studio.preview.previewScene","placeholders":[]}""",
+                """{"text":"previewScene()","imports":[false],"placeholders":[]}""",
+                """{"text":"previewScene()","imports":[],"placeholders":{}}""",
             )
         for (invalid in malformedTemplates) {
             Files.writeString(templateFile, """{"$id":$invalid}""")
@@ -120,7 +124,10 @@ class CatalogueCommandIntegrationTest {
                 """{"index":1,"parameter":false}""",
             )
         for (invalid in malformedPlaceholders) {
-            Files.writeString(templateFile, """{"$id":{"text":"pipeline()","imports":[],"placeholders":[$invalid]}}""")
+            Files.writeString(
+                templateFile,
+                """{"$id":{"text":"previewScene()","imports":[],"placeholders":[$invalid]}}""",
+            )
             val error = assertThrows<IllegalArgumentException> { CatalogueGenerator.main(arguments) }
             assertEquals("Invalid completion placeholder for $id.", error.message)
             assertFalse(Files.exists(output))
@@ -128,7 +135,7 @@ class CatalogueCommandIntegrationTest {
     }
 
     @Test
-    fun commandWithNoOverridesUsesTheDefaultPipelineTemplate() {
+    fun commandWithNoOverridesUsesTheDefaultSceneTemplate() {
         val input = workspace.resolve("sarga")
         val revision = commitPreviewModule(input)
         val output = workspace.resolve("bundle")
@@ -136,10 +143,10 @@ class CatalogueCommandIntegrationTest {
         CatalogueGenerator.main(arrayOf(input.toString(), revision, output.toString()))
 
         val kotlin = ObjectMapper().readTree(output.resolve("catalogue-kotlin.json").toFile())
-        assertTrue(kotlin.at("/completion/strings").any { it.asText() == "pipeline(\${1:name})" })
-        val pipeline = kotlin.at("/completion/modules/0/entries").single { it[1].asText() == "pipeline" }
-        val parameters = kotlin.at("/completion/parameters")[pipeline[4].intValue()]
-        assertEquals(listOf("name", "version", "targets"), parameters.map { it[0].asText() })
+        assertTrue(kotlin.at("/completion/strings").any { it.asText() == "previewScene(\${1:name})" })
+        val scene = kotlin.at("/completion/modules/0/entries").single { it[1].asText() == "previewScene" }
+        val parameters = kotlin.at("/completion/parameters")[scene[4].intValue()]
+        assertEquals(listOf("name", "version", "layers"), parameters.map { it[0].asText() })
         assertEquals(listOf(0, 1, 2), parameters.map { it[2].intValue() })
         val java = ObjectMapper().readTree(output.resolve("catalogue-java.json").toFile())
         val shortcuts =
@@ -230,18 +237,18 @@ class CatalogueCommandIntegrationTest {
             """
             {
               "schemaVersion": 1,
-              "modules": [{"project": ":orchestration.pipeline", "directory": "pipeline", "authorApi": true}]
+              "modules": [{"project": ":libraries.blender.scene", "directory": "scene", "authorApi": true}]
             }
             """.trimIndent(),
         )
-        val module = directory.resolve("pipeline/src/main")
+        val module = directory.resolve("scene/src/main")
         val kotlin = Files.createDirectories(module.resolve("kotlin/studio/preview"))
         val java = Files.createDirectories(module.resolve("java/studio/preview"))
         Files.writeString(
             kotlin.resolve("Preview.kt"),
             """
             package studio.preview
-            fun pipeline(name: String, version: Int = 1, vararg targets: String): String = name
+            fun previewScene(name: String, version: Int = 1, vararg layers: String): String = name
             """.trimIndent(),
         )
         Files.writeString(

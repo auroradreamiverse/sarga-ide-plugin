@@ -63,6 +63,8 @@ export interface PipelineGraph {
         readonly parameterTypes?: Readonly<Record<string, string>>;
         readonly outputTypes: Readonly<Record<string, string>>;
         readonly destination?: string;
+        readonly authoredInputs?: readonly { id: string; path?: string }[];
+        readonly authoredOutputs?: readonly { id: string; path?: string }[];
         readonly sdkStage?: {
             readonly operation: string;
             readonly operationVersion: number;
@@ -111,6 +113,30 @@ export interface PipelineRun {
     readonly receiptLineage?: readonly PipelineReceiptLineage[];
     readonly evidence: readonly ArtefactRef[];
     readonly diagnostics: readonly Diagnostic[];
+    readonly launch?: { readonly workspaceRoot: string; readonly sdkHandle: string; readonly selector: string; readonly observation?: SharedRunIdentity };
+    readonly outcome?: { readonly exitCode: number; readonly outputPaths: readonly string[]; readonly log: ArtefactRef };
+}
+
+export interface SharedRunScope { readonly root: string; readonly sdkRevision: string }
+export interface SharedRunIdentity { readonly runId: string; readonly kind: string; readonly target: string; readonly startedAt: string }
+export interface SharedRunCatalogue { readonly scope: SharedRunScope; readonly items: readonly SharedRunIdentity[] }
+export interface SharedRunRecord {
+    readonly scope: SharedRunScope;
+    readonly runId: string;
+    readonly graph?: SharedRunGraph;
+}
+export interface SharedRunGraph {
+    readonly scope: SharedRunScope;
+    readonly runId: string;
+    readonly lastSequence: number;
+    readonly stages: readonly SharedRunStage[];
+    readonly exit?: { readonly exitCode: number; readonly elapsedMillis: number };
+}
+export interface SharedRunStage {
+    readonly declaration: { readonly id: string; readonly label: string; readonly owner: string; readonly parentId?: string;
+        readonly dependencies: readonly string[]; readonly aggregate: boolean };
+    readonly update?: { readonly state: string; readonly detail?: string; readonly elapsedMillis: number;
+        readonly progress?: { readonly completed?: number; readonly total?: number; readonly unit?: string } };
 }
 
 interface AssetReceiptLink {

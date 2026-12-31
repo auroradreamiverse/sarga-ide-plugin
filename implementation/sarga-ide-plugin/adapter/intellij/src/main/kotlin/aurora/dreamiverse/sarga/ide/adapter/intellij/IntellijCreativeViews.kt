@@ -74,7 +74,7 @@ internal class IntellijCreativeViews(
                     check(action != IntellijCreativeAction.PIPELINE_STAGE) {
                         "Select a stage in the resolved pipeline graph."
                     }
-                    openPipeline(target, action == IntellijCreativeAction.PIPELINE_RUN)
+                    openSavedYamlPipeline(target, action == IntellijCreativeAction.PIPELINE_RUN)
                 } else {
                     check(selection.target == target) { "The pipeline belongs to a different target." }
                     openSelectedPipeline(selection, action)
@@ -133,14 +133,41 @@ internal class IntellijCreativeViews(
         run: Boolean,
     ) {
         val target = projects.activeTarget(file) ?: return
-        openPipeline(target, run)
+        openSavedYamlPipeline(target, run)
     }
 
-    private suspend fun openPipeline(target: TargetRef, run: Boolean, linkedPipeline: String? = null) {
+    private suspend fun openSavedYamlPipeline(
+        target: TargetRef,
+        run: Boolean,
+    ) {
+        val entries =
+            pages { cursor ->
+                requests.query<Page<PipelineEntry>>(
+                    SavedPipelineList(target, cursor),
+                    SargaWorkflowServer::listedPipelines,
+                )
+            }
+        check(entries.isNotEmpty()) { "The selected project has no runnable saved YAML pipelines." }
+        val entry = requests.choose("Sarga Pipelines", entries) { "${it.name} · ${it.id}" } ?: return
+        val ref = checkNotNull(entry.ref) { "The selected registration has no saved YAML source." }
+        val grant =
+            requests.review(target.workspace, "pipeline.inspect", target.graphFingerprint, "Open ${entry.id}?")
+                ?: return
+        val selection = PipelineRequest(target, ref, null, emptyList(), null, grant, entry, authoredPreview = true)
+        val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
+        check(
+            graph.pipeline == ref && graph.revision == ref.identity,
+        ) { "The saved pipeline source changed. Select it again." }
+        project.service<IntellijPipelinesView>().show(selection, pipelineSummary(graph), run)
+    }
+
+    private suspend fun openLinkedPipeline(
+        target: TargetRef,
+        linkedPipeline: String,
+    ) {
         val selection = selectPipeline(target, linkedPipeline) ?: return
         val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
         presentPipeline(selection, graph)
-        if (run) runPipeline(selection, graph, requests, views)
     }
 
     private suspend fun openSelectedPipeline(selection: PipelineRequest, action: IntellijCreativeAction) {
@@ -233,7 +260,7 @@ internal class IntellijCreativeViews(
         val selected = requests.choose("Pipelines for This Source", options, ::pipelineUseLabel) ?: return
         val receipt = selected.receipt
         if (receipt == null) {
-            openPipeline(selected.target, run = false, linkedPipeline = selected.pipelineId)
+            openLinkedPipeline(selected.target, selected.pipelineId)
         } else {
             val detail = IntellijArtefactProjection(requests, views).reopen(receipt)
             scoped.present("Results for ${selected.pipelineId}", listOf(detail))
@@ -659,7 +686,7 @@ private fun pipelineSummary(graph: PipelineGraph, selected: PipelineNode? = null
         graph.dependencies.forEach { (node, parents) ->
             parents.forEach { appendLine("${labels[it] ?: it} → ${labels[node] ?: node}") }
         }
-        appendLine("\nTyped handoffs")
+        appendLine(if (graph.resolved) "\nTyped handoffs" else "\nProducer links")
         graph.handoffs.forEach {
             val origin = "${labels[it.fromNode]}.${it.fromSlot}"
             val destination = "${labels[it.toNode]}.${it.toSlot}"
@@ -680,6 +707,12 @@ private fun stageSummary(stage: PipelineNode): String =
         if (native == null) {
             stage.inputTypes.forEach { (slot, type) -> appendLine("  Input $slot · $type") }
             stage.outputTypes.forEach { (slot, type) -> appendLine("  Output $slot · $type") }
+            stage.authoredInputs.orEmpty().filterNot { it.id in stage.inputTypes }.forEach { port ->
+                appendLine("  Input " + listOfNotNull(port.id, port.path).joinToString(" · "))
+            }
+            stage.authoredOutputs.orEmpty().filterNot { it.id in stage.outputTypes }.forEach { port ->
+                appendLine("  Output " + listOfNotNull(port.id, port.path).joinToString(" · "))
+            }
         } else {
             val tool =
                 listOfNotNull(

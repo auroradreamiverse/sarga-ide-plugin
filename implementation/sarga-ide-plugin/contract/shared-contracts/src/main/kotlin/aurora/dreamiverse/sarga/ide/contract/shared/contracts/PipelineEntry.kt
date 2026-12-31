@@ -3,7 +3,7 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 /**
  * Retains the exact CLI selector and the observed registration revision.
  *
- * @property version The version reported for a project pipeline or packaged library definition.
+ * @property version The reported version, or an empty string when the SDK catalogue omits it.
  */
 data class PipelineEntry(
     val id: String,

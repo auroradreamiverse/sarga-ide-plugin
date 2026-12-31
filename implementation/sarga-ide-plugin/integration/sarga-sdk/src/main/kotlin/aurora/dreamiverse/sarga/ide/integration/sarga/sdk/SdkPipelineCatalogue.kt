@@ -41,8 +41,9 @@ internal class SdkPipelineCatalogue(
     ): Result<PipelineEntry?> {
         var cursor: String? = null
         var found: PipelineEntry?
+        val term = id.takeIf { "run pipeline search" in channel.commands }
         do {
-            when (val result = page(target, id, cursor, execute)) {
+            when (val result = page(target, term, cursor, execute)) {
                 is Result.Failure -> {
                     return result
                 }
@@ -113,6 +114,11 @@ internal class SdkPipelineCatalogue(
         val id = requiredText(row, "id")
         val origin = requiredText(row, "origin")
         val status = row.path("runnable")
+        if (status.isMissingNode && row.path("version").isMissingNode) {
+            val runnable = requiredText(row, "type") == "pipeline" && id.startsWith(':')
+            val path = if (runnable) publishedSource(root, id, origin) else null
+            return PipelineEntry(id, requiredText(row, "name"), "", origin, runnable, sourceRef(path, target), revision)
+        }
         require(status.isBoolean) { "The pipeline $id lacks a runnable status." }
         val runnable = status.booleanValue()
         val reportedVersion = row.path("version")
@@ -127,24 +133,76 @@ internal class SdkPipelineCatalogue(
         require(reported.isTextual || reported.isMissingNode || reported.isNull) {
             "The pipeline $id has an invalid source location."
         }
-        val declarations = root.resolve("sarga.run.json")
         val path =
             if (reported.isTextual) {
                 checkedFile(root, Path.of(reported.textValue()))
             } else if (runnable) {
-                require(origin == declarations.fileName.toString()) {
+                require(origin == RUN_DECLARATIONS) {
                     "The runnable pipeline $id lacks a project registration receipt."
                 }
-                checkedFile(root, declarations)
+                publishedSource(root, id, origin)
             } else {
                 null
             }
-        val ref = path?.let {
-            val format = if (it == declarations) "pipeline-registration" else it.fileName.toString().substringAfterLast('.')
+        return PipelineEntry(
+            id,
+            requiredText(row, "name"),
+            version,
+            origin,
+            runnable,
+            sourceRef(path, target),
+            revision,
+        )
+    }
+
+    private fun publishedSource(
+        root: Path,
+        id: String,
+        origin: String,
+    ): Path {
+        val source =
+            if (origin == RUN_DECLARATIONS) {
+                val manifest = checkedFile(root, Path.of(RUN_DECLARATIONS))
+                val declarations = Files.newInputStream(manifest, NOFOLLOW_LINKS).use(sdkIdeJson::readTree)
+                val matches =
+                    declarations.path("pipelines").filter { row ->
+                        val selector = row.path("id")
+                        val publishedId =
+                            if (selector.isTextual) {
+                                selector.textValue()
+                            } else {
+                                val project =
+                                    selector
+                                        .path("projectPath")
+                                        .textValue()
+                                        .orEmpty()
+                                        .trimEnd(':')
+                                "$project:${selector.path("localId").textValue().orEmpty()}"
+                            }
+                        publishedId == id
+                    }
+                require(matches.size <= 1) { "The pipeline $id has multiple project registrations." }
+                matches.singleOrNull()?.path("source")?.textValue() ?: return manifest
+            } else {
+                origin
+            }
+        val module = id.substringBeforeLast(':').removePrefix(":").replace(':', '/')
+        val relative = Path.of(source)
+        require(!relative.isAbsolute && relative.none { it.toString() in setOf(".", "..") }) {
+            "The published pipeline $id must use a project-relative source."
+        }
+        return checkedFile(root, Path.of(module).resolve(relative))
+    }
+
+    private fun sourceRef(
+        path: Path?,
+        target: TargetRef,
+    ): ArtefactRef? =
+        path?.let {
+            val name = it.fileName.toString()
+            val format = if (name == RUN_DECLARATIONS) "pipeline-registration" else name.substringAfterLast('.')
             ArtefactRef(it.toUri(), format, artefactDigest(it), target, null, null)
         }
-        return PipelineEntry(id, requiredText(row, "name"), version, origin, runnable, ref, revision)
-    }
 
     private fun checkedFile(
         root: Path,
@@ -177,6 +235,8 @@ internal class SdkPipelineCatalogue(
                 target.module,
                 target.target,
                 target.sdk,
+                channel.handle,
+                channel.revision,
                 target.graphFingerprint,
                 target.dialect.id,
                 term.orEmpty(),
@@ -187,7 +247,12 @@ internal class SdkPipelineCatalogue(
     /** Pins the project declarations used by the native catalogues. */
     fun revision(root: Path): String {
         val pins =
-            listOf("sarga.build.json", "sarga.run.json", "sarga.project.json").joinToString("|") { name ->
+            listOf(
+                "sarga.build.json",
+                RUN_DECLARATIONS,
+                "sarga.project.json",
+                "build/sarga/run-graph.json",
+            ).joinToString("|") { name ->
                 val file = root.resolve(name)
                 if (Files.notExists(file, NOFOLLOW_LINKS)) {
                     "$name:absent"
@@ -205,4 +270,8 @@ internal class SdkPipelineCatalogue(
 
     private fun hash(value: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)))
+
+    private companion object {
+        const val RUN_DECLARATIONS = "sarga.run.json"
+    }
 }

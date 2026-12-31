@@ -16,22 +16,33 @@ class PublicSyntaxReaderIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_REFERENCE_CHECKOUT", matches = ".+")
-    fun `collects real orchestration syntax and scopes builder completions`() {
+    fun collectsAdmittedBlenderAndUnrealSyntaxForBothDialects() {
         val root = Path.of(System.getenv("SARGA_REFERENCE_CHECKOUT"))
         val checkout = SargaCheckout.open(root, System.getenv("SARGA_REFERENCE_REVISION"))
         val declarations = PublicSyntaxReader().read(checkout)
-        val pipelinePackage = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring"
-        val pipeline = declarations.single { it.qualifiedName == "$pipelinePackage.pipeline" }
-        val builder = "$pipelinePackage.PipelineDocumentBuilder"
-        val members = declarations.filter { it.receiver == builder }
+        val worldApi = "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi"
+        val createMap = declarations.single { it.qualifiedName == "$worldApi.createMap" }
 
-        assertEquals(":orchestration.pipeline", pipeline.module)
-        assertEquals(listOf("id", "version", "block"), pipeline.parameters.map(ParameterSyntax::name))
-        assertEquals(CatalogueDialect.KOTLIN, pipeline.dialect)
-        assertTrue(declarations.any { it.module == ":orchestration.contracts" })
-        assertTrue(declarations.any { it.module == ":orchestration.core" })
-        assertTrue(declarations.any { it.module == ":execution.blender.presentation" })
-        assertFalse(declarations.any { it.module == ":cli.core" })
+        assertEquals(":authoring.unreal.core", createMap.module)
+        assertEquals(CatalogueDialect.KOTLIN, createMap.dialect)
+        assertEquals(worldApi, createMap.receiver)
+        assertEquals(listOf("spec", "source", "after"), createMap.parameters.map(ParameterSyntax::name))
+        assertTrue(createMap.parameters.last().hasDefault)
+        val mapEntry = TemplateInputs().entries(listOf(createMap)).single()
+        assertTrue(mapEntry.insertion.imports.isEmpty())
+        assertEquals("createMap(\${1:spec}, \${2:source})", mapEntry.insertion.text)
+
+        val frameRange = declarations.single { it.invocation == "blenderSceneFrameRangeSpec" }
+        assertEquals(":libraries.blender.scene", frameRange.module)
+        assertEquals(CatalogueDialect.KOTLIN, frameRange.dialect)
+        assertEquals(
+            listOf(frameRange.qualifiedName),
+            TemplateInputs()
+                .entries(listOf(frameRange))
+                .single()
+                .insertion.imports,
+        )
+
         val javaWorlds =
             declarations.single {
                 it.qualifiedName == "aurora.dreamiverse.sarga.authoring.unreal.java.UnrealJavaAuthoring.worlds"
@@ -39,30 +50,25 @@ class PublicSyntaxReaderIntegrationTest {
         assertEquals(":authoring.unreal.java", javaWorlds.module)
         assertEquals(CatalogueDialect.JAVA, javaWorlds.dialect)
         assertEquals("UnrealWorldApi", javaWorlds.returnType)
+        val stockCheck =
+            "aurora.dreamiverse.sarga.libraries.blender.artwork.geometry.analysis.model.StockNativeCheck"
+        val receivers =
+            setOf(
+                "$stockCheck.Companion",
+                "$stockCheck.FlatCornerAgreement.Companion",
+                "$stockCheck.NativeApexWithin.Companion",
+            )
+        val stockRows =
+            declarations.filter {
+                it.qualifiedName ==
+                    "aurora.dreamiverse.sarga.libraries.blender.artwork.geometry.analysis.authoring.rows" &&
+                    it.receiver in receivers
+            }
+        assertEquals(receivers.size * 2, stockRows.map(PublicDeclaration::id).distinct().size)
+        assertEquals(receivers, stockRows.map { it.receiver }.toSet())
 
-        val steps = members.filter { it.qualifiedName == "$builder.step" }
-        assertEquals(3, steps.map { it.id }.distinct().size)
-        assertEquals(
-            listOf("PipelineStep"),
-            steps.single { it.parameters.map(ParameterSyntax::name) == listOf("value") }
-                .parameters.map(ParameterSyntax::type),
-        )
-        val outputs = members.filter { it.qualifiedName == "$builder.output" }
-        assertEquals(6, outputs.map { it.id }.distinct().size)
-        assertEquals(
-            setOf("PipelineBinding", "PipelineDeclarationValue"),
-            outputs
-                .filter { it.parameters.last().type == "PipelineOutputPublication" }
-                .map { it.parameters[1].type }
-                .toSet(),
-        )
-        assertTrue(members.any { it.qualifiedName == "$builder.input" })
-        assertTrue(members.any { it.qualifiedName == "$builder.compose" })
-        assertFalse(members.any { it.qualifiedName == "$builder.active" })
-
-        val pipelineEntry = TemplateInputs().entries(listOf(pipeline)).single()
-        assertEquals(listOf(pipeline.qualifiedName), pipelineEntry.insertion.imports)
-        assertEquals("pipeline(\${1:id}, \${2:version}) { \${3:block} }", pipelineEntry.insertion.text)
+        assertFalse(declarations.any { it.module in setOf(":cli.core", ":libraries.pipeline") })
+        assertFalse(declarations.any { "PipelineDocumentBuilder" in it.qualifiedName })
     }
 
     @Test

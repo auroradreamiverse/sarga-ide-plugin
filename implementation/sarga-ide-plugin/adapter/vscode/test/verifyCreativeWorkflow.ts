@@ -25,8 +25,7 @@ async function selectTarget(root: vscode.Uri, portFile: string, target: string):
 
 async function verifyPipeline(root: vscode.Uri, portFile: string): Promise<void> {
     const review = vscode.commands.executeCommand("sarga.viewPipeline", root);
-    await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
-    await chooseQuickPickItem(portFile, "Sarga pipeline", ":lotus-m1-studio-assets");
+    await chooseQuickPickItem(portFile, "Sarga Pipelines", ":lotus-m1-studio-assets");
     await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
     await review;
     await expectWebviews(labels => labels.some(title => /studio.assets/i.test(title)), "the LotusRing pipeline");

@@ -188,6 +188,7 @@ export interface PipelineSelection {
     readonly grant?: ActionGrant;
     readonly graphRevision?: string;
     readonly inputBindings?: Readonly<Record<string, ArtefactRef>>;
+    readonly authoredPreview?: boolean;
 }
 
 export interface PipelineSourceSelection {

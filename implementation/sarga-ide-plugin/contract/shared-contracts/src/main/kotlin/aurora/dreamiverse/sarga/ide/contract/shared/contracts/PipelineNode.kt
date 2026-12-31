@@ -5,6 +5,8 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  *
  * @property parameterTypes Known types of the stage's authored parameter bindings.
  * @property sdkStage Resolved SDK detail when the stage came from the native graph.
+ * @property authoredInputs Named YAML input ports with a declared path when present.
+ * @property authoredOutputs Named YAML output ports with their declared destinations.
  */
 data class PipelineNode(
     val id: String,
@@ -15,6 +17,19 @@ data class PipelineNode(
     val source: SourceSpan?,
     val parameterTypes: Map<String, String> = emptyMap(),
     val sdkStage: PipelineStageDetails? = null,
+    val authoredInputs: List<PipelineAuthoredPort> = emptyList(),
+    val authoredOutputs: List<PipelineAuthoredPort> = emptyList(),
+)
+
+/**
+ * A named port in the saved YAML, before Sarga resolves its contract.
+ *
+ * @property id Port name authored in YAML.
+ * @property path Optional path explicitly declared for the port.
+ */
+data class PipelineAuthoredPort(
+    val id: String,
+    val path: String?,
 )
 
 /**
