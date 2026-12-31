@@ -30,17 +30,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() {
-    fun testTargetBuildOpensTheDeclaredBuildPickerBeforeAnySdkOperation() =
-        withCourse(useRunFixture = true) { course, _ ->
-            val builds = IntellijBuildChoices(requests)
-            val expected = interact { builds.catalogue(course.target, null) }.map(builds::label)
-            val packageAction = expected.single { it.startsWith("unreal-package-course ·") }
-            val choices =
-                dismissPicker("Sarga.Build", course.file, "Sarga Build Action") {
-                    it.single { row -> row == packageAction }
-                }
-            assertEquals(expected + "SDK compile command or Gradle task", choices)
-        }
+    fun testBuildUsesTheSidebarActionWithoutAGlobalLauncher() {
+        val actions = ActionManager.getInstance()
+        assertNull(actions.getAction("Sarga.Build"))
+        assertNotNull(actions.getAction("Sarga.SidebarActions"))
+    }
 
     fun testRunFromActionRegistryOpensTheDefaultDesktopDestination() =
         withCourse(useRunFixture = true) { course, _ ->

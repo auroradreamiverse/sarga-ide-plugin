@@ -7,14 +7,12 @@ import { assertDialog, assertQuickPickActions, assertWorkbenchNotification, choo
 export async function verifyBlenderRun(root: vscode.Uri, portFile: string): Promise<void> {
     await verifyBandLaunchReview(root, portFile);
     await verifySavedBandConfiguration(root, portFile);
-    const build = vscode.commands.executeCommand("sarga.build", root);
+    const run = vscode.commands.executeCommand("sarga.buildAndRun", root);
+    await chooseQuickPickItem(portFile, "Sarga run destination", "local-desktop");
     await chooseQuickPickItem(portFile, "Sarga build action", "plan-archive");
     await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
-    await build;
-
-    const run = vscode.commands.executeCommand("sarga.runExisting", root);
-    await chooseQuickPickItem(portFile, "Exact saved build", "sarga-plan-archive");
-    await chooseQuickPickItem(portFile, "Sarga run destination", "local-desktop");
+    await fillInputBox(portFile, "Launch entry", ":band");
+    await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
     await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
     await run;
 

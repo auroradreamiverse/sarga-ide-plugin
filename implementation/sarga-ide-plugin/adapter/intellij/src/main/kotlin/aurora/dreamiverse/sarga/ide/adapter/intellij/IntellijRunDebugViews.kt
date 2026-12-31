@@ -70,11 +70,6 @@ internal class IntellijRunDebugViews(private val project: Project) {
         results(checkNotNull(choice.workflow))
     }
 
-    suspend fun build(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        build(target, action = null, role = null)
-    }
-
     suspend fun build(
         target: TargetRef,
         action: BuildAction?,

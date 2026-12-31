@@ -21,7 +21,6 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
-import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
@@ -57,7 +56,7 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         val target = refreshDistanceTest(root)
         val consoles = mutableListOf<RunContentDescriptor>()
         captureRunConsoles { consoles.add(it) }
-        compileArchive(file)
+        compileArchive(target)
         val archive =
             interact {
                 readSavedArtefacts(
@@ -123,7 +122,7 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         return target
     }
 
-    private fun compileArchive(file: VirtualFile) {
+    private fun compileArchive(target: TargetRef) {
         select("Sarga Build Action") { labels -> labels.single { it.startsWith("compile ·") } }
         val previous =
             TestDialogManager.setTestDialog { message ->
@@ -131,7 +130,7 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
                 Messages.YES
             }
         try {
-            interact(120_000) { project.service<IntellijRunDebugViews>().build(file) }
+            interact(120_000) { project.service<IntellijRunDebugViews>().build(target, action = null, role = null) }
         } finally {
             TestDialogManager.setTestDialog(previous)
         }

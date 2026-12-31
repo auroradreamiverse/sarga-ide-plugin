@@ -6,9 +6,7 @@ internal enum class IntellijExecutionAction(
 ) {
     BUILD("build.target", Kind.BUILD),
     BUILD_OWNER("build.owning-target", Kind.BUILD),
-    CHOOSE_BUILD("build.choose-action", Kind.BUILD),
     BUILD_GAME("game.build", Kind.BUILD),
-    PACKAGE_GAME("game.package", Kind.BUILD),
     DESTINATION("game.destination", Kind.DESTINATION),
     RUN_GAME("game.run", Kind.START),
     BUILD_RUN_ENTRY("source.build-run-entry", Kind.START),

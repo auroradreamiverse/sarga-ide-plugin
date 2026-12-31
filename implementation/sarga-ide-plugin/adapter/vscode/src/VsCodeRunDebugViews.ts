@@ -83,7 +83,6 @@ export class VsCodeRunDebugViews {
 
     bind(): vscode.Disposable[] {
         return [
-            this.requests.command("sarga.build", location => this.build(location)),
             this.requests.command("sarga.buildAndRun", location => this.buildAndRun(location, false)),
             this.requests.command("sarga.runExisting", location => this.runExisting(location)),
             this.requests.command("sarga.debugGame", location => this.buildAndRun(location, true)),
@@ -111,8 +110,7 @@ export class VsCodeRunDebugViews {
         const saved = this.contextual((choice, invocation) => this.launchContext(choice, invocation, "saved"));
         const debug = this.contextual((choice, invocation) => this.launchContext(choice, invocation, "debug"));
         return [
-            ["build.target", build], ["build.choose-action", build], ["build.owning-target", build],
-            ["game.build", build], ["game.package", build],
+            ["build.target", build], ["build.owning-target", build], ["game.build", build],
             ["game.destination", this.contextual(choice => this.chooseDestinationContext(choice))],
             ["game.run", buildAndRun], ["source.build-run-entry", buildAndRun],
             ["source.run-declared-operation", buildAndRun],
@@ -279,13 +277,6 @@ export class VsCodeRunDebugViews {
         const operation = choice.workflow?.active;
         if (!operation) throw new Error("Select a current Sarga operation.");
         await this.views.open("Sarga operation progress", JSON.stringify(operation, null, 2));
-    }
-
-    private async build(location: unknown): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        const request = target && await this.chooseBuild(target);
-        if (!request) return;
-        await this.executeBuild(request);
     }
 
     async buildItem(query: BuildItemReviewQuery): Promise<void> {

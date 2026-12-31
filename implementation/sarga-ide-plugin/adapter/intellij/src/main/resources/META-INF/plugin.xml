@@ -32,7 +32,6 @@
 
     <actions>
         <group id="Sarga.SidebarActions" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaSidebarMenu" popup="false"/>
-        <action id="Sarga.Build" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Build Sarga Target"/>
         <action id="Sarga.BuildAndRun" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Build and Run Sarga Target"/>
         <action id="Sarga.LaunchSaved" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Run Saved Sarga Build"/>
         <action id="Sarga.Debug" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Debug Sarga Target"/>

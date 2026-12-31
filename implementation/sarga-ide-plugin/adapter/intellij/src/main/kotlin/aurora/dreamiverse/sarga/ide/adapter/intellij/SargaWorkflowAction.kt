@@ -24,7 +24,6 @@ internal class SargaWorkflowAction : AnAction() {
             val run by lazy { project.service<IntellijRunDebugViews>() }
             val creative by lazy { project.service<IntellijCreativeViews>() }
             when (action) {
-                "Sarga.Build" -> run.build(file)
                 "Sarga.BuildAndRun" -> run.buildAndRun(file, false)
                 "Sarga.LaunchSaved" -> run.launchSaved(file)
                 "Sarga.Debug" -> run.buildAndRun(file, true)

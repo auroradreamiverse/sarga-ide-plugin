@@ -403,7 +403,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
             assertEquals(joint.roles, labels)
             labels.last()
         }
-        invoke(IntellijExecutionAction.PACKAGE_GAME, candidate.copy(buildAction = joint, role = null))
+        invoke(IntellijExecutionAction.BUILD_GAME, candidate.copy(buildAction = joint, role = null))
         assertEmpty(consoles)
     }
 
@@ -429,14 +429,14 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
             assertTrue(note.contains("Role · server"))
             assertTrue(note.contains("Destination · ${destination.id}"))
             Messages.YES
-        }) { invoke(IntellijExecutionAction.PACKAGE_GAME, candidate.copy(buildAction = joint, role = null)) }
+        }) { invoke(IntellijExecutionAction.BUILD_GAME, candidate.copy(buildAction = joint, role = null)) }
         val output = consoleText(consoles.single())
         assertTrue(output.contains(descriptor.identity))
         assertTrue(output.contains("Build output without a launch entry · completed · server"))
         assertEmpty(controls.activeRuns(target))
     }
 
-    fun testStandaloneBuildReportsAReusedLaunchableReceiptWithoutSelectingADestination() {
+    fun testScopedBuildReportsAReusedLaunchableReceiptWithoutSelectingADestination() {
         val consoles = capture()
         currentProject()
         nativeRead("buildActions", listOf(build)) { assertEquals(target, decode<TargetRef>(it)) }
@@ -454,7 +454,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
                 reply(BuildOutput(request, playable, listOf(playable), true, emptyList())),
             )
         }
-        withReview({ Messages.YES }) { interact { controls.build(null) } }
+        withReview({ Messages.YES }) { interact { controls.build(target, action = null, role = null) } }
         val output = consoleText(consoles.single())
         assertTrue(output.contains(playable.identity))
         assertTrue(output.contains("Launchable build · reused · client"))
@@ -804,7 +804,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         }
     }
 
-    fun testStandaloneBuildUsesExplicitLegacyCompileWhenTheSdkPublishesNoNativeAction() {
+    fun testScopedBuildUsesExplicitLegacyCompileWhenTheSdkPublishesNoNativeAction() {
         val consoles = capture()
         currentProject()
         nativeRead("buildActions", emptyList<BuildAction>()) { assertEquals(target, decode<TargetRef>(it)) }
@@ -826,7 +826,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
             withReview({ note ->
                 prompts.add(note)
                 Messages.YES
-            }) { interact { controls.build(null) } }
+            }) { interact { controls.build(target, action = null, role = null) } }
             assertTrue(
                 consoleText(
                     consoles.single(),
@@ -851,7 +851,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         withReview({ note ->
             assertFalse(note.contains("Destination · local-desktop"))
             Messages.YES
-        }) { invoke(IntellijExecutionAction.PACKAGE_GAME, candidate.copy(destination = local)) }
+        }) { invoke(IntellijExecutionAction.BUILD_GAME, candidate.copy(destination = local)) }
         assertTrue(consoleText(consoles.single()).contains(build.id))
     }
 
@@ -876,7 +876,7 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
                 reply(BuildOutput(requested, null, listOf(receipt, receipt), true, emptyList())),
             )
         }
-        withReview({ Messages.YES }) { invoke(IntellijExecutionAction.PACKAGE_GAME) }
+        withReview({ Messages.YES }) { invoke(IntellijExecutionAction.BUILD_GAME) }
         val text = consoleText(consoles.single())
         assertEquals(1, text.lines().count { it.endsWith(receipt.uri.toString()) })
         assertTrue(text.contains("Build reused · 90%"))

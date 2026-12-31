@@ -109,5 +109,5 @@ export class VsCodeProjectItemActions {
 }
 
 const gameActions: Partial<Record<ProjectItemCommand, string>> = {
-    build: "game.build", runGame: "game.run", debugGame: "game.debug", artefacts: "game.results", tests: "test.run",
+    runGame: "game.run", debugGame: "game.debug", artefacts: "game.results", tests: "test.run",
 };

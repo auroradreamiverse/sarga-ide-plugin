@@ -78,7 +78,7 @@ internal class IntellijSavedRunTest : IntellijSdkPlatformTestCase() {
             checkNotNull(labels.singleOrNull { it.startsWith("plan-archive ·") }) { "Build actions offered: $labels" }
         }
         withReview(Messages.YES, { assertTrue(it.contains("plan-archive")) }) {
-            interact(120_000) { run.build(file) }
+            interact(120_000) { run.build(target, action = null, role = null) }
         }
         val archive =
             interact {

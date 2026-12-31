@@ -58,7 +58,6 @@
       { "command": "sarga.newProjectForm", "title": "New Project", "category": "Sarga", "icon": "$(new-folder)" },
       { "command": "sarga.selectTarget", "title": "Select Target", "category": "Sarga" },
       { "command": "sarga.inspectTarget", "title": "Inspect Target", "category": "Sarga" },
-      { "command": "sarga.build", "title": "Build Target", "category": "Sarga" },
       { "command": "sarga.buildAndRun", "title": "Build and Run", "category": "Sarga" },
       { "command": "sarga.runExisting", "title": "Run Saved Build", "category": "Sarga" },
       { "command": "sarga.runEntry", "title": "Run Entry", "category": "Sarga", "icon": "$(play)" },

@@ -21,28 +21,13 @@ internal class ExecutionActionChoices(
         project: ProjectSnapshot?,
     ): List<ContextualAction> =
         buildList {
-            val choices = targets.flatMap { builds(it, project) }
-            add(action("build.target", "Build Target", choices, targetsRequired))
-            val nativeActions = choices.filter { it.buildAction != null }
-            add(
-                action(
-                    "build.choose-action",
-                    "Choose Build Action",
-                    nativeActions,
-                    noSelection("a native build action"),
-                ),
-            )
-
-            val games = targets.filter { it.gameTarget != null }
+            val (games, ordinary) = targets.partition { it.gameTarget != null }
+            if (ordinary.isNotEmpty() || games.isEmpty()) {
+                add(action("build.target", "Build Target", ordinary.flatMap { builds(it, project) }, targetsRequired))
+            }
             if (games.isNotEmpty()) {
-                val native = choices.filter { choice -> games.any { it.ref == choice.target } }
+                val native = games.flatMap { builds(it, project) }
                 add(action("game.build", "Build Game", native))
-                val packages =
-                    native.filter { choice ->
-                        choice.buildAction?.stages?.any(packageStages::contains) ==
-                            true
-                    }
-                add(action("game.package", "Package Game", packages, noSelection("a package build action")))
                 val launchable = games.filter { it.gameTarget?.target?.role != "content" }
                 if (launchable.isNotEmpty()) {
                     add(action("game.destination", "Choose Destination", launchable.flatMap(::destinations)))
@@ -298,10 +283,6 @@ internal class ExecutionActionChoices(
                     listOf(candidate(target, diagnostic = gap ?: noSelection("a declared launch entry")))
                 }
             }.distinct()
-
-    private companion object {
-        val packageStages = setOf("package", "sign")
-    }
 }
 
 /** Keeps the standalone JVM launch choice out of native target menus and pickers. */

@@ -119,7 +119,8 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
     };
     const output = vscode.window.createOutputChannel("Sarga run fixture", { log: true });
     const views = new ReadOnlyViews();
-    const bindings = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => activeTarget }, output, views).bind();
+    const execution = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => activeTarget }, output, views);
+    const bindings = execution.bind();
     try {
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.stopRun")), /Choose a Sarga process/u);
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runExisting", root)),
@@ -155,8 +156,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         await stoppedReview;
         offerDebugDestination = false;
 
-        const gradle = vscode.commands.executeCommand("sarga.build", root);
-        await chooseQuickPickItem(portFile, "Sarga build action", "SDK compile command or Gradle task");
+        const gradle = execution.buildContext({ target, label: "Build", requiresGradlePreparation: false });
         await fillInputBox(portFile, "Sarga build action", "unregistered shell command");
         await assertInputValidation(portFile, "Sarga build action", "Enter compile or a Gradle task path.");
         await fillInputBox(portFile, "Sarga build action", ":compileSarga");
@@ -222,8 +222,9 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         assert.deepEqual(legacyLaunch, { target, build: legacy, destinationId: standalone.id,
             variant: target.target, entry: undefined, arguments: [], roles: ["client"], debug: false });
 
+        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.build", root)), /command .*sarga\.build/u);
         activeTarget = undefined;
-        for (const command of ["build", "buildAndRun", "runExisting", "debugGame"]) {
+        for (const command of ["buildAndRun", "runExisting", "debugGame"]) {
             await vscode.commands.executeCommand(`sarga.${command}`, root);
         }
         assert.equal(launches.length, 2);
