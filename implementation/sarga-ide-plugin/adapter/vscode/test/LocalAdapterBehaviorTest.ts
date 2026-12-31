@@ -289,6 +289,29 @@ test("keeps the selected SDK pipeline node and its exact verified receipt in Run
     assert.match(output, /data-action="step:0" aria-pressed="true"/u);
 });
 
+test("shows the selected producer's exact saved and stale artefacts", async () => {
+    const { showSavedArtefacts } = require("../src/VsCodeSavedArtefactView") as typeof import("../src/VsCodeSavedArtefactView");
+    const opened: ArtefactRef[] = [];
+    const ref = { target: target("lotus-ring"), uri: Utils.joinPath(URI.parse(root.toString()), "studio.blend").toString(),
+        format: "sarga.blender.workspace-blend", identity: "b".repeat(64), receiptId: "studio-r9" };
+    const previous = { ...ref, uri: ref.uri.replace("studio.blend", "old-studio.blend"), receiptId: "studio-r8" };
+    const capture = async (result: ArtefactRef) => { opened.push(result); };
+    showSavedArtefacts("Studio", [{ ref, metadata: { stageId: "studio", toolchainId: "blender", availability: "current" } },
+        { ref: previous, metadata: { stageId: "studio", toolchainId: "blender", availability: "replaced" } }], capture);
+    const persisted = webviewTabs().find(panel => panel.label === "View Artefacts");
+    assert.ok(persisted);
+    assert.match(String(persisted.evaluate("document.body.textContent")), /studio-r9/u);
+    assert.match(String(persisted.evaluate("document.body.textContent")), /replaced/u);
+    assert.match(String(persisted.evaluate("document.body.textContent")), /studio\.blend/u);
+    assert.equal(persisted.evaluate("document.querySelectorAll('button').length"), 1);
+    persisted.evaluate("document.querySelector('[data-row=\"0\"]').click()");
+    assert.deepEqual(opened, [ref]);
+    persisted.dispose();
+
+    showSavedArtefacts("Unrendered", [], capture);
+    await assertWebview(local, "View Artefacts", "document.querySelector('h2').textContent === 'No artefacts yet'");
+});
+
 test("forwards run, role, Stop and reviewed attach to the native adapter", () => verifyRunDebugHandoff(context, root, local));
 // The installed SDK has no scoped native package action for the Beacon Run fixture.
 test("reviews the exact SDK package in Build and requires fresh approval after a stale selection", async () => {

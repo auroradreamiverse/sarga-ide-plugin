@@ -1,6 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProducerSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
@@ -11,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunItemScope
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
@@ -274,7 +277,7 @@ private class IntellijSidebarActions(
         val owner = itemTarget(node)
         val target =
             if (action in
-                setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG)
+                setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG, SidebarAction.ARTEFACTS)
             ) {
                 itemBuildTarget(node, owner)
             } else {
@@ -304,7 +307,7 @@ private class IntellijSidebarActions(
             else -> {
                 checkNotNull(target) { "The selected build item has no exact owning target." }
                 SidebarEligibility.problem(node, target, action)?.let { error(it) }
-                if (target.gameTarget != null || entry != null) {
+                if (entry != null || (target.gameTarget != null && node.hierarchy == null)) {
                     game(node, target, entry, action)
                 } else {
                     execute(node, target, action)
@@ -399,16 +402,11 @@ private class IntellijSidebarActions(
             openGameBuildView(project, target.ref, target.gameTarget?.target?.targetId ?: target.ref.target, entry?.id)
             return
         }
-        if (entry != null && action == SidebarAction.ARTEFACTS) {
-            val receipts = readScopedArtefacts(requests, ArtefactQuery(target.ref, null, null, null))
-            project.service<IntellijScopedResults>().present(
-                "Artefacts for ${entry.id}",
-                receipts.filter {
-                    entry.id in
-                        it.ref.launch
-                            ?.entries
-                            .orEmpty()
-                },
+        if (action == SidebarAction.ARTEFACTS) {
+            val label = entry?.id ?: target.gameTarget?.target?.targetId ?: target.ref.target
+            project.service<IntellijScopedResults>().scoped(
+                "Artefacts for $label",
+                ArtefactQuery(target.ref, null, null, null, selection = ArtefactProducerSelection(entryId = entry?.id)),
             )
             return
         }
@@ -416,12 +414,11 @@ private class IntellijSidebarActions(
             when (action) {
                 SidebarAction.RUN_GAME -> "game.run"
                 SidebarAction.DEBUG_GAME -> "game.debug"
-                SidebarAction.ARTEFACTS -> "game.results"
                 SidebarAction.TESTS -> "test.run"
                 else -> error("The selected game action has no SDK workflow.")
             }
         val checkEntry: ((IntellijActionCandidate) -> Boolean)? =
-            entry?.takeUnless { action == SidebarAction.ARTEFACTS }?.let {
+            entry?.let {
                 { candidate ->
                     candidate.entryId == it.id &&
                         it.actions.any { build ->
@@ -446,19 +443,11 @@ private class IntellijSidebarActions(
         action: SidebarAction,
     ) {
         val buildItem = node.hierarchy?.item
-        val menu = project.service<IntellijMenuContext>()
         val workspace = target.ref.workspace
         val stage = node.hierarchy?.placement
-        if (action == SidebarAction.ARTEFACTS && stage != null) {
-            val receipts =
-                readScopedArtefacts(requests, ArtefactQuery(target.ref, null, null, null, stageId = stage.stage.id))
-            project.service<IntellijScopedResults>().present(
-                "Artefacts for ${stage.stage.id}",
-                receipts.filter {
-                    it.metadata["pipelineRef"] == stage.pipeline.selector &&
-                        it.metadata["stageId"] == stage.stage.id
-                },
-            )
+        if (action == SidebarAction.ARTEFACTS) {
+            val item = checkNotNull(buildItem) { "Select a current registered build item." }
+            openProducerArtefacts(project, target.ref, item, stage)
         } else if (action == SidebarAction.BUILD) {
             val hierarchy = checkNotNull(node.hierarchy) { "Select a current registered build item." }
             val bindings =
@@ -495,12 +484,7 @@ private class IntellijSidebarActions(
                 launchAuthored(node, review, observe)
             }
         } else if (buildItem?.kind == BuildHierarchyKind.PIPELINE) {
-            pipeline(node, target, buildItem.selector, action)
-        } else if (action == SidebarAction.ARTEFACTS) {
-            val authored = source(node, target, includeMeasurement = false)
-            val subject = IntellijActionSubject(resource = authored.uri)
-            val anchor = IntellijActionAnchor(null, node, workspace, sidebarSubject = subject)
-            menu.invoke(anchor, "results.source")
+            pipeline(node, target, buildItem.selector)
         }
     }
 
@@ -533,7 +517,7 @@ private class IntellijSidebarActions(
         val target = itemTarget(node)
         val offered =
             SidebarEligibility.actionsFor(node, target).filter {
-                it in setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG)
+                it in setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG, SidebarAction.ARTEFACTS)
             }
         return offered.takeIf { it.isNotEmpty() }?.let { permitted ->
             JPopupMenu().apply {
@@ -591,7 +575,6 @@ private class IntellijSidebarActions(
         node: IntellijInventoryNode,
         target: TargetModel,
         selector: String,
-        action: SidebarAction,
     ) {
         val reader = IntellijProjectInventory(requests)
         val registration = checkNotNull(reader.pipeline(target.ref, selector))
@@ -600,8 +583,44 @@ private class IntellijSidebarActions(
         val subject =
             IntellijActionSubject(workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(request)))
         val anchor = IntellijActionAnchor(null, node, target.ref.workspace, sidebarSubject = subject)
-        val actionId = if (action == SidebarAction.ARTEFACTS) "pipeline.results" else "pipeline.run"
-        project.service<IntellijMenuContext>().invoke(anchor, actionId)
+        project.service<IntellijMenuContext>().invoke(anchor, "pipeline.run")
+    }
+}
+
+private suspend fun openProducerArtefacts(
+    project: Project,
+    target: TargetRef,
+    item: BuildHierarchyItem,
+    stage: IntellijBuildPlacement?,
+) {
+    val requests = project.service<IntellijRequests>()
+    val pipeline = stage?.pipeline ?: item.takeIf { it.kind == BuildHierarchyKind.PIPELINE }
+    val result = project.service<IntellijScopedResults>()
+    if (pipeline != null) {
+        val registration = IntellijProjectInventory(requests).pipeline(target, pipeline.selector)
+        check(registration?.ref != null) { "The selected pipeline has no current Sarga registration." }
+        val query =
+            ArtefactQuery(
+                target,
+                null,
+                null,
+                null,
+                stageId = stage?.stage?.id,
+                selection = ArtefactProducerSelection(pipelineRef = registration.id),
+            )
+        result.scoped("Artefacts for ${stage?.stage?.id ?: registration.name}", query)
+    } else {
+        val authored = requests.read { it.buildItemSource(BuildItemSourceQuery(target.workspace, item.id)) }
+        val query =
+            ArtefactQuery(
+                target,
+                null,
+                null,
+                null,
+                source = authored,
+                selection = ArtefactProducerSelection(sourceSelector = item.selector),
+            )
+        result.scoped("Artefacts for ${item.selector.substringAfterLast(':')}", query)
     }
 }
 

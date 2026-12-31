@@ -574,6 +574,11 @@ internal class IntellijEvidenceViews(
             append(describe(view.ref, view.metadata, view.diagnostics, view.entries))
             view.ref.receiptId?.let { appendLine("Receipt · $it") }
             view.ref.nativeOperationId?.let { appendLine("Operation · $it") }
+            view.ref.launch?.let { launch ->
+                launch.platform?.let { appendLine("Platform · $it") }
+                if (launch.roles.isNotEmpty()) appendLine("Roles · ${launch.roles.joinToString(", ")}")
+                appendLine("Variant · ${launch.variant}")
+            }
             view.ref.buildEvidence?.let {
                 appendLine("Stage · ${it.stageId}")
                 appendLine("Toolchain · ${it.toolchain}")

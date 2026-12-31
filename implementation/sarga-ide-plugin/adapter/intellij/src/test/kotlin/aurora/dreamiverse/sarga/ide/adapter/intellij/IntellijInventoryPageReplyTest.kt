@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProducerSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
@@ -70,6 +71,29 @@ internal class IntellijInventoryPageReplyTest : IntellijNativeReplyTestCase() {
                 (it.selection as IntellijInventorySelection.Test).test
             },
         )
+    }
+
+    fun testSavedArtefactsKeepThePipelineAndStepScopeAcrossPages() {
+        val scope = ArtefactProducerSelection(pipelineRef = ":course", graphRevision = "registered-r9")
+        val query = ArtefactQuery(target, null, null, null, stageId = "map", selection = scope)
+        val saved = ref("Maps/Course.umap", "unreal.map")
+        val view =
+            ArtefactView(
+                saved,
+                mapOf("stageId" to "map", "availability" to "removed"),
+                emptyList(),
+                emptyList(),
+                null,
+                false,
+                emptyList(),
+            )
+        nativeReply("artefacts", Page(emptyList<ArtefactView>(), "later", "r9")) {
+            assertEquals(query, decode<ArtefactQuery>(it))
+        }
+        nativeReply("artefacts", Page(listOf(view), null, "r9")) {
+            assertEquals(query.copy(cursor = "later"), decode<ArtefactQuery>(it))
+        }
+        assertEquals(listOf(view), interact { readScopedArtefacts(requests, query) })
     }
 
     private fun page(

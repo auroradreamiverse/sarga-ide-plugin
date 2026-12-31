@@ -2,7 +2,7 @@ import type { PipelineRun } from "./CreativeProtocol";
 import type { OperationProgress } from "./SargaProtocol";
 import type { RunDebuggerObserver } from "./VsCodeRunDebugger";
 import * as vscode from "vscode";
-import { BuildHierarchyKind, type BuildItemReview } from "./BuildHierarchyProtocol";
+import { BuildHierarchyKind, buildItemTitle, type BuildItemReview } from "./BuildHierarchyProtocol";
 import type { ContextualActionCandidate, PipelineSelection } from "./ActionContextProtocol";
 import { projectItemProblem, type ProjectItemCommand } from "./ProjectItemMenu";
 import type { NativeGameEntry } from "./ProjectTreeInventory";
@@ -23,7 +23,8 @@ export class VsCodeProjectItemActions {
         const workspace = this.tree.itemWorkspace(item);
         if (!workspace) return;
         const { buildItem, gameEntry, measurement } = item.selection;
-        const target = action === "build" || action === "run" || action === "debug" ? this.tree.itemBuildTarget(item) : this.tree.itemTarget(item);
+        const scopedActions: readonly ProjectItemCommand[] = ["build", "run", "debug", "artefacts"];
+        const target = scopedActions.includes(action) ? this.tree.itemBuildTarget(item) : this.tree.itemTarget(item);
         if (action === "open") {
             if ((buildItem || item.contextValue === "sarga.storyboard") && item.command) await vscode.commands.executeCommand(item.command.command, ...item.command.arguments ?? []);
             else if (gameEntry && target) this.showGameEntry(target, gameEntry);
@@ -73,21 +74,30 @@ export class VsCodeProjectItemActions {
                 });
             return;
         }
-        const binding = measurement?.binding;
-        if (binding && action !== "artefacts" &&
-            vscode.Uri.parse(binding.variant).fsPath !== vscode.Uri.joinPath(vscode.Uri.parse(workspace.root), binding.query.input).fsPath) {
-            throw new Error("The selected Sarga action does not currently admit this measurement override.");
-        }
-        if (gameEntry && action === "artefacts") {
-            await this.creative.entryResults(target.ref, gameEntry.id);
-            return;
-        }
-        if (action === "artefacts" && item.selection.pipelineStage) {
+        if (action === "artefacts") {
             const placement = item.selection.pipelineStage;
-            const registration = await this.tree.itemPipeline(target.ref, placement.pipeline.selector);
-            if (!registration) throw new Error("The selected pipeline has no current Sarga registration.");
-            await this.creative.itemResults(registration, target.ref, placement.stage.id);
+            const pipeline = placement?.pipeline ?? (buildItem?.kind === BuildHierarchyKind.Pipeline ? buildItem : undefined);
+            if (pipeline) {
+                const registration = await this.tree.itemPipeline(target.ref, pipeline.selector);
+                if (!registration?.ref) throw new Error("The selected pipeline has no current Sarga registration.");
+                await this.creative.producerResults(placement?.stage.id ?? registration.name, {
+                    target: target.ref, stageId: placement?.stage.id, selection: { pipelineRef: registration.id },
+                });
+            } else if (buildItem && !item.gameTarget) {
+                const source = await this.tree.itemSource(item, false);
+                await this.creative.producerResults(buildItemTitle(buildItem), {
+                    target: target.ref, source, selection: { sourceSelector: buildItem.selector },
+                });
+            } else {
+                await this.creative.producerResults(gameEntry?.id ?? target.gameTarget?.target.targetId ?? target.ref.target, {
+                    target: target.ref, selection: { entryId: gameEntry?.id },
+                });
+            }
             return;
+        }
+        const binding = measurement?.binding;
+        if (binding && vscode.Uri.parse(binding.variant).fsPath !== vscode.Uri.joinPath(vscode.Uri.parse(workspace.root), binding.query.input).fsPath) {
+            throw new Error("The selected Sarga action does not currently admit this measurement override.");
         }
         if (gameEntry || item.gameTarget) {
             const actionId = gameActions[action];
@@ -96,19 +106,6 @@ export class VsCodeProjectItemActions {
                     candidate.buildAction.variant === expected.variant && candidate.buildAction.inputRevision === expected.inputRevision);
             if (actionId) await this.contextual.openSelection({ workspace, subject: { target: target.ref } }, actionId,
                 gameEntry ? matches : undefined);
-            return;
-        }
-        if (!buildItem) return;
-        if (buildItem.kind === BuildHierarchyKind.Pipeline && action === "artefacts") {
-            const registration = await this.tree.itemPipeline(target.ref, buildItem.selector);
-            if (!registration?.ref) throw new Error("The selected pipeline has no current Sarga registration.");
-            const pipeline = { request: { target: target.ref, pipeline: registration.ref, registration, inputs: [] } };
-            await this.contextual.openSelection({ workspace, subject: { workflow: { pipeline } } }, "pipeline.results");
-            return;
-        }
-        const source = await this.tree.itemSource(item, false);
-        if (action === "artefacts") {
-            await this.contextual.openSelection({ workspace, subject: { resource: source.uri } }, "results.source");
         }
     }
 
@@ -161,5 +158,5 @@ export class VsCodeProjectItemActions {
 }
 
 const gameActions: Partial<Record<ProjectItemCommand, string>> = {
-    runGame: "game.run", debugGame: "game.debug", artefacts: "game.results", tests: "test.run",
+    runGame: "game.run", debugGame: "game.debug", tests: "test.run",
 };

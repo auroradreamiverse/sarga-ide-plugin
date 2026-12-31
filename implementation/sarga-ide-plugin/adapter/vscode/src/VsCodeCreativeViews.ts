@@ -23,6 +23,7 @@ import type { VsCodeDeliveryViews } from "./VsCodeDeliveryViews";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { VsCodePresentationGallery } from "./VsCodePresentationGallery";
 import { isRunProgressAction, VsCodeRunProgress } from "./VsCodeRunProgress";
+import { showSavedArtefacts } from "./VsCodeSavedArtefactView";
 
 interface PipelineDefinitionQuery {
     readonly workspace: WorkspaceRef;
@@ -193,16 +194,9 @@ export class VsCodeCreativeViews {
         await this.views.open("Sarga converted pipeline", `${converted.uri}\nSHA-256 · ${converted.identity}`);
     }
 
-    async entryResults(target: TargetRef, entry: string): Promise<void> {
-        const rows = await readScopedArtefacts(this.requests, { target });
-        await this.presentResults(`Artefacts for ${entry}`, rows.filter(row => row.ref.launch?.entries.includes(entry)),
-            ref => this.inspectSaved(ref));
-    }
-
-    async itemResults(registration: PipelineEntry, target: TargetRef, stageId: string): Promise<void> {
-        if (!registration.ref) throw new Error("The selected pipeline has no current Sarga registration.");
-        await this.pipelineResults({ target, pipeline: registration.ref, registration, stageId, inputs: [] },
-            ref => this.inspectSaved(ref));
+    async producerResults(title: string, query: ArtefactQuery): Promise<void> {
+        const rows = await readScopedArtefacts(this.requests, query);
+        showSavedArtefacts(title, rows, ref => this.inspectProjectArtefact(ref));
     }
 
     private async openResults(workspace: WorkspaceRef | undefined, target: TargetRef | undefined,

@@ -286,7 +286,7 @@ internal class SargaWorkflowRequests(
     @JsonRequest("artefacts/list")
     fun artefacts(request: ArtefactQuery) =
         operations.read {
-            if (request.source != null) {
+            if (request.source != null || request.selection?.sourceSelector != null) {
                 sourceLineage.receipts(request)
             } else {
                 creative(request.target) { it.artefacts(request) }

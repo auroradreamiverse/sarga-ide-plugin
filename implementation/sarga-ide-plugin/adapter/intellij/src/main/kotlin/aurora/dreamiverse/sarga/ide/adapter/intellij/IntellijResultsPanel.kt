@@ -66,7 +66,7 @@ internal class IntellijResultsPanel(
             object : MouseAdapter() {
                 override fun mouseClicked(event: MouseEvent) {
                     if (event.clickCount == 2 && tree.getPathForLocation(event.x, event.y) == tree.selectionPath) {
-                        selected()?.let { action(IntellijResultCommand.OPEN, it) }
+                        selected()?.takeIf(ArtefactView::isAvailable)?.let { action(IntellijResultCommand.OPEN, it) }
                     }
                 }
             },
@@ -105,7 +105,7 @@ internal class IntellijResultsPanel(
                     )
             ).joinToString("\n\n")
         detail.caretPosition = 0
-        buttons.values.forEach { it.isEnabled = current != null }
+        buttons.values.forEach { it.isEnabled = current?.isAvailable() == true }
     }
 
     private fun resultGroup(view: ArtefactView): String =

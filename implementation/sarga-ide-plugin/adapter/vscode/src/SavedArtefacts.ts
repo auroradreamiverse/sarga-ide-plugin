@@ -15,6 +15,12 @@ export interface ArtefactQuery {
     readonly variantId?: string;
     readonly toolchainId?: string;
     readonly limit?: number;
+    readonly selection?: {
+        readonly pipelineRef?: string;
+        readonly graphRevision?: string;
+        readonly entryId?: string;
+        readonly sourceSelector?: string;
+    };
 }
 
 interface ProjectResultPage extends Page<ArtefactSummary> {

@@ -37,7 +37,12 @@ internal class IntellijScopedResults(
         title: String,
         query: ArtefactQuery,
     ) {
-        present(title, readScopedArtefacts(requests, query))
+        val receipts = readScopedArtefacts(requests, query)
+        if (query.selection == null) {
+            present(title, receipts)
+        } else {
+            present(title, receipts, emptyMessage = "No artefacts yet. Run this item to produce artefacts.")
+        }
     }
 
     suspend fun present(
@@ -45,9 +50,10 @@ internal class IntellijScopedResults(
         receipts: List<ArtefactView>,
         notes: List<String> = emptyList(),
         openLogs: (suspend () -> Unit)? = null,
+        emptyMessage: String = "Sarga returned no results for this selection.",
     ) {
         val information =
-            notes + listOfNotNull("Sarga returned no results for this selection.".takeIf { receipts.isEmpty() })
+            notes + listOfNotNull(emptyMessage.takeIf { receipts.isEmpty() })
         views.results(title, receipts, information, openLogs) { command, row ->
             when (command) {
                 IntellijResultCommand.OPEN -> open(row.ref, receipts)
