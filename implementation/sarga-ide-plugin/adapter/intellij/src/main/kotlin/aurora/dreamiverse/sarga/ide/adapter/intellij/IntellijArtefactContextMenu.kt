@@ -16,6 +16,8 @@ private val artefactActions =
         "results.preview" to "Preview",
         "results.open-blender" to "Open in Blender",
         "results.open-unreal" to "Open in Unreal Editor",
+        "asset.import" to "Import",
+        "asset.reimport" to "Reimport",
         "run.saved-build" to "Run Saved Build",
         "results.open" to "Open Result",
         "results.delivery" to "Review Delivery",

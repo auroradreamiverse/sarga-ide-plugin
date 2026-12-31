@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetRecipe
@@ -534,7 +535,16 @@ private suspend fun applyAssetRecipe(
             AssetConversion(view.asset, target, recipe.id, null, grant, recipe),
             send = SargaWorkflowServer::convert,
         )
-    views.show("Converted Asset", assetSummary(result))
+    if (recipe.action == "convert" || result.asset.receiptId == null) {
+        views.show("Converted Asset", assetSummary(result))
+    } else {
+        val openResult: suspend () -> Unit = {
+            val opened = requests.query<ArtefactView>(result.asset, SargaWorkflowServer::artefact)
+            check(opened.ref == result.asset) { "Sarga returned a different asset receipt." }
+            views.show("Saved Asset", IntellijEvidenceViews.describeReceipt(opened))
+        }
+        views.show("Converted Asset", assetSummary(result), mapOf("Open Result" to openResult))
+    }
 }
 
 private fun assetSummary(view: AssetView): String =

@@ -109,6 +109,7 @@ export class VsCodeAdapter {
         const labels = {
             "results.open": "Open Result", "results.preview": "Preview", "results.open-blender": "Open in Blender",
             "results.open-unreal": "Open in Unreal Editor", "run.saved-build": "Run Saved Build", "results.delivery": "Review Delivery",
+            "asset.import": "Import", "asset.reimport": "Reimport",
         } as const;
         return async (ref, action) => {
             const selection = { workspace: ref.target?.workspace, subject: { evidence: { result: ref } } };

@@ -113,24 +113,7 @@ internal class EvidenceActionChoices(
                 add(action("asset.source", "Go to Source", listOf(selection)))
             }
             add(action("asset.dependencies", "View Dependencies and Uses", listOf(selection)))
-            for ((kind, recipes) in view.recipes.groupBy { it.action.lowercase() }) {
-                val label =
-                    when (kind) {
-                        "import" -> "Import"
-                        "reimport" -> "Reimport"
-                        "convert" -> "Convert"
-                        else -> continue
-                    }
-                val choices =
-                    recipes.map { recipe ->
-                        selection.copy(
-                            label = recipe.id,
-                            diagnostic = recipe.prerequisites.firstOrNull(),
-                            evidence = ContextualEvidenceChoice(view.asset, assetRecipe = recipe),
-                        )
-                    }
-                add(action("asset.$kind", label, choices))
-            }
+            addAll(assetRecipeActions(view, selection))
             val native = selection.copy(diagnostic = capabilityDiagnostic(target, "assets.editor.open"))
             add(action("asset.open-native", "Open in Native Tool", listOf(native)))
         }
@@ -153,6 +136,7 @@ internal class EvidenceActionChoices(
                 add(action("run.saved-build", "Run Saved Build", savedLaunchChoices(view.ref, target, selection)))
             }
             addAll(savedResults.resolve(editor, view, frame, selection))
+            addAll(resultImportActions(editor.creative, view.ref, target, selection))
             savedResults.blenderScene(editor.creative, view, selection)?.let(::add)
             if (canOpenUnreal(view)) {
                 val native = selection.copy(diagnostic = capabilityDiagnostic(target, "assets.editor.open"))
@@ -193,3 +177,45 @@ internal class EvidenceActionChoices(
         }
     }
 }
+
+private val importActions = setOf("asset.import", "asset.reimport")
+
+private fun resultImportActions(
+    creative: CreativeClientApi,
+    ref: ArtefactRef,
+    target: TargetModel,
+    candidate: ContextualActionCandidate,
+): List<ContextualAction> {
+    if (ref.receiptId == null || capabilityDiagnostic(target, "assets.recipes.list") != null) return emptyList()
+    val asset = (creative.asset(ref) as? Result.Success)?.value
+    return if (asset?.asset == ref) {
+        assetRecipeActions(asset, candidate).filter { it.id in importActions }
+    } else {
+        emptyList()
+    }
+}
+
+private fun assetRecipeActions(
+    view: AssetView,
+    selection: ContextualActionCandidate,
+): List<ContextualAction> =
+    buildList {
+        for ((kind, recipes) in view.recipes.groupBy { it.action.lowercase() }) {
+            val label =
+                when (kind) {
+                    "import" -> "Import"
+                    "reimport" -> "Reimport"
+                    "convert" -> "Convert"
+                    else -> continue
+                }
+            val choices =
+                recipes.map { recipe ->
+                    selection.copy(
+                        label = recipe.id,
+                        diagnostic = recipe.prerequisites.firstOrNull(),
+                        evidence = ContextualEvidenceChoice(view.asset, assetRecipe = recipe),
+                    )
+                }
+            add(action("asset.$kind", label, choices))
+        }
+    }

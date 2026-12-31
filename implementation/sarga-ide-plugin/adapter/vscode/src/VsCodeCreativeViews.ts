@@ -644,10 +644,10 @@ ${problem ? `<p role="status">${escapeHtml(problem)}</p>` : ""}${progress.render
         if (!grant) return;
         const result = await this.requests.run<AssetView>("sarga/assets/convert",
             { source: asset, target, recipe: recipe.id, reviewedRecipe: recipe, grant }, "Applying Sarga asset recipe");
-        await this.presentAsset("Sarga converted asset", result);
+        await this.presentAsset("Sarga converted asset", result, true, recipe.action !== "convert");
     }
 
-    private async presentAsset(title: string, view: AssetView, showPreview = true): Promise<void> {
+    private async presentAsset(title: string, view: AssetView, showPreview = true, linkResult = false): Promise<void> {
         const provenance = view.provenance;
         const evidence = [
             ...view.dependencies.map(ref => `Dependency · ${ref.receiptId ?? ref.identity} · ${ref.uri}`),
@@ -664,7 +664,15 @@ ${problem ? `<p role="status">${escapeHtml(problem)}</p>` : ""}${progress.render
         const description = summary(view.asset, { ...view.metadata, ...view.settings }, view.diagnostics,
             evidence, [...view.dependencies, ...view.usedBy, ...view.variants, ...view.previews]);
         const preview = showPreview && view.previews.find(ref => vscode.Uri.parse(ref.uri).scheme === "file");
-        if (preview) {
+        if (linkResult && view.asset.receiptId) {
+            this.views.presentationPanel(title, `<button data-action="result">Open Result</button><pre>${escapeHtml(description)}</pre>`,
+                [], true, event => {
+                    if (event === "result") {
+                        void this.inspectProjectArtefact(view.asset).catch((failure: unknown) =>
+                            vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure)));
+                    }
+                });
+        } else if (preview) {
             const resource = vscode.Uri.parse(preview.uri);
             this.views.panel(title, webview => `<img alt="Saved asset preview" src="${escapeHtml(webview.asWebviewUri(resource).toString())}">
 <pre>${escapeHtml(description)}</pre>`, resource);

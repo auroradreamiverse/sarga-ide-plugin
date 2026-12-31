@@ -638,7 +638,9 @@ async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRe
         await assertDialog(portFile, "Apply this SDK asset recipe?", "collision = preserve");
         await chooseDialogButton(portFile, "Apply this SDK asset recipe?", "Approve");
         await exact;
-        await expectEvidence(converted.asset.identity);
+        await assertWebview(portFile, "Sarga converted asset",
+            `document.body.textContent.includes(${JSON.stringify(converted.asset.identity)}) &&
+            document.querySelector('[data-action="result"]').textContent === "Open Result"`);
     });
     const root = vscode.Uri.parse(target.workspace.root);
     const material = vscode.Uri.joinPath(root, "BeaconMaterial.sarga");
