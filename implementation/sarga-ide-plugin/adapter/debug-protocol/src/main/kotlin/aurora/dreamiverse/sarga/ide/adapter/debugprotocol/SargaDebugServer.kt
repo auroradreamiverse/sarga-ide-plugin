@@ -198,6 +198,7 @@ internal class SargaDebugServer(
             update(live)
             pending = null
             client.capabilities(capabilitiesChanged(live.capabilities, owner.canTerminate))
+            CheckpointOutput.publishAccess(client, live)
             client.process(processEvent(live.run, owner.canTerminate))
             client.initialized()
         }
@@ -590,6 +591,7 @@ internal class SargaDebugServer(
         CheckpointOutput.publish(client, previous, next)
         if (previous?.capabilities != next.capabilities) {
             client.capabilities(capabilitiesChanged(next.capabilities, ownership.canTerminate))
+            CheckpointOutput.publishAccess(client, next)
         }
         if (next.mode == "exited" || next.mode == "terminated") {
             next.exitCode?.let { code -> client.exited(ExitedEventArguments().apply { exitCode = code }) }

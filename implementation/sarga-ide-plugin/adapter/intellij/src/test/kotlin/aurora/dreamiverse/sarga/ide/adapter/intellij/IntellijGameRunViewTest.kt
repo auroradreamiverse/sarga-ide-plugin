@@ -11,7 +11,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCaptureOption
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeGameRecord
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.components.JBLabel
@@ -71,6 +76,67 @@ internal class IntellijGameRunViewTest : IntellijSdkPlatformTestCase() {
             (0 until current.itemCount).single { current.getItemAt(it).toString().contains("desktop-packaged") }
         waitFor { run(view).isEnabled }
         assertEquals(0, choices.submitted.get())
+    }
+
+    fun testDebugEvidenceKeepsThePausedRoleAndReopensItsCapturedCheckpoint() {
+        val receipt = stageReceipts().getValue("band").single().copy(format = "sarga-runtime-trace")
+        val run = RunRef("beacon-client", receipt, "desktop-packaged", "client", "41")
+        val trace = RuntimeCaptureOption("trace", receipt.format, "checkpoint", "supported", "client-1", emptyList())
+        val observation =
+            RuntimeObservation(
+                run,
+                "/Game/BeaconCourse",
+                "live",
+                1L,
+                emptyList(),
+                revision = "client-1",
+                gameRecords = listOf(RuntimeGameRecord("visual", 1L, "CourseCamera", mapOf("active" to "true"))),
+                captureOptions = listOf(trace),
+            )
+        val evidence =
+            IntellijDebugEvidence(
+                project.service<IntellijRequests>(),
+                IntellijDebugEvidenceActions(
+                    read = { selected, saved ->
+                        assertEquals(run, selected)
+                        if (saved == null) {
+                            observation
+                        } else {
+                            assertEquals(receipt, saved)
+                            observation.copy(mode = "recorded", availability = "retained")
+                        }
+                    },
+                    capture = { selected, reviewed, option ->
+                        assertEquals(run, selected)
+                        assertEquals(observation, reviewed)
+                        assertEquals(trace, option)
+                        RuntimeCapture(
+                            run = run,
+                            artefact = receipt,
+                            scene = null,
+                            frame = null,
+                            profile = "desktop",
+                            settings = emptyMap(),
+                            kind = trace.id,
+                            observationSequence = observation.sequence,
+                        )
+                    },
+                    open = { error("A recorded checkpoint reopens inside Debug.") },
+                ),
+            )
+        evidence.accept(IntellijDebuggerUpdate(run, "Paused"))
+        UIUtil.findComponentsOfType(evidence, JButton::class.java).single { it.text == "Gameplay" }.doClick()
+        waitFor { text(evidence).contains("Paused · live · client") && text(evidence).contains("CourseCamera") }
+        UIUtil.findComponentsOfType(evidence, JButton::class.java).single { it.text == "trace" }.doClick()
+        waitFor {
+            UIUtil.findComponentsOfType(evidence, JButton::class.java).any { it.text == "View Recorded Evidence" }
+        }
+        UIUtil
+            .findComponentsOfType(evidence, JButton::class.java)
+            .single { it.text == "View Recorded Evidence" }
+            .doClick()
+        waitFor { text(evidence).contains("Recorded · recorded · client") }
+        evidence.close()
     }
 
     fun testKeepsSdkGraphDependenciesAndStageReceiptsTogether() {

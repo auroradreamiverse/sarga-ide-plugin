@@ -151,7 +151,12 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 } else {
                     null
                 }
-            view.open(destinationId.takeUnless(String::isBlank), debug, ::attach) { adoption, report ->
+            view.open(
+                destinationId.takeUnless(String::isBlank),
+                debug,
+                ::attach,
+                inspection.gameplay,
+            ) { adoption, report ->
                 adoptStopped(target, adoption, report = report)
             }
             return

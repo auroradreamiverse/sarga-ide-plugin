@@ -37,6 +37,7 @@ internal class IntellijGameRunLaunch(
         configured: String?,
         debug: (suspend (BuildRunRequest, (SargaProgress) -> Unit, IntellijDebuggerObserver) -> Unit)? = null,
         attach: suspend (RunRef, IntellijDebuggerObserver) -> Unit,
+        gameplay: IntellijDebugEvidenceActions,
         adopt: suspend (DebugSessionAdoption, IntellijDebuggerObserver) -> Unit,
     ) {
         val saved = candidate.evidence?.ref
@@ -50,13 +51,14 @@ internal class IntellijGameRunLaunch(
                 configured,
                 debug != null,
             )
-        openGameRunView(project, review, GameActions(review, debug, attach, adopt))
+        openGameRunView(project, review, GameActions(review, debug, attach, gameplay, adopt))
     }
 
     private inner class GameActions(
         private val subject: IntellijGameRunSelection,
         private val debug: (suspend (BuildRunRequest, (SargaProgress) -> Unit, IntellijDebuggerObserver) -> Unit)?,
         private val attachRun: suspend (RunRef, IntellijDebuggerObserver) -> Unit,
+        override val gameplay: IntellijDebugEvidenceActions,
         private val adopt: suspend (DebugSessionAdoption, IntellijDebuggerObserver) -> Unit,
     ) : IntellijGameRunActions {
         override val attach: suspend (RunRef, IntellijDebuggerObserver) -> Unit = { run, report ->

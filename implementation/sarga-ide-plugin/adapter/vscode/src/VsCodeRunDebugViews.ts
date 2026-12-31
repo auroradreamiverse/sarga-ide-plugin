@@ -292,6 +292,11 @@ export class VsCodeRunDebugViews {
             stop: (run: RunRef) => this.stopRun(run),
             attach: (run: RunRef, report: RunDebuggerObserver) => this.attachReviewedRun(run, report),
             detach: (run: RunRef) => this.detachRun(run),
+            gameplay: {
+                read: this.inspection.debugCheckpoint.bind(this.inspection),
+                capture: this.inspection.debugCapture.bind(this.inspection),
+                open: this.inspection.openDebugCapture.bind(this.inspection),
+            },
             rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => this.rerunSelected(run, observe),
         };
     }

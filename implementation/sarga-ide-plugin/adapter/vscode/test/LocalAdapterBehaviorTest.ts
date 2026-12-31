@@ -160,17 +160,60 @@ test("keeps the native debugger state and stops in the exact Run tab", () => {
     tracker.onDidSendMessage?.({ type: "response", command: "stackTrace", request_seq: 5, success: true,
         body: { stackFrames: [{ name: "moveBeacon", line: 16, source: { path: "Beacon.cpp", origin: "Native source" } }] } });
     tracker.onDidSendMessage?.({ type: "event", event: "output", body: { output: "Review <Beacon>" } });
+    tracker.onDidSendMessage?.({ type: "event", event: "output", body: { data: {
+        type: "sarga.debug.access", mode: "Observation", reason: "Stepping is unavailable for this role.",
+    } } });
     const output = renderRunDebugger(seen.at(-1));
     assert.match(output, /Paused · step/u);
     assert.match(output, /client · desktop-packaged · course-package/u);
     assert.match(output, /Native source · moveBeacon · Beacon.cpp:16/u);
     assert.match(output, /Review &lt;Beacon&gt;/u);
+    assert.match(output, /Observation · Stepping is unavailable for this role/u);
     assert.match(output, /data-action="debug-detach"/u);
     assert.deepEqual(seen.at(-1)?.run, run);
     tracker.onExit?.(0, undefined);
     tracker.onDidSendMessage?.({ type: "event", event: "stopped", body: { reason: "previous run" } });
     assert.equal(seen.at(-1)?.state, "Disconnected");
     assert.doesNotMatch(renderRunDebugger(seen.at(-1)), /debug-detach|previous run/u);
+});
+
+test("shows the selected game role checkpoint and reopens its recorded capture", async () => {
+    const { VsCodeDebugEvidence } = require("../src/VsCodeDebugEvidence") as typeof import("../src/VsCodeDebugEvidence");
+    const owner = target("course");
+    const run: RunRef = { id: "course-client-run", build: {
+        uri: root.toString() + "BeaconCourse.app", format: "unreal.game.archive", identity: "course-package", target: owner,
+    }, destinationId: "desktop-packaged", role: "client", processId: "89124" };
+    const trace = { id: "trace", state: "supported", prerequisites: [] };
+    const receipt = { ...run.build, uri: root.toString() + "course-trace.json", format: "sarga-runtime-trace", receiptId: "course-client-21" };
+    const checkpoint = { run, mode: "live", availability: "live", world: "/Game/BeaconCourse", revision: "client-21",
+        sequence: 21, gameRecords: [{ topic: "visual", ordinal: 1, entity: "CourseCamera", values: { active: "true" } }],
+        captureOptions: [trace] };
+    const evidence = new VsCodeDebugEvidence({
+        read: async (selected, saved) => {
+            assert.deepEqual(selected, run);
+            if (saved) {
+                assert.deepEqual(saved, receipt);
+                return { ...checkpoint, mode: "recorded", availability: "retained" };
+            }
+            return checkpoint;
+        },
+        capture: async (selected, observation, option) => {
+            assert.deepEqual(selected, run);
+            assert.deepEqual(observation, checkpoint);
+            assert.deepEqual(option, trace);
+            return { run, kind: trace.id, artefact: receipt, observationSequence: checkpoint.sequence };
+        },
+        open: async () => { throw new Error("A trace reopens through its recorded checkpoint."); },
+    });
+    const render = () => {};
+    evidence.accept({ run, session: "course-client-debug", state: "Paused", logs: [] }, render);
+    await evidence.select("gameplay", render);
+    assert.match(evidence.render(), /Paused · live · client · \/Game\/BeaconCourse/u);
+    assert.match(evidence.render(), /CourseCamera[\s\S]*active/u);
+    await evidence.select("capture:0", render);
+    await evidence.select("runtime-receipt:0", render);
+    assert.match(evidence.render(), /Recorded · recorded · client/u);
+    assert.doesNotMatch(evidence.render(), /data-action="capture:0"/u);
 });
 
 test("projects exact shared Run stages and clears a removed stage selection", async () => {

@@ -7,6 +7,7 @@ export interface RunDebuggerState {
     readonly session: string;
     readonly state: "Starting" | "Running" | "Paused" | "Disconnected";
     readonly reason?: string;
+    readonly access?: { readonly mode: string; readonly reason?: string };
     readonly frame?: { readonly label: string; readonly path?: string; readonly line?: number; readonly origin?: string };
     readonly logs: readonly string[];
 }
@@ -23,6 +24,7 @@ type DapMessage = {
     readonly body?: {
         readonly reason?: string;
         readonly output?: string;
+        readonly data?: { readonly type?: string; readonly mode?: string; readonly reason?: string };
         readonly stackFrames?: readonly {
             readonly name: string;
             readonly line: number;
@@ -53,8 +55,13 @@ export function trackRunDebugger(run: RunRef, session: string, receive: RunDebug
                     stackRequests.clear();
                     const state = message.event === "stopped" ? "Paused" : message.event === "continued" ? "Running" : "Disconnected";
                     publish({ state, frame: undefined, reason: message.body?.reason });
-                } else if (message.event === "output" && typeof message.body?.output === "string") {
-                    publish({ logs: [...current.logs.slice(-39), message.body.output.slice(0, 2048)] });
+                } else if (message.event === "output") {
+                    const data = message.body?.data;
+                    if (data?.type === "sarga.debug.access" && data.mode) {
+                        publish({ access: { mode: data.mode, reason: data.reason } });
+                    } else if (typeof message.body?.output === "string") {
+                        publish({ logs: [...current.logs.slice(-39), message.body.output.slice(0, 2048)] });
+                    }
                 }
             } else if (message.command === "configurationDone" && message.success && current.state === "Starting") {
                 publish({ state: "Running" });
@@ -74,13 +81,14 @@ export function trackRunDebugger(run: RunRef, session: string, receive: RunDebug
 
 export function renderRunDebugger(debug: RunDebuggerState | undefined): string {
     if (!debug) return "";
-    const { run, state, reason, frame, logs } = debug;
+    const { run, state, reason, access, frame, logs } = debug;
     const location = frame && [frame.origin ?? "Reported frame", frame.label, frame.path && `${frame.path}:${frame.line ?? ""}`]
         .filter(Boolean).join(" · ");
     const active = state !== "Disconnected";
     return `<section aria-label="Debugger"><h2>Debugger</h2>
 <p>${escapeHtml(state)}${reason ? ` · ${escapeHtml(reason)}` : ""}</p>
 <p>${escapeHtml([run.role, run.destinationId, run.build.identity].join(" · "))}</p>
+${access ? `<p>${escapeHtml([access.mode, access.reason].filter(Boolean).join(" · "))}</p>` : ""}
 ${location ? `<p>${escapeHtml(location)}</p>` : ""}
 ${active ? '<button data-action="debug-detach">Detach</button><button data-action="debug-stop">Stop</button>' : ""}
 ${logs.length ? `<details><summary>Debugger logs</summary><pre>${escapeHtml(logs.join(""))}</pre></details>` : ""}</section>`;

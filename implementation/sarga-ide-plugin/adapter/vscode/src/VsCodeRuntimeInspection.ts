@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
-import type { ContextualRunResults } from "./ActionContextProtocol";
+import type { ActionContextResult, ContextualRunResults } from "./ActionContextProtocol";
 import { readSavedArtefacts, readScopedArtefacts } from "./SavedArtefacts";
 import { ArtefactView } from "./CreativeProtocol";
 import { ReadOnlyViews } from "./ReadOnlyViews";
@@ -94,9 +94,47 @@ export class VsCodeRuntimeInspection {
         await this.capture(run, target, observation, option);
     }
 
-    private async openCapture(ref: ArtefactRef): Promise<void> {
+    async debugCheckpoint(run: RunRef, receipt?: ArtefactRef): Promise<RuntimeObservation> {
+        if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before inspecting Sarga runtime evidence.");
+        const target = run.build.target;
+        if (!target) throw new Error("Choose the exact Sarga runtime role.");
+        if (receipt) {
+            const observation = await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", {
+                run, topics: gameTopics, recordedReceiptId: receipt.receiptId, recordedReceiptDigest: receipt.identity,
+            });
+            return exactObservation(run, observation);
+        }
+        const current = await this.requests.read<ActionContextResult>("sarga/actions/context", {
+            workspace: target.workspace, subject: { workflow: { run } },
+        });
+        const action = current.actions.find(item => item.id === "run.inspect");
+        const selected = action?.candidates.find(candidate => isDeepStrictEqual(candidate.workflow?.run, run));
+        const diagnostic = action?.diagnostic ?? selected?.diagnostic;
+        if (diagnostic) throw new Error(diagnostic.message);
+        return exactObservation(run, selected?.workflow?.runtime);
+    }
+
+    async debugCapture(run: RunRef, observed: RuntimeObservation, option: RuntimeCaptureOption): Promise<RuntimeCapture | undefined> {
+        const target = run.build.target;
+        if (!target || !run.sdkReview || !vscode.workspace.isTrusted) {
+            throw new Error("Select the managed SDK run in a trusted Sarga workspace.");
+        }
+        const current = await this.debugCheckpoint(run);
+        if (!observed.revision || current.revision !== observed.revision || current.sequence !== observed.sequence ||
+            !current.captureOptions?.some(item => isDeepStrictEqual(item, option))) {
+            throw new Error("The runtime checkpoint changed. Review the current capture.");
+        }
+        return this.capture(run, target, current, option, true);
+    }
+
+    async openDebugCapture(ref: ArtefactRef): Promise<void> {
+        return this.openCapture(ref, true);
+    }
+
+    private async openCapture(ref: ArtefactRef, exact = false): Promise<void> {
         if (!ref.receiptId) throw new Error("The SDK did not return a capture receipt.");
         const capture = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        if (exact && !isDeepStrictEqual(capture.ref, ref)) throw new Error("Sarga returned a different runtime evidence receipt.");
         if (capture.ref.format === "sarga-unreal-insights" && await this.offerInsights(capture.ref)) return;
         if (capture.ref.format === "sarga-unreal-frame") {
             const uri = vscode.Uri.parse(capture.ref.uri, true);
@@ -145,7 +183,8 @@ export class VsCodeRuntimeInspection {
         }
     }
 
-    private async capture(run: RunRef, target: TargetRef, observed?: RuntimeObservation, option?: RuntimeCaptureOption): Promise<void> {
+    private async capture(run: RunRef, target: TargetRef, observed?: RuntimeObservation,
+        option?: RuntimeCaptureOption, inline = false): Promise<RuntimeCapture | undefined> {
         let observation = observed ?? await this.requests.read<RuntimeObservation>("sarga/runtime/inspect", { run, topics });
         if (option && (option.state !== "supported" || option.prerequisites.length > 0)) {
             throw new Error(option.prerequisites.map(item => item.message).join("\n") || "The SDK cannot perform the selected capture.");
@@ -157,7 +196,7 @@ export class VsCodeRuntimeInspection {
             await vscode.window.showQuickPick([...kinds], { title: "Sarga runtime capture" }));
         if (!kind) return;
         let captureFrame = option?.frame;
-        if (kind === "unreal-frame" && captureFrame === undefined) {
+        if (!inline && kind === "unreal-frame" && captureFrame === undefined) {
             const input = await vscode.window.showInputBox({
                 title: "Sarga frame index",
                 prompt: "Leave empty to capture the current frame.",
@@ -181,15 +220,26 @@ export class VsCodeRuntimeInspection {
             "Save this SDK runtime capture?", `${kind} · ${identity} · checkpoint ${observation.sequence}`);
         if (!grant) return;
         const evidence = await this.requests.run<RuntimeCapture>("sarga/runtime/capture", {
-            query: { run, topics, observedAt: observation.sequence, captureFrame,
+            query: { run, topics: inline ? gameTopics : topics, observedAt: observation.sequence, captureFrame,
                 ...(observed?.world ? { world: observed.world } : {}) },
             kind, grant, reviewedObservation: observation,
         }, "Saving Sarga runtime evidence");
         if (!evidence.artefact.receiptId) throw new Error("The SDK did not return a capture receipt.");
+        if (inline && (!isDeepStrictEqual(evidence.run, run) || evidence.observationSequence !== observation.sequence)) {
+            throw new Error("The SDK returned evidence for a different checkpoint or role.");
+        }
         this.recent.set(evidence.artefact.receiptId, evidence);
+        if (inline) return evidence;
         if (kind === "trace") await this.inspect(run, evidence.artefact.receiptId);
         else await this.openCapture(evidence.artefact);
     }
+}
+
+function exactObservation(run: RunRef, observation: RuntimeObservation | undefined): RuntimeObservation {
+    if (!observation || !isDeepStrictEqual(observation.run, run)) {
+        throw new Error("Sarga did not report a runtime checkpoint for this exact role.");
+    }
+    return observation;
 }
 
 function captureBelongsToRun(data: string | undefined, run: RunRef): boolean {

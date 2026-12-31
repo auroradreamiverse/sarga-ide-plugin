@@ -18,6 +18,28 @@ internal object CheckpointOutput {
         }
     }
 
+    fun publishAccess(
+        client: IDebugProtocolClient,
+        snapshot: DebugSnapshot,
+    ) {
+        val controls = setOf("pause", "resume", "step-in", "step-over", "step-out", "breakpoints.replace")
+        val supported = snapshot.capabilities.available - snapshot.capabilities.unavailable.keys
+        val interactive = controls.any(supported::contains)
+        val mode = if (interactive) "Interactive" else "Observation"
+        val reason =
+            snapshot.capabilities.unavailable["step-over"]
+                ?.message
+                ?.takeUnless { interactive }
+                ?: "This runtime does not admit interactive stepping.".takeUnless { interactive }
+        client.output(
+            OutputEventArguments().apply {
+                category = "telemetry"
+                output = "Sarga debugger access"
+                data = mapOf("type" to "sarga.debug.access", "mode" to mode, "reason" to reason.orEmpty())
+            },
+        )
+    }
+
     private fun render(checkpoint: DebugCheckpoint): OutputEventArguments =
         OutputEventArguments().apply {
             category = "console"

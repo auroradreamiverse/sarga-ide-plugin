@@ -3,6 +3,7 @@ import type { LaunchInputs } from "./ContextualLaunchSelection";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
 import { OperationPhase, type ArtefactRef, type BuildAction, type OperationProgress, type RunDestination, type RunRef,
     type RunSession } from "./SargaProtocol";
+import { VsCodeDebugEvidence, type DebugEvidenceActions } from "./VsCodeDebugEvidence";
 import { renderRunDebugger, type RunDebuggerObserver, type RunDebuggerState } from "./VsCodeRunDebugger";
 import { VsCodeRunProgress, isRunProgressAction, type BuildResultActions } from "./VsCodeRunProgress";
 
@@ -21,6 +22,7 @@ type RunOptions = {
         observe: (event: OperationProgress<RunSession>) => void, debug: RunDebuggerObserver) => Promise<void>;
     readonly attach?: (run: RunRef, debug: RunDebuggerObserver) => Promise<void>;
     readonly detach?: (run: RunRef) => Promise<void>;
+    readonly gameplay?: DebugEvidenceActions;
     readonly cancel: (operation: string) => Promise<void>;
     readonly stop: (run: RunRef) => Promise<void>;
     readonly rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => Promise<RunSession | void>;
@@ -44,11 +46,13 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
     let session: RunSession | undefined;
     let debuggerState: RunDebuggerState | undefined;
     let debugGeneration = 0;
+    const gameplay = options.gameplay && new VsCodeDebugEvidence(options.gameplay);
     const observeDebug = (): RunDebuggerObserver => {
         const owner = ++debugGeneration;
         return next => {
             if (owner !== debugGeneration || closed) return;
             debuggerState = next;
+            gameplay?.accept(next, update);
             update();
         };
     };
@@ -68,6 +72,10 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
     panel.onDidDispose(() => { closed = true; });
 
     async function handle(event: string): Promise<void> {
+        if (gameplay && (event === "gameplay" || /^(capture|runtime-receipt):\d+$/u.test(event))) {
+            await gameplay.select(event, update);
+            return;
+        }
         if (isRunProgressAction(event)) {
             await progress.select(event, update);
             return;
@@ -229,7 +237,7 @@ ${options.saved ? "" : `<label>Build<select data-choice="build"${busy ? " disabl
         option(index, action === item, [item.variant, item.id, item.toolchain].join(" · "))).join("")}</select></label>`}
 ${destination?.acceptsArguments ? `<label>Arguments<textarea aria-label="One launch argument per line"${busy ? " disabled" : ""}>${escapeHtml(args)}</textarea></label>` : ""}
 ${diagnostics.length ? `<p role="status">${escapeHtml(diagnostics.join("\n"))}</p>` : ""}
-${progress.render()}${renderRunDebugger(debuggerState)}${session ? renderSession(session, !!options.attach) : ""}`;
+${progress.render()}${renderRunDebugger(debuggerState)}${gameplay?.render() ?? ""}${session ? renderSession(session, !!options.attach) : ""}`;
     }
 }
 

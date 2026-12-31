@@ -43,6 +43,7 @@ internal interface IntellijGameRunActions {
     val debugNew: GameDebugAction? get() = null
     val attach: (suspend (RunRef, IntellijDebuggerObserver) -> Unit)? get() = null
     val detach: (suspend (RunRef) -> Unit)? get() = null
+    val gameplay: IntellijDebugEvidenceActions? get() = null
 
     suspend fun destinations(): List<RunDestination>
 
@@ -136,7 +137,7 @@ private class IntellijGameRunView(
     private val status = JBTextArea().apply { isEditable = false }
     private val controls = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
     private val debugger =
-        IntellijRunDebugger(requests, actions::stop, actions.detach) {
+        IntellijRunDebugger(requests, actions::stop, actions.detach, actions.gameplay) {
             runButton.isEnabled = canRun()
             debugSaved.isEnabled = canRun()
         }

@@ -23,6 +23,24 @@ internal class IntellijRuntimeInspection(
 ) {
     private val recent = ConcurrentHashMap<String, RuntimeCapture>()
 
+    val gameplay =
+        IntellijDebugEvidenceActions(
+            read = { run, receipt -> currentDebugCheckpoint(requests, run, receipt) },
+            capture = { run, observed, option ->
+                requests.requireTrust()
+                val current = currentDebugCheckpoint(requests, run, null)
+                check(
+                    current.revision == observed.revision && current.sequence == observed.sequence &&
+                        option in current.captureOptions.orEmpty() &&
+                        option.state == "supported" && option.prerequisites.isEmpty(),
+                ) { "The runtime checkpoint changed. Review the current capture." }
+                val target = checkNotNull(run.build.target)
+                val query = query(run).copy(world = current.world, topics = inspectionTopics(run))
+                capture(run, target, query, current, option, present = false)
+            },
+            open = { openCapture(it, exact = true) },
+        )
+
     suspend fun contextual(
         action: String,
         workflow: IntellijWorkflowChoice,
@@ -188,9 +206,15 @@ internal class IntellijRuntimeInspection(
         }.getOrDefault(false)
     }
 
-    private suspend fun openCapture(ref: ArtefactRef) {
+    private suspend fun openCapture(
+        ref: ArtefactRef,
+        exact: Boolean = false,
+    ) {
         checkNotNull(ref.receiptId) { "The SDK did not return a capture receipt." }
-        val capture = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
+        val capture =
+            requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact).also {
+                check(!exact || it.ref == ref) { "Sarga returned a different runtime evidence receipt." }
+            }
         if (capture.ref.format == "sarga-unreal-insights" && offerInsights(capture.ref)) return
         if (capture.ref.format == "sarga-unreal-frame") {
             views.open(capture.ref.uri)
@@ -241,17 +265,30 @@ internal class IntellijRuntimeInspection(
         query: InspectionQuery = query(run),
         observation: RuntimeObservation? = null,
         option: RuntimeCaptureOption? = null,
-    ) {
+        present: Boolean = true,
+    ): RuntimeCapture? {
         val reported = observation ?: requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
         val kinds = listOfNotNull(option?.id).ifEmpty { reported.captureKinds.orEmpty() }
         check(kinds.isNotEmpty()) { "The SDK reported no captures for this checkpoint." }
-        val kind = kinds.singleOrNull() ?: requests.choose("Sarga Runtime Capture", kinds) { it } ?: return
-        val (selected, reviewed) =
-            if (option?.frame != null) {
-                query.copy(observedAt = reported.sequence, captureFrame = option.frame) to reported
-            } else {
-                reviewFrame(query, reported, kind) ?: return
+        val kind = kinds.singleOrNull() ?: requests.choose("Sarga Runtime Capture", kinds) { it }
+        val selection =
+            kind?.let {
+                when {
+                    option?.frame != null -> {
+                        query.copy(observedAt = reported.sequence, captureFrame = option.frame) to
+                            reported
+                    }
+
+                    present -> {
+                        reviewFrame(query, reported, it)
+                    }
+
+                    else -> {
+                        query.copy(observedAt = reported.sequence) to reported
+                    }
+                }
             }
+        val (selected, reviewed) = selection ?: return null
         check(reviewed.run == run && reviewed.sequence == reported.sequence) {
             "The reviewed runtime checkpoint changed. Select the current capture."
         }
@@ -265,8 +302,8 @@ internal class IntellijRuntimeInspection(
                 target.graphFingerprint,
                 "Save $kind for $identity, checkpoint ${reviewed.sequence}?",
             )
-        if (grant != null) {
-            val request = CaptureRequest(selected, kind, null, grant, reviewed)
+        return grant?.let {
+            val request = CaptureRequest(selected, checkNotNull(kind), null, it, reviewed)
             val output =
                 requests.run<RuntimeCapture>(
                     "Saving Sarga runtime evidence",
@@ -274,6 +311,13 @@ internal class IntellijRuntimeInspection(
                     send = SargaWorkflowServer::capture,
                 )
             val receipt = checkNotNull(output.artefact.receiptId) { "The SDK did not return a capture receipt." }
+            if (!present) {
+                check(output.run == run && output.observationSequence == reviewed.sequence) {
+                    "The SDK returned evidence for a different checkpoint or role."
+                }
+                recent[receipt] = output
+                return@let output
+            }
             recent[receipt] = output
             if (kind == "trace") {
                 val saved = query(run, output.artefact).copy(topics = inspectionTopics(run))
@@ -281,6 +325,7 @@ internal class IntellijRuntimeInspection(
             } else {
                 openCapture(output.artefact)
             }
+            output
         }
     }
 
@@ -331,4 +376,39 @@ internal class IntellijRuntimeInspection(
         val basicTopics = setOf("boundary", "process", "source")
         val gameTopics = basicTopics + setOf("world", "entity", "visual", "gameplay", "replication")
     }
+}
+
+private suspend fun currentDebugCheckpoint(
+    requests: IntellijRequests,
+    run: RunRef,
+    receipt: ArtefactRef?,
+): RuntimeObservation {
+    requests.requireTrust()
+    val target = checkNotNull(run.build.target) { "Select the exact Sarga runtime role." }
+    val observed =
+        if (receipt == null) {
+            val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(run = run))
+            val current = requests.actionContext(IntellijActionSelection(subject, target.workspace))
+            val action = current.actions.singleOrNull { it.id == "run.inspect" }
+            val candidate = action?.candidates?.singleOrNull { it.workflow?.run == run }
+            (action?.diagnostic ?: candidate?.diagnostic)?.let { error(it.description()) }
+            candidate?.workflow?.runtime
+        } else {
+            val topics = setOf("boundary", "process", "source", "world", "entity", "visual", "gameplay", "replication")
+            val query =
+                InspectionQuery(
+                    run,
+                    null,
+                    null,
+                    topics,
+                    null,
+                    receipt.receiptId,
+                    recordedReceiptDigest = receipt.identity,
+                )
+            requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
+        }
+    check(observed != null && observed.run == run) {
+        "Sarga did not report a runtime checkpoint for this exact role."
+    }
+    return observed
 }

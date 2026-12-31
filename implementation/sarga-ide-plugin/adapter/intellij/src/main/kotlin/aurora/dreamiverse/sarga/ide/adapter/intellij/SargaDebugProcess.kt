@@ -205,6 +205,13 @@ internal class SargaDebugProcess(
     }
 
     override fun output(args: OutputEventArguments) {
+        val access = args.data as? Map<*, *>
+        if (access?.get("type") == "sarga.debug.access") {
+            val label =
+                listOfNotNull(access["mode"] as? String, (access["reason"] as? String)?.takeIf(String::isNotBlank))
+            reportDebugger?.invoke(IntellijDebuggerUpdate(run, access = label.joinToString(" · ")))
+            return
+        }
         reportDebugger?.invoke(IntellijDebuggerUpdate(run, log = args.output))
         val error = args.category == "stderr"
         print(args.output, if (error) ConsoleViewContentType.ERROR_OUTPUT else ConsoleViewContentType.NORMAL_OUTPUT)

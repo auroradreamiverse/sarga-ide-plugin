@@ -15,6 +15,7 @@ internal data class IntellijDebuggerUpdate(
     val state: String? = null,
     val detail: String? = null,
     val log: String? = null,
+    val access: String? = null,
     val finished: Boolean = false,
 )
 
@@ -25,12 +26,15 @@ internal class IntellijRunDebugger(
     private val requests: IntellijRequests,
     stop: (suspend (RunRef) -> Unit)?,
     detach: (suspend (RunRef) -> Unit)?,
+    gameplay: IntellijDebugEvidenceActions? = null,
     private val changed: () -> Unit,
 ) : JPanel() {
     private val status = JBLabel()
     private val location = JBLabel()
+    private val access = JBLabel()
     private val logs = JBTextArea(4, 36).apply { isEditable = false }
     private val runControls = JPanel(FlowLayout(FlowLayout.LEADING))
+    private val evidence = gameplay?.let { IntellijDebugEvidence(requests, it) }
     private var generation = 0L
     private var run: RunRef? = null
     private var finished = false
@@ -43,8 +47,10 @@ internal class IntellijRunDebugger(
         add(JBLabel("Debugger"))
         add(status)
         add(location)
+        add(access)
         add(JBScrollPane(logs))
         add(runControls)
+        evidence?.let(::add)
         detach?.let { handler -> runControls.add(button("Detach", handler)) }
         stop?.let { handler -> runControls.add(button("Stop", handler)) }
     }
@@ -53,6 +59,7 @@ internal class IntellijRunDebugger(
     fun observe(): IntellijDebuggerObserver {
         val owner = ++generation
         logs.text = ""
+        access.text = ""
         finished = false
         return { next ->
             ApplicationManager.getApplication().invokeLater {
@@ -63,6 +70,7 @@ internal class IntellijRunDebugger(
 
     fun close() {
         generation++
+        evidence?.close()
     }
 
     private fun button(
@@ -84,12 +92,14 @@ internal class IntellijRunDebugger(
             status.text = "$state · ${selected.role} · ${selected.destinationId} · ${selected.build.identity}"
             location.text = update.detail.orEmpty()
         }
+        update.access?.let { access.text = it }
         update.log?.let {
             logs.append(it)
             val limit = 16_384
             if (logs.document.length > limit) logs.replaceRange("", 0, logs.document.length - limit)
         }
         runControls.isVisible = acceptingControls
+        evidence?.accept(update)
         changed()
     }
 }

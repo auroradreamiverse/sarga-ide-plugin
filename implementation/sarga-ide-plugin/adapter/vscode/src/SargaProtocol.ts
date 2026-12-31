@@ -293,6 +293,7 @@ export interface RunSession {
 }
 
 export interface RuntimeObservation {
+    readonly run?: RunRef;
     readonly mode: string;
     readonly sequence: number;
     readonly revision?: string;
