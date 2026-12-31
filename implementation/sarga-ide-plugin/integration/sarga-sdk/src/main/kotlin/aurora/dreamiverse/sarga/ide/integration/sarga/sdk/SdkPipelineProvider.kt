@@ -10,8 +10,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PublicPipelineLaunch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -20,7 +22,8 @@ import java.nio.file.Path
 internal class SdkPipelineProvider(
     private val channel: SdkConnection,
     private val reports: SdkResultMapper,
-) : SdkPipelineAccess {
+) : SdkPipelineAccess,
+    SharedRunAccess by SdkSharedRunProgress(channel) {
     private val root = Path.of(channel.workspace.root).toRealPath()
     private val catalogue = SdkPipelineCatalogue(channel, reports)
     private val graphReader = SdkPipelineGraphReader()
@@ -60,48 +63,115 @@ internal class SdkPipelineProvider(
             if (!channel.approvedPipeline(request.target, request.grant, action)) {
                 return@SdkOperation unapprovedPipeline()
             }
+            if (request.authoredPreview) {
+                return@SdkOperation sdkFailure(
+                    "pipeline.preview",
+                    "Choose a runnable registration to start a pipeline.",
+                )
+            }
             val current = registration(request) { execute(channel, it) }
             if (current is Result.Failure) return@SdkOperation current
-            val scope = resolved.scope(request)
-            if (scope != null && request.graphRevision != null) {
+            val scope =
+                if (request.graphRevision != null ||
+                    hasReviewedInputs(request)
+                ) {
+                    resolved.scope(request)
+                } else {
+                    null
+                }
+            if (request.graphRevision != null || scope != null) {
+                if (scope == null || request.graphRevision == null) {
+                    return@SdkOperation sdkFailure(
+                        "pipeline.graph-required",
+                        "Review the resolved SDK graph before running the pipeline.",
+                    )
+                }
                 return@SdkOperation resolved.run(scope, request, this) { selectedSource(request) != null }
-            }
-            if (scope != null || request.graphRevision != null) {
-                return@SdkOperation sdkFailure(
-                    "pipeline.graph-required",
-                    "Review the resolved SDK graph before running the pipeline.",
-                )
             }
             val unsupported = unsupportedRun(request)
             if (unsupported != null) return@SdkOperation channel.unsupported(unsupported)
-            val logDir = channel.outputDirectory("build/sarga/ide")
-            val reply =
-                execute(
-                    channel,
-                    projectCommand(request.target, "run", "-pipeline", checkNotNull(request.registration).id),
-                )
-            val log = Files.createTempFile(logDir, "pipeline-$id-", ".log")
-            val text = listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n")
-            Files.writeString(log, text)
-            val receipt = ArtefactRef(log.toUri(), "log", artefactDigest(log), request.target, id, null)
-            publish("pipeline", OperationPhase.RUNNING, outputs = listOf(receipt))
-            if (reply.exitCode != 0) {
-                return@SdkOperation reports.failure(reply, request.target, receipt.takeIf { text.isNotBlank() })
-            }
-            Result.success(PipelineRun(null, request.pipeline, emptyMap(), listOf(receipt), emptyList()))
+            runPublicPipeline(request)
         }
 
+    private fun SdkOperation<PipelineRun>.runPublicPipeline(request: PipelineRequest): Result<PipelineRun> {
+        val selector = checkNotNull(request.registration).id
+        val owner = SdkBuildScope.resolve(request.target).root
+        val invocation =
+            PipelineRun(
+                null,
+                request.pipeline,
+                emptyMap(),
+                emptyList(),
+                emptyList(),
+                launch = PublicPipelineLaunch(owner.toUri(), channel.handle, selector),
+            )
+        val logDir = channel.outputDirectory("build/sarga/ide")
+        val reply =
+            execute(channel, listOf("-C", owner.toString(), "run", "-pipeline", selector)) {
+                publish("pipeline", OperationPhase.RUNNING, snapshot = invocation)
+            }
+        val log = Files.createTempFile(logDir, "pipeline-$id-", ".log")
+        val text = listOf(reply.output, reply.errors).filter(String::isNotBlank).joinToString("\n")
+        Files.writeString(log, text)
+        val receipt = ArtefactRef(log.toUri(), "log", artefactDigest(log), request.target, id, null)
+        val outcome = publicPipelineOutcome(reply, receipt)
+        val completed = invocation.copy(evidence = listOf(receipt), outcome = outcome)
+        publish("pipeline", OperationPhase.RUNNING, snapshot = completed, outputs = listOf(receipt))
+        return if (reply.exitCode != 0) {
+            reports.failure(reply, request.target, receipt.takeIf { text.isNotBlank() })
+        } else {
+            Result.success(completed)
+        }
+    }
+
     private fun inspect(request: PipelineRequest): Result<PipelineGraph> {
-        val scope = resolved.scope(request, discovery = true) ?: return authoredGraph(request)
-        return when (val current = registration(request) { channel.execute(it) }) {
-            is Result.Failure -> {
-                current
+        if (request.authoredPreview) return previewSavedYaml(request)
+        return resolved.scope(request, discovery = true)?.let { scope ->
+            when (val current = registration(request) { channel.execute(it) }) {
+                is Result.Failure -> {
+                    current
+                }
+
+                is Result.Success -> {
+                    val graph = resolved.graph(scope, request)
+                    if (selectedSource(request) != null) {
+                        graph
+                    } else {
+                        sdkFailure("pipeline.source-changed", "The saved pipeline changed during inspection.")
+                    }
+                }
+            }
+        } ?: authoredGraph(request)
+    }
+
+    private fun previewSavedYaml(request: PipelineRequest): Result<PipelineGraph> {
+        val origin =
+            selectedSource(request)
+                ?: return sdkFailure("pipeline.source-changed", "Choose the current saved YAML definition.")
+        val format =
+            origin.fileName
+                .toString()
+                .substringAfterLast('.')
+                .lowercase()
+        if (format !in yamlFormats) {
+            return sdkFailure("pipeline.source-format", "Choose a saved YAML pipeline definition.")
+        }
+        val owner = SdkBuildScope.resolve(request.target).root
+        val registration = request.registration
+        return when {
+            !origin.startsWith(owner) -> {
+                sdkFailure("pipeline.source", "Choose a pipeline in the selected Sarga project.")
             }
 
-            is Result.Success -> {
-                val graph = resolved.graph(scope, request)
-                if (selectedSource(request) != null) {
-                    graph
+            registration != null &&
+                (registration.ref != request.pipeline || registration.revision != catalogue.revision(owner)) -> {
+                sdkFailure("pipeline.registration-changed", "Refresh the current pipeline registration.")
+            }
+
+            else -> {
+                val graph = graphReader.read(origin, request.pipeline)
+                if (graph.revision == request.pipeline.identity && selectedSource(request) == origin) {
+                    Result.success(graph)
                 } else {
                     sdkFailure("pipeline.source-changed", "The saved pipeline changed during inspection.")
                 }
@@ -215,12 +285,11 @@ internal class SdkPipelineProvider(
 
     private fun unsupportedRun(request: PipelineRequest): String? =
         when {
-            "run" !in channel.commands || "run pipeline" !in channel.commands -> {
+            "run" !in channel.commands || channel.commands.none { it in publicPipelineCommands } -> {
                 "registered pipeline execution with run -pipeline"
             }
 
-            request.stageId != null || request.profile != null || request.inputs.isNotEmpty() ||
-                request.inputBindings.orEmpty().isNotEmpty() -> {
+            hasReviewedInputs(request) -> {
                 "pipeline stage execution or invocation-specific inputs and profiles"
             }
 
@@ -229,12 +298,18 @@ internal class SdkPipelineProvider(
             }
         }
 
+    private fun hasReviewedInputs(request: PipelineRequest): Boolean =
+        request.stageId != null || request.profile != null ||
+            request.inputs.isNotEmpty() || request.inputBindings.orEmpty().isNotEmpty()
+
     private fun projectCommand(
         target: TargetRef,
         vararg arguments: String,
     ): List<String> = listOf("-C", SdkBuildScope.resolve(target).root.toString(), *arguments)
 
     private companion object {
+        val publicPipelineCommands = setOf("run pipeline", "run pipeline list")
+        val yamlFormats = setOf("yaml", "yml")
         val supportedFormats = setOf("yaml", "yml", "sarga")
     }
 }

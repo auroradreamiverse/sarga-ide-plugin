@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
@@ -21,6 +22,35 @@ import java.nio.file.Path
 class SdkAuthoredGraphIntegrationTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SARGA_PIPELINE_SCOPE_FIXTURE", matches = ".+")
+    fun keepsTheAuthoredInputVisibleWhenItsProducerOutputIsMissing() {
+        val fixture = Path.of(checkNotNull(System.getenv("SARGA_PIPELINE_SCOPE_FIXTURE")))
+        val ring = fixture.resolve("kotlin/src/main/pipelines/lotus-m1-ring.yaml")
+        val content =
+            Files
+                .readString(
+                    ring,
+                ).replace("step: cup-petal, output: component", "step: cup-petal, output: missing")
+        val source = Files.writeString(root.resolve("lotus-m1-ring.yaml"), content)
+        val ref = ArtefactRef(source.toUri(), "yaml", artefactDigest(source), null, null, null)
+
+        val graph = SdkPipelineGraphReader().read(source, ref)
+
+        assertEquals(
+            "cup_petal",
+            graph.nodes
+                .single { it.id == "cup" }
+                .authoredInputs
+                .single()
+                .id,
+        )
+        assertFalse(graph.handoffs.any { it.toNode == "cup" })
+        assertFalse("cup" in graph.dependencies)
+        assertEquals("pipeline.authored-reference", graph.diagnostics.single().code)
+        assertEquals(content, Files.readString(source))
+    }
 
     @Test
     fun keepsStoryboardOrderingSeparateFromTypedMediaHandoffs() {

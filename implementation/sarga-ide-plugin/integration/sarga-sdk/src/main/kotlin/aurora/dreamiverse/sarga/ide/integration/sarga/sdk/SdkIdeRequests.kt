@@ -90,16 +90,17 @@ internal class SdkIdeRequests(
     fun observe(
         payload: Map<String, Any>,
         onRecord: (JsonNode) -> Unit,
-    ): SdkReply = stream("operation.observe", payload, onRecord)
+    ): SdkReply = stream("operation.observe", payload, onRecord = onRecord)
 
     fun stream(
         operation: String,
         payload: Map<String, Any>,
+        onStart: (Process) -> Unit = {},
         onRecord: (JsonNode) -> Unit,
     ): SdkReply {
         val id = UUID.randomUUID().toString()
         val input = encode(id, operation, payload)
-        return channel.request(arguments + "--events", input) { line -> onRecord(decode(line, id)) }
+        return channel.request(arguments + "--events", input, onStart) { line -> onRecord(decode(line, id)) }
     }
 
     private fun exchange(

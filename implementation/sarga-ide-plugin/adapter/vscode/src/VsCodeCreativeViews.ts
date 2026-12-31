@@ -20,6 +20,7 @@ import { StoryboardPlayback } from "./StoryboardPlayback";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { VsCodePresentationGallery } from "./VsCodePresentationGallery";
+import { VsCodePipelinesView } from "./VsCodePipelinesView";
 
 interface PipelineDefinitionQuery {
     readonly workspace: WorkspaceRef;
@@ -47,6 +48,7 @@ type PipelineStageChoice = { readonly label: string; readonly stageId?: string; 
 export class VsCodeCreativeViews {
     private readonly playback?: StoryboardPlayback;
     private readonly presentation: VsCodePresentationGallery;
+    private readonly pipelines: VsCodePipelinesView;
 
     constructor(
         private readonly projects: Pick<VsCodeProjectActions, "activeTarget" | "workspaceFor">,
@@ -56,12 +58,14 @@ export class VsCodeCreativeViews {
         ensurePresentation?: (root: string) => Promise<void>,
     ) {
         this.presentation = new VsCodePresentationGallery(requests, views, ensurePresentation);
+        this.pipelines = new VsCodePipelinesView(requests, views);
         if (extensionUri) this.playback = new StoryboardPlayback(requests, views,
             vscode.Uri.joinPath(extensionUri, "out", "src", "webview", "storyboard-player.js"));
     }
 
     bind(openActions?: OpenActions): vscode.Disposable[] {
         return [
+            this.pipelines,
             this.requests.command("sarga.inspectArtefact", location => this.inspect(location)),
             this.requests.command("sarga.viewPipeline", location => this.pipeline(location, false)),
             this.requests.command("sarga.runPipeline", location => this.pipeline(location, true)),
@@ -385,18 +389,40 @@ export class VsCodeCreativeViews {
 
     private async pipeline(location: unknown, run: boolean): Promise<void> {
         const target = await this.projects.activeTarget(location);
-        if (target) await this.openPipeline(target, run);
+        if (target) await this.openSavedYamlPipeline(target, run);
     }
 
     private async contextualPipeline(candidate: ContextualActionCandidate | undefined, run: boolean,
         openActions?: OpenActions): Promise<void> {
         const selection = candidate?.workflow?.pipeline;
-        if (!selection) return this.openPipeline(selectedTarget(candidate), run, undefined, openActions);
+        if (!selection) return this.openSavedYamlPipeline(selectedTarget(candidate), run);
         const { registration } = selection;
         if (!registration || !isDeepStrictEqual(registration.ref, selection.pipeline)) {
             throw new Error("Select the exact registered Sarga pipeline.");
         }
         await this.openPipelineGraph(selection, registration, run, undefined, true, openActions);
+    }
+
+    private async openSavedYamlPipeline(target: TargetRef, run: boolean): Promise<void> {
+        const entries: PipelineEntry[] = [];
+        const seen = new Set<string>();
+        let cursor: string | undefined;
+        let revision: string | undefined;
+        do {
+            const page: Page<PipelineEntry> = await this.requests.read("sarga/pipelines/list", { target, cursor, savedYamlOnly: true });
+            if (revision !== undefined && revision !== page.revision) throw new Error("Refresh the changed pipeline catalogue.");
+            revision = page.revision;
+            entries.push(...page.items);
+            cursor = page.next;
+            if (cursor && seen.has(cursor)) throw new Error("Sarga repeated a pipeline catalogue cursor.");
+            if (cursor) seen.add(cursor);
+        } while (cursor);
+        if (!entries.length) throw new Error("The selected project has no runnable saved YAML pipelines.");
+        const entry = (await vscode.window.showQuickPick(entries.map(entry => ({
+            label: entry.name, description: entry.id, entry,
+        })), { title: "Sarga Pipelines" }))?.entry;
+        if (entry?.ref) await this.openPipelineGraph({ target, pipeline: entry.ref, registration: entry,
+            inputs: [], authoredPreview: true }, entry, run, undefined, true);
     }
 
     private async sourcePipelines(candidate: ContextualActionCandidate | undefined,
@@ -456,9 +482,13 @@ export class VsCodeCreativeViews {
         const selection = { ...request, grant: inspect };
         const graph = await this.requests.read<PipelineGraph>("sarga/pipelines/graph", selection);
         const selectedStage = request.stageId ? graph.nodes.find(node => node.id === request.stageId) : undefined;
+        if (request.authoredPreview && (graph.revision !== request.pipeline.identity || !isDeepStrictEqual(graph.pipeline, request.pipeline))) {
+            throw new Error("The saved pipeline source changed. Select it again.");
+        }
         if ((request.graphRevision && graph.revision !== request.graphRevision) || (request.stageId && !selectedStage)) {
             throw new Error("The selected graph or stage changed. Open the current pipeline again.");
         }
+        if (request.authoredPreview) return this.pipelines.open(request, pipelineMarkup(graph, selectedStage?.id), run);
         this.views.panel(selectedStage?.label ?? entry.name, () => pipelineMarkup(graph, selectedStage?.id), undefined, run || !!openActions);
         if (!run) {
             if (openActions && graph.resolved && graph.pipeline && !selectedStage) {
@@ -1223,6 +1253,9 @@ function pipelineMarkup(graph: PipelineGraph, stageId?: string): string {
     };
     const slots = (fields: Readonly<Record<string, string>>) => Object.entries(fields)
         .map(([name, value]) => `${escapeHtml(name)} · ${escapeHtml(value)}`).join(", ");
+    const authored = (ports: readonly { id: string; path?: string }[] | undefined, fields: Readonly<Record<string, string>>) =>
+        [slots(fields), ...(ports ?? []).filter(port => !(port.id in fields)).map(port =>
+            escapeHtml([port.id, port.path].filter(Boolean).join(" · ")))].filter(Boolean).join(", ");
     const typed = (ports: readonly PipelineSlot[]) => ports.map(port =>
         escapeHtml([port.id, port.version === undefined ? port.type : `${port.type}@${port.version}`, port.shape,
             port.producer && `${port.producer.kind} ${port.producer.identity}${port.producer.outputId ? `.${port.producer.outputId}` : ""}`,
@@ -1234,8 +1267,8 @@ function pipelineMarkup(graph: PipelineGraph, stageId?: string): string {
             native.location && [native.location.file, native.location.line, native.location.column].filter(part => part != null).join(":"),
         ].filter(Boolean).join(" · ") : node.destination ?? "";
         return `<article id="stage-${index}">${node.id === stageId ? "<p>Selected stage</p>" : ""}<h3>${escapeHtml(node.label)}</h3><p>${escapeHtml(action)}</p>
-<p>Inputs ${native ? typed(native.inputs) : slots(node.inputTypes)}</p>${parameters ? `<p>Parameters ${parameters}</p>` : ""}
-<p>Outputs ${native ? typed(native.outputs) : slots(node.outputTypes)}</p></article>`;
+<p>Inputs ${native ? typed(native.inputs) : authored(node.authoredInputs, node.inputTypes)}</p>${parameters ? `<p>Parameters ${parameters}</p>` : ""}
+<p>Outputs ${native ? typed(native.outputs) : authored(node.authoredOutputs, node.outputTypes)}</p></article>`;
     }).join("");
     const connections = Object.entries(graph.dependencies).flatMap(([consumer, producers]) =>
         producers.map(producer => `<li>${label(producer)} <span aria-label="precedes">→</span> ${label(consumer)}</li>`),
@@ -1249,7 +1282,7 @@ function pipelineMarkup(graph: PipelineGraph, stageId?: string): string {
     return `<p>${graph.resolved ? "Resolved graph" : "Authored graph"} · ${escapeHtml(graph.revision)}</p>
 <nav aria-label="Pipeline stages"><ol>${graph.nodes.map((node, index) =>
         `<li><a href="#stage-${index}">${escapeHtml(node.label)}</a></li>`).join("")}</ol></nav>
-${conns}<h2>Stages</h2>${stages}<h2>Typed handoffs</h2><table><thead><tr><th>Producer</th><th>Consumer</th><th>Contract</th></tr></thead>
+${conns}<h2>Stages</h2>${stages}<h2>${graph.resolved ? "Typed handoffs" : "Producer links"}</h2><table><thead><tr><th>Producer</th><th>Consumer</th><th>Contract</th></tr></thead>
 <tbody>${handoffs}</tbody></table>${exports ? `<h2>Pipeline outputs</h2><ul>${exports}</ul>` : ""}
 ${issues(graph.diagnostics)}`;
 }

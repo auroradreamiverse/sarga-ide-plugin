@@ -38,15 +38,22 @@ class CatalogueGeneratorIntegrationTest {
             assertArrayEquals(Files.readAllBytes(payload), Files.readAllBytes(second.resolve(payload.fileName)))
         }
         val kotlin = ObjectMapper().readTree(first.dialectFiles.getValue(CatalogueDialect.KOTLIN).toFile())
-        val pipeline = kotlin.at("/completion/modules").single { it.path("id").asText() == ":orchestration.pipeline" }
+        val kotlinModules = kotlin.at("/completion/modules")
+        val core = kotlinModules.single { it.path("id").asText() == ":authoring.unreal.core" }
         val strings = kotlin.at("/completion/strings")
-        val builder = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring.PipelineDocumentBuilder"
+        val worldApi = "aurora.dreamiverse.sarga.authoring.unreal.core.UnrealWorldApi"
         assertTrue(
-            pipeline.path("entries").any {
-                it[1].asText() == "step" && strings[it[0].intValue()].asText() == builder
+            core.path("entries").any {
+                it[1].asText() == "createMap" && strings[it[0].intValue()].asText() == worldApi
             },
         )
+        assertTrue(kotlinModules.none { it.path("id").asText() == ":libraries.pipeline" })
+        assertTrue(strings.none { "PipelineDocumentBuilder" in it.asText() })
         assertEquals("source.sarga.kotlin", kotlin.at("/highlighting/grammar/scopeName").asText())
+        val java = ObjectMapper().readTree(first.dialectFiles.getValue(CatalogueDialect.JAVA).toFile())
+        val javaWorlds = java.at("/completion/modules").single { it.path("id").asText() == ":authoring.unreal.java" }
+        assertTrue(javaWorlds.path("entries").any { it[1].asText() == "worlds" })
+        assertEquals("source.sarga.java", java.at("/highlighting/grammar/scopeName").asText())
         fingerprints?.let { assertPublishedFingerprints(first, it) }
     }
 

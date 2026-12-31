@@ -21,6 +21,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ReviewedMediaHandoff
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
@@ -36,7 +37,8 @@ class CreativeClient(
     private val media: MediaPort,
     private val shots: ShotPreviewFlow,
 ) : CreativeClientApi,
-    PipelineSourceClientApi by PipelineSourceClient(pipelines) {
+    PipelineSourceClientApi by PipelineSourceClient(pipelines),
+    SharedRunAccess by pipelines {
     override val presentation = boards.presentation?.let { PresentationCreativeClient(it, media, artefacts) }
 
     override fun artefacts(query: ArtefactQuery) = artefacts.browse(query)

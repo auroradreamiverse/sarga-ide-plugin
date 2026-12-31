@@ -72,9 +72,17 @@ class StandalonePipelineLanguageServerIntegrationTest {
         val root = Files.createDirectory(sandbox.resolve("definitions")).toRealPath()
         Files.copy(starter.resolve("sarga.build.json"), root.resolve("sarga.build.json"))
         val source = copyActingSource(root)
-        session { server, _ ->
+        session { server, editor ->
             await(server.initialize(initialize(root)))
             server.initialized(InitializedParams())
+            assertEquals(
+                root.toUri(),
+                editor.changes
+                    .next()
+                    .project
+                    ?.workspace
+                    ?.root,
+            )
             val context = standalone(server, source)
             val query = sourceQuery(context)
             assertEquals(root.toUri(), context.scope.workspace?.root)
@@ -89,6 +97,12 @@ class StandalonePipelineLanguageServerIntegrationTest {
                 "actions.workspace-stale",
                 failure(server.previewPipelineConversion(selection.copy(workspace = olderProject))),
             )
+            if (context.actions.single { it.id == "pipeline.convert" }.diagnostic != null) {
+                assertEquals("pipeline.convert-unavailable", failure(server.previewPipelineConversion(selection)))
+                assertFalse(Files.exists(output))
+                assertEquals(source.contentDigest, digest(Path.of(source.uri)))
+                return@session
+            }
             val review = value(server.previewPipelineConversion(selection))
             assertEquals(selection, review.selection)
             assertEquals(selection.approvalFingerprint, review.approvalFingerprint)
@@ -201,9 +215,19 @@ class StandalonePipelineLanguageServerIntegrationTest {
         val otherSource = copyActingSource(second)
         assertEquals(source.contentDigest, otherSource.contentDigest)
 
-        session { server, _ ->
+        session { server, editor ->
             await(server.initialize(initialize(first, second)))
             server.initialized(InitializedParams())
+            assertEquals(
+                setOf(first.toUri(), second.toUri()),
+                List(2) {
+                    editor.changes
+                        .next()
+                        .project
+                        ?.workspace
+                        ?.root
+                }.toSet(),
+            )
             val context = standalone(server, source)
             val actual = sourceQuery(context)
             val other = sourceQuery(standalone(server, otherSource))
@@ -230,6 +254,12 @@ class StandalonePipelineLanguageServerIntegrationTest {
             val output = first.resolve("ActingPreview.sarga")
             val selection =
                 PipelineConversionSelection(actual.workspace, source, PipelineSourceFormat.SARGA, output.toUri())
+            if (context.actions.single { it.id == "pipeline.convert" }.diagnostic != null) {
+                assertEquals("pipeline.convert-unavailable", failure(server.previewPipelineConversion(selection)))
+                assertFalse(Files.exists(output))
+                assertEquals(source.contentDigest, digest(Path.of(source.uri)))
+                return@session
+            }
             val review = value(server.previewPipelineConversion(selection))
             val grant =
                 ActionGrant(

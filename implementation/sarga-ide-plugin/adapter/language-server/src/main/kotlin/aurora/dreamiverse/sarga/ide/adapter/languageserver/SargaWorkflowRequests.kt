@@ -23,6 +23,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
@@ -31,17 +38,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportReview
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationExportSelection
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackCommand
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardTickRange
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
@@ -258,7 +259,15 @@ internal class SargaWorkflowRequests(
             creative(request.target) {
                 val result = it.listPipelines(request.target, request.cursor)
                 checkpoint()
-                result
+                if (request.savedYamlOnly && result is Result.Success) {
+                    val entries =
+                        result.value.items.filter { entry ->
+                            entry.runnable && entry.ref?.format?.lowercase() in setOf("yaml", "yml")
+                        }
+                    Result.success(result.value.copy(items = entries))
+                } else {
+                    result
+                }
             }
         }
 
@@ -272,6 +281,15 @@ internal class SargaWorkflowRequests(
     fun runPipeline(request: WorkflowRequest<PipelineRequest>) =
         operations.run(request.progressToken, workspace = request.input.target.workspace) {
             creative(request.input.target) { Result.success(it.runPipeline(request.input)) }
+        }
+
+    @JsonRequest("pipelines/listRuns")
+    fun listSharedPipelineRuns(target: TargetRef) = operations.read { creative(target) { it.listSharedRuns(target) } }
+
+    @JsonRequest("pipelines/observeRun")
+    fun observeSharedPipelineRun(request: WorkflowRequest<SharedRunSelection>) =
+        operations.run(request.progressToken, workspace = request.input.target.workspace) {
+            creative(request.input.target) { it.observeSharedRun(request.input) }
         }
 
     @JsonRequest("assets/search")
@@ -497,6 +515,7 @@ internal data class RuntimeToolSelection(val run: RunRef, val tool: String, val 
 internal data class PipelineList(
     val target: TargetRef,
     val cursor: String? = null,
+    val savedYamlOnly: Boolean = false,
 )
 
 internal data class BoardList(val target: TargetRef, val cursor: String? = null)

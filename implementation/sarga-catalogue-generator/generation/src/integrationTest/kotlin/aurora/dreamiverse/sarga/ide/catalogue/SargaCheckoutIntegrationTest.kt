@@ -121,7 +121,7 @@ class SargaCheckoutIntegrationTest {
 
         assertEquals(reference.toRealPath(), checkout.root)
         assertEquals(revision, checkout.revision)
-        assertTrue(checkout.readSource(manifest).contains("\"project\": \":orchestration.pipeline\""))
+        assertTrue(checkout.readSource(manifest).contains("\"project\": \":libraries.blender.scene\""))
     }
 
     private fun commitProductModules(): String {

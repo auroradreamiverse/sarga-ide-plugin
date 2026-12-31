@@ -1,7 +1,7 @@
 package aurora.dreamiverse.sarga.ide.contract.shared.contracts
 
 /** Inspects a pipeline and starts explicitly requested eligible work. */
-interface PipelinePort {
+interface PipelinePort : SharedRunAccess {
     /** Reads published registration identities without starting or approving a workflow. */
     fun list(
         target: TargetRef,

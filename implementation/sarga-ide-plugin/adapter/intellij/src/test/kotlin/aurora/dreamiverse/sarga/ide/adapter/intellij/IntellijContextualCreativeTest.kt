@@ -193,45 +193,43 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
         assertEquals("Select the stage from its recorded pipeline graph.", failure?.message)
     }
 
-    fun testTargetPipelineDiscoveryShowsTheRegisteredGraphAndItsActions() {
-        val (candidate, graph) = reviewedCourseStage()
+    fun testTargetPipelinePickerOpensTheSavedYamlGraphAndSourceAction() {
+        val (candidate, _) = reviewedCourseStage()
         val registration = checkNotNull(candidate.workflow?.pipeline?.registration)
-        select("Sarga Pipeline") { labels -> labels.single { it.startsWith(registration.name + " ·") } }
+        select("Sarga Pipelines") { labels -> labels.single { it.endsWith(" · ${registration.id}") } }
         withWindow { window ->
             val reviewed =
                 pipelineDialogs({ Messages.YES }) {
                     openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate.copy(workflow = null))
                 }
-            assertEquals(2, reviewed.size)
-            assertTrue(reviewed.first().contains("Discover the SDK pipelines"))
-            assertTrue(reviewed.last().contains(checkNotNull(registration.ref).identity))
+            assertEquals(listOf("Open ${registration.id}?"), reviewed)
             val summary = text(window, registration.name)
-            assertTrue(summary.contains("Resolved graph · ${graph.revision}"))
-            assertTrue(summary.contains("Typed handoffs"))
-            assertTrue(summary.contains("descriptor.project → blender-import.project"))
+            assertTrue(summary.contains("Authored graph · ${checkNotNull(registration.ref).identity}"))
+            assertTrue(summary.contains("Producer links"))
             assertEquals(
-                setOf("Stage Actions", "View Pipeline Results"),
-                pipelineButtons(window).map(JButton::getText).toSet(),
+                setOf("Run", "Attach to Run", "Open YAML", "Open Result"),
+                pipelineButtons(window).filter(JButton::isVisible).map(JButton::getText).toSet(),
             )
         }
     }
 
-    fun testDeclinedPipelineDiscoveryLeavesTheExistingToolWindowSelection() {
+    fun testDecliningTheRunGraphLeavesTheExistingToolWindowSelection() {
         val (candidate, _) = reviewedCourseStage()
+        select("Sarga Pipelines") { it.single() }
         withWindow { window ->
             val selected = window.contentManager.selectedContent
             val reviewed =
                 pipelineDialogs({ Messages.NO }) {
-                    openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate.copy(workflow = null))
+                    openPipeline(IntellijCreativeAction.PIPELINE_RUN, candidate.copy(workflow = null))
                 }
-            assertTrue(reviewed.single().startsWith("Discover the SDK pipelines"))
+            assertEquals(listOf("Open :course-artefacts?"), reviewed)
             assertSame(selected, window.contentManager.selectedContent)
         }
     }
 
     fun testCancellingRegistrationSelectionDoesNotAskToOpenAGraph() {
         val (candidate, _) = reviewedCourseStage()
-        select("Sarga Pipeline", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
+        select("Sarga Pipelines", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
             labels.single { it.startsWith("course-artefacts ·") }
         }
         withWindow { window ->
@@ -240,42 +238,38 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
                 pipelineDialogs({ Messages.YES }) {
                     openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate.copy(workflow = null))
                 }
-            assertTrue(reviewed.single().startsWith("Discover the SDK pipelines"))
+            assertTrue(reviewed.isEmpty())
             assertSame(selected, window.contentManager.selectedContent)
         }
     }
 
     fun testDecliningTheDiscoveredGraphLeavesTheExistingToolWindowSelection() {
         val (candidate, _) = reviewedCourseStage()
-        select("Sarga Pipeline") { labels -> labels.single { it.startsWith("course-artefacts ·") } }
+        select("Sarga Pipelines") { labels -> labels.single { it.startsWith("course-artefacts ·") } }
         withWindow { window ->
             val selected = window.contentManager.selectedContent
             val reviewed =
                 pipelineDialogs({ message -> if (message.startsWith("Discover")) Messages.YES else Messages.NO }) {
                     openPipeline(IntellijCreativeAction.PIPELINE_VIEW, candidate.copy(workflow = null))
                 }
-            assertEquals(2, reviewed.size)
-            assertTrue(reviewed.last().startsWith("Open course-artefacts at "))
+            assertEquals(listOf("Open :course-artefacts?"), reviewed)
             assertSame(selected, window.contentManager.selectedContent)
         }
     }
 
-    fun testCancellingTheExecutionScopeLeavesTheResolvedGraphAndNoNewReceipts() {
-        val (candidate, graph) = reviewedCourseStage()
+    fun testDecliningThePublicRunKeepsTheAuthoredGraphAndExistingReceipts() {
+        val (candidate, _) = reviewedCourseStage()
         val owner = checkNotNull(candidate.target)
+        val registration = checkNotNull(candidate.workflow?.pipeline?.registration)
         val before = inventory(owner)
-        select("Sarga Pipeline") { labels -> labels.single { it.startsWith("course-artefacts ·") } }
-        select("Pipeline Execution Scope", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertTrue(labels.containsAll(listOf("Whole pipeline", "blender-import", "descriptor")))
-            "blender-import"
-        }
+        select("Sarga Pipelines") { labels -> labels.single { it.endsWith(" · ${registration.id}") } }
         withWindow { window ->
             val reviewed =
-                pipelineDialogs({ Messages.YES }) {
+                pipelineDialogs({ message -> if (message.startsWith("Open ")) Messages.YES else Messages.NO }) {
                     openPipeline(IntellijCreativeAction.PIPELINE_RUN, candidate.copy(workflow = null))
                 }
-            assertEquals(2, reviewed.size)
-            assertTrue(text(window, "course-artefacts").contains(graph.revision))
+            assertEquals(listOf("Open ${registration.id}?", "Run ${registration.id}?"), reviewed)
+            assertTrue(text(window, registration.name).contains(checkNotNull(registration.ref).identity))
         }
         assertEquals(before, inventory(owner))
     }

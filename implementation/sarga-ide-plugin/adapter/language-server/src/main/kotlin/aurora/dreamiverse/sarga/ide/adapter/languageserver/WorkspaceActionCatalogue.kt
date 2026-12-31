@@ -166,6 +166,20 @@ internal class WorkspaceActionCatalogue(
                     targets.map { candidate(it, requiresPreparation = execution.requiresPreparation(it, project)) }
                 add(ContextualAction("project.resolve-dependencies", "Resolve Dependencies", preparation))
             }
+            val pipelineViews =
+                targets.map { target ->
+                    val issue =
+                        capabilityDiagnostic(target, "pipeline.graph")
+                            .takeUnless { "run pipeline list" in target.capabilities.available }
+                    candidate(target, diagnostic = issue)
+                }
+            val pipelineRuns =
+                targets.map { target ->
+                    val issue = reviewedPipelineRunDiagnostic(target).takeUnless { supportsPublicPipelineRun(target) }
+                    candidate(target, diagnostic = issue)
+                }
+            add(action("pipeline.view", "View Pipelines", pipelineViews, targetsRequired))
+            add(action("pipeline.run", "Run Pipeline", pipelineRuns, targetsRequired))
             for (choice in projectActions) {
                 if (choice.id != "storyboard.gallery" || project?.presentation == null) {
                     add(capability(choice.id, choice.label, targets, choice.operation))
@@ -194,8 +208,6 @@ internal class WorkspaceActionCatalogue(
     private companion object {
         val projectActions =
             listOf(
-                CapabilityAction("pipeline.view", "View Pipelines", "pipeline.graph"),
-                CapabilityAction("pipeline.run", "Run Pipeline", "pipeline.start"),
                 CapabilityAction("storyboard.gallery", "View Storyboards", "storyboards.query"),
                 CapabilityAction("results.project", "View Results", "receipts.list"),
                 CapabilityAction("asset.browse", "Browse Assets", "assets.search"),

@@ -9,56 +9,65 @@ import java.nio.file.Path
 
 class CatalogueValidatorTest {
     private val validator = CatalogueValidator()
-    private val pipeline = PublicDeclaration(
-        module = ":orchestration.pipeline",
-        dialect = CatalogueDialect.KOTLIN,
-        qualifiedName = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring.pipeline",
-        kind = DeclarationKind.FUNCTION,
-        invocation = "pipeline",
-        importPath = "aurora.dreamiverse.sarga.orchestration.pipeline.source.authoring.pipeline",
-        receiver = null,
-        parameters = listOf(
-            ParameterSyntax("id", "String"),
-            ParameterSyntax("version", "Int"),
-            ParameterSyntax("block", "PipelineDocumentBuilder.() -> Unit", lambdaBody = true),
-        ),
-    )
-    private val rendered = TemplateInputs().entries(listOf(pipeline)).single()
-    private val kotlin = DialectCatalogue(
-        CatalogueDialect.KOTLIN,
-        listOf(rendered),
-        HighlightingGrammarGenerator().generate(CatalogueDialect.KOTLIN),
-    )
+    private val sceneRecipe =
+        PublicDeclaration(
+            module = ":libraries.blender.scene",
+            dialect = CatalogueDialect.KOTLIN,
+            qualifiedName = "studio.preview.sceneRecipe",
+            kind = DeclarationKind.FUNCTION,
+            invocation = "sceneRecipe",
+            importPath = "studio.preview.sceneRecipe",
+            receiver = null,
+            parameters =
+                listOf(
+                    ParameterSyntax("id", "String"),
+                    ParameterSyntax("version", "Int"),
+                    ParameterSyntax("block", "SceneRecipeBuilder.() -> Unit", lambdaBody = true),
+                ),
+        )
+    private val rendered = TemplateInputs().entries(listOf(sceneRecipe)).single()
+    private val kotlin =
+        DialectCatalogue(
+            CatalogueDialect.KOTLIN,
+            listOf(rendered),
+            HighlightingGrammarGenerator().generate(CatalogueDialect.KOTLIN),
+        )
 
     @Test
-    fun `validates a pipeline completion and a separate empty Java authoring catalogue`() {
-        validator.validate(kotlin, listOf(pipeline))
+    fun `validates a sceneRecipe completion and a separate empty Java authoring catalogue`() {
+        validator.validate(kotlin, listOf(sceneRecipe))
 
-        val java = DialectCatalogue(
-            CatalogueDialect.JAVA,
-            emptyList(),
-            HighlightingGrammarGenerator().generate(CatalogueDialect.JAVA),
-        )
-        validator.validate(java, listOf(pipeline))
+        val java =
+            DialectCatalogue(
+                CatalogueDialect.JAVA,
+                emptyList(),
+                HighlightingGrammarGenerator().generate(CatalogueDialect.JAVA),
+            )
+        validator.validate(java, listOf(sceneRecipe))
     }
 
     @Test
     fun `rejects duplicate entries and missing public declaration coverage`() {
-        val duplicate = assertThrows<IllegalArgumentException> {
-            validator.validate(kotlin.copy(entries = listOf(rendered, rendered)), listOf(pipeline))
-        }
-        val missing = assertThrows<IllegalArgumentException> {
-            validator.validate(kotlin.copy(entries = emptyList()), listOf(pipeline))
-        }
+        val duplicate =
+            assertThrows<IllegalArgumentException> {
+                validator.validate(kotlin.copy(entries = listOf(rendered, rendered)), listOf(sceneRecipe))
+            }
+        val missing =
+            assertThrows<IllegalArgumentException> {
+                validator.validate(kotlin.copy(entries = emptyList()), listOf(sceneRecipe))
+            }
 
         assertTrue(duplicate.message.orEmpty().contains("Duplicate"))
-        assertTrue(missing.message.orEmpty().contains(pipeline.id))
+        assertTrue(missing.message.orEmpty().contains(sceneRecipe.id))
     }
 
     @Test
     fun `rejects a completion that omits its required import or changes the public argument list`() {
         val missingImport = rendered.copy(insertion = rendered.insertion.copy(imports = emptyList()))
-        val wrongSignature = rendered.copy(declaration = pipeline.copy(parameters = pipeline.parameters.dropLast(1)))
+        val wrongSignature =
+            rendered.copy(
+                declaration = sceneRecipe.copy(parameters = sceneRecipe.parameters.dropLast(1)),
+            )
 
         assertTrue(failure(missingImport).contains("imports"))
         assertTrue(failure(wrongSignature).contains("admitted declaration"))
@@ -70,21 +79,22 @@ class CatalogueValidatorTest {
         assertTrue(failure(wrongPlaceholders).contains("placeholders"))
 
         val wrongGrammar = HighlightingGrammarGenerator().generate(CatalogueDialect.JAVA)
-        val error = assertThrows<IllegalArgumentException> {
-            validator.validate(kotlin.copy(highlighting = wrongGrammar), listOf(pipeline))
-        }
+        val error =
+            assertThrows<IllegalArgumentException> {
+                validator.validate(kotlin.copy(highlighting = wrongGrammar), listOf(sceneRecipe))
+            }
         assertTrue(error.message.orEmpty().contains("wrong kotlin scope"))
     }
 
     @Test
     fun reportsRepeatedPublicIdentities() {
-        val distinct = pipeline.copy(qualifiedName = "studio.review.render")
+        val distinct = sceneRecipe.copy(qualifiedName = "studio.review.render")
         val error =
             assertThrows<IllegalArgumentException> {
-                validator.validate(kotlin, listOf(pipeline, distinct, pipeline))
+                validator.validate(kotlin, listOf(sceneRecipe, distinct, sceneRecipe))
             }
 
-        assertEquals("Repeated public declaration identities in kotlin: [${pipeline.id}]", error.message)
+        assertEquals("Repeated public declaration identities in kotlin: [${sceneRecipe.id}]", error.message)
     }
 
     @Test
@@ -104,12 +114,12 @@ class CatalogueValidatorTest {
     fun rejectsReviewedSnippetsWithNonSequentialIndicesOrUnknownArguments() {
         val gap =
             rendered.insertion.copy(
-                text = "pipeline(\${3:id})",
+                text = "sceneRecipe(\${3:id})",
                 placeholders = listOf(TemplatePlaceholder(3, "id")),
             )
         val unknown =
             rendered.insertion.copy(
-                text = "pipeline(\${1:scene})",
+                text = "sceneRecipe(\${1:scene})",
                 placeholders = listOf(TemplatePlaceholder(1, "scene")),
             )
 
@@ -119,13 +129,13 @@ class CatalogueValidatorTest {
 
     @Test
     fun validatesTrailingLambdaAndRejectsRenamedInvocation() {
-        val review = pipeline.copy(parameters = listOf(pipeline.parameters.last()))
+        val review = sceneRecipe.copy(parameters = listOf(sceneRecipe.parameters.last()))
         val entry = TemplateInputs().entries(listOf(review)).single()
         val catalogue = kotlin.copy(entries = listOf(entry))
-        assertEquals("pipeline { \${1:block} }", entry.insertion.text)
+        assertEquals("sceneRecipe { \${1:block} }", entry.insertion.text)
         validator.validate(catalogue, listOf(review))
 
-        val renamed = rendered.copy(insertion = rendered.insertion.copy(text = "privatePipeline()"))
+        val renamed = rendered.copy(insertion = rendered.insertion.copy(text = "privateSceneRecipe()"))
         assertTrue(failure(renamed).contains("does not match the invocation form"))
     }
 
@@ -162,12 +172,17 @@ class CatalogueValidatorTest {
             payload.putArray("patterns").add(incomplete)
             val catalogue = kotlin.copy(highlighting = kotlin.highlighting.copy(payload = payload))
 
-            val error = assertThrows<IllegalArgumentException> { validator.validate(catalogue, listOf(pipeline)) }
+            val error = assertThrows<IllegalArgumentException> { validator.validate(catalogue, listOf(sceneRecipe)) }
             assertEquals("The kotlin TextMate grammar cannot tokenize representative source.", error.message)
         }
     }
 
     private fun failure(entry: CompletionEntry): String =
-        assertThrows<IllegalArgumentException> { validator.validate(kotlin.copy(entries = listOf(entry)), listOf(pipeline)) }
-            .message.orEmpty()
+        assertThrows<IllegalArgumentException> {
+            validator.validate(
+                kotlin.copy(entries = listOf(entry)),
+                listOf(sceneRecipe),
+            )
+        }.message
+            .orEmpty()
 }

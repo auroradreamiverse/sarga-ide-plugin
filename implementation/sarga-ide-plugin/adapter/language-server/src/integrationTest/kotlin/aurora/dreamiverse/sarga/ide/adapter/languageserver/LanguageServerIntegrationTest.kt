@@ -60,6 +60,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunCatalogue
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunRecord
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
@@ -821,6 +824,14 @@ internal interface TestServer :
     TestRuntimeEvidenceRequests,
     ReviewedAuthoringRequests,
     NativeMediaRequests {
+    @JsonRequest("sarga/pipelines/listRuns")
+    fun listSharedPipelineRuns(target: TargetRef): CompletableFuture<WorkflowReply<SharedRunCatalogue>>
+
+    @JsonRequest("sarga/pipelines/observeRun")
+    fun observeSharedPipelineRun(
+        request: WorkflowRequest<SharedRunSelection>,
+    ): CompletableFuture<WorkflowReply<SharedRunRecord>>
+
     @JsonRequest("sarga/run/destinations")
     fun destinations(target: TargetRef): CompletableFuture<WorkflowReply<List<RunDestination>>>
 

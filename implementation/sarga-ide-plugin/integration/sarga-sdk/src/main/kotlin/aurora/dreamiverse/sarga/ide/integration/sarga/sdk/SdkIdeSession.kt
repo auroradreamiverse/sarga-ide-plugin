@@ -113,6 +113,8 @@ internal class SdkIdeSession(
     fun workspaceRequests(dialect: SourceDialect): SdkIdeRequests =
         requests(dialect, declarationsRevision()?.let { mapOf("graphRevision" to it) }.orEmpty())
 
+    fun sharedRunRequests(dialect: SourceDialect): SdkIdeRequests = requests(dialect, emptyMap())
+
     private fun targetRequests(
         target: TargetRef,
         graph: String?,

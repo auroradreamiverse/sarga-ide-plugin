@@ -51,13 +51,14 @@ internal class KotlinAuthoringReader : AutoCloseable {
             )
         }
         // The parser has validated the required names and type tokens before extraction.
+        val importPaths = file.importDirectives.mapNotNull(KtImportDirective::getImportPath)
         val imports =
-            file.importDirectives
+            importPaths
                 .asSequence()
-                .mapNotNull(KtImportDirective::getImportPath)
                 .mapNotNull { path -> path.importedName?.let { it.asString() to path.fqName.asString() } }
                 .toMap()
-        val scope = Scope(module, file.packageFqName.asString(), imports)
+        val aliases = importPaths.mapNotNull { it.alias?.asString() }.toSet()
+        val scope = Scope(module, file.packageFqName.asString(), imports, aliases)
         return file.declarations.flatMap { read(it, scope) }
     }
 
@@ -77,7 +78,8 @@ internal class KotlinAuthoringReader : AutoCloseable {
             when (declaration) {
                 is KtCallableDeclaration -> {
                     scope.symbol(qualified, name, kind, doc).copy(
-                        receiver = declaration.receiverTypeReference?.text ?: scope.receiver,
+                        receiver =
+                            declaration.receiverTypeReference?.text?.let(scope::expandReceiverAlias) ?: scope.receiver,
                         parameters = declaration.valueParameters.map { parameter(it, scope) },
                         returnType = declaration.typeReference?.text,
                     )
@@ -203,6 +205,7 @@ internal class KotlinAuthoringReader : AutoCloseable {
         val module: String,
         val namespace: String,
         val imports: Map<String, String>,
+        val aliases: Set<String>,
         val access: Access = Access.PACKAGE,
     ) {
         val receiver: String? get() = namespace.takeIf { access == Access.INSTANCE }
@@ -210,6 +213,11 @@ internal class KotlinAuthoringReader : AutoCloseable {
         fun expandImport(reference: String): String {
             val head = reference.substringBefore('.')
             return imports.getOrDefault(head, head) + reference.removePrefix(head)
+        }
+
+        fun expandReceiverAlias(reference: String): String {
+            val head = reference.takeWhile { it.isLetterOrDigit() || it == '_' }
+            return if (head in aliases) imports.getValue(head) + reference.removePrefix(head) else reference
         }
 
         fun type(qualified: String, name: String, kind: DeclarationKind, doc: String?) = PublicDeclaration(

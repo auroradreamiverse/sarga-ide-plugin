@@ -33,6 +33,12 @@ internal fun capabilityDiagnostic(
             )
     }
 
+internal fun supportsPublicPipelineRun(target: TargetModel): Boolean =
+    target.capabilities.available.containsAll(listOf("run", "run pipeline list"))
+
+internal fun reviewedPipelineRunDiagnostic(target: TargetModel): Diagnostic? =
+    capabilityDiagnostic(target, "pipeline.graph") ?: capabilityDiagnostic(target, "pipeline.start")
+
 internal fun action(
     id: String,
     label: String,

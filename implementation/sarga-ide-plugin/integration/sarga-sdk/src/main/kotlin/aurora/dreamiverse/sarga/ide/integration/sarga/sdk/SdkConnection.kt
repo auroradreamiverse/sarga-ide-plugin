@@ -135,10 +135,12 @@ class SdkConnection internal constructor(
     internal fun request(
         arguments: List<String>,
         input: ByteArray,
+        onStart: (Process) -> Unit = {},
         onRecord: ((String) -> Unit)? = null,
     ): SdkReply {
         val process = start(arguments, expectsInput = true)
         return try {
+            onStart(process)
             process.outputStream.use { it.write(input) }
             if (onRecord == null) collect(process) else collectRecords(process, onRecord)
         } finally {

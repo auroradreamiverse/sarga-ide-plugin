@@ -535,68 +535,40 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         await exact;
         await expectEvidence("Saved Unreal asset");
     });
-    await withReviews(target, [
-        { method: "sarga/pipelines/discover", input: { target, term: undefined }, grantAction: "pipeline.discover", result: page([entry]) },
-        { method: "sarga/pipelines/graph", input: graphSelection, grantAction: "pipeline.inspect", result: graph },
-        artefacts(target, [staleInput, currentInput]),
-        { method: "sarga/pipelines/run", input: { ...graphSelection, stageId: "import-beacon",
-            graphRevision: graph.revision, inputBindings: { asset: mesh } }, grantAction: "pipeline.stage", result: run },
-        { method: "sarga/artefacts/open", input: content, result: opened(content, "Saved Unreal asset") },
-    ], async () => {
-        const command = vscode.commands.executeCommand("sarga.runPipeline");
-        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
-        await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
-        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-        await chooseQuickPickItem(portFile, "Pipeline scope", "Import Beacon");
-        await chooseQuickPickItem(portFile, "Saved input for asset", mesh.format);
-        await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
-        await chooseQuickPickItem(portFile, "Open pipeline stage receipt", "import-beacon · content");
-        await command;
-        assert.ok(vscode.window.tabGroups.all.flatMap(group => group.tabs).some(tab => tab.label === entry.name));
-        await expectEvidence("Saved Unreal asset", content.identity);
-    });
-
+    const runReviewed = (creative: VsCodeCreativeViews, selection: typeof graphSelection) =>
+        new Map(creative.contextualHandlers(async () => {})).get("pipeline.run")!({
+            selection: { subject: { workflow: { pipeline: { request: selection } } } }, scope: {},
+            action: { id: "pipeline.run", label: "Run", candidates: [] },
+            candidate: { label: entry.name, target, requiresGradlePreparation: false,
+                workflow: { pipeline: selection, artefacts: [], logUris: [] } },
+        });
     const changed = { ...currentInput, metadata: { ...currentInput.metadata, workflowGraphRevision: "previous-graph" } };
     const preview = { ...graph, diagnostics: [{ code: "MISSING_UPSTREAM_RECEIPT", severity: "warning",
         message: "Export Beacon for this graph revision before importing it." }] };
-    await withReviews(target, [
-        { method: "sarga/pipelines/discover", input: { target, term: undefined }, grantAction: "pipeline.discover", result: page([entry]) },
-        { method: "sarga/pipelines/graph", input: graphSelection, grantAction: "pipeline.inspect", result: preview },
-        artefacts(target, [changed]),
-    ], async () => {
-        const command = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runPipeline")),
+    await withReviews(target, [{ ...inspectStage, result: preview }, artefacts(target, [changed])], async creative => {
+        const run = assert.rejects(runReviewed(creative, pinnedStage),
             /Run export-mesh to save a matching receipt for asset/u);
-        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
-        await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
         await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-        await chooseQuickPickItem(portFile, "Pipeline scope", "Import Beacon");
-        await command;
+        await run;
     });
 
     const authored: PipelineGraph = {
-        revision: "course-authored", resolved: false, diagnostics: [], dependencies: {},
+        pipeline, revision: pipeline.identity, resolved: false, diagnostics: [], dependencies: {},
         nodes: [{ id: "export-mesh", label: "Export Beacon", inputTypes: {}, outputTypes: { mesh: mesh.format },
             destination: "blender", parameterTypes: { collection: "text" } }],
         handoffs: [],
     };
-    const registered = { ...entry, ref: pipeline, runnable: false };
-    const query = { ...graphSelection, registration: registered };
-    const discovery = { method: "sarga/pipelines/discover", input: { target, term: undefined },
-        grantAction: "pipeline.discover", result: page([registered]) };
-    const open = { method: "sarga/pipelines/graph", input: query, grantAction: "pipeline.inspect", result: authored };
-    await withReviews(target, [discovery, open, discovery, open], async () => {
+    const browseYaml = { method: "sarga/pipelines/list", input: { target, cursor: undefined, savedYamlOnly: true }, result: page([entry]) };
+    const inspectYaml = { method: "sarga/pipelines/graph", input: { ...graphSelection, authoredPreview: true },
+        grantAction: "pipeline.inspect", result: authored };
+    await withReviews(target, [browseYaml, inspectYaml, { ...browseYaml, result: page([]) }], async () => {
         const view = vscode.commands.executeCommand("sarga.viewPipeline");
-        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
-        await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
+        await chooseQuickPickItem(portFile, "Sarga Pipelines", entry.name);
         await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
         await view;
-        await expectTab(entry.name);
+        await expectTab("Sarga Pipelines");
 
-        const unsupported = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runPipeline")), /no runnable pipeline/u);
-        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
-        await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
-        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-        await unsupported;
+        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runPipeline")), /no runnable saved YAML/u);
     });
 
     const linked: AssetView = {
@@ -651,8 +623,6 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
         await cancel;
     });
 
-    const browse = { method: "sarga/pipelines/discover", input: { target, term: undefined },
-        grantAction: "pipeline.discover", result: page([entry]) };
     const openGraph = { method: "sarga/pipelines/graph", input: graphSelection, grantAction: "pipeline.inspect", result: graph };
     const complete: PipelineRun = { states: { "export-mesh": "reused", "import-beacon": "completed" }, evidence: [content],
         diagnostics: [] };
@@ -663,50 +633,24 @@ async function verifyPipeline(target: TargetRef, portFile: string, mesh: Artefac
     const runWhole = { method: "sarga/pipelines/run",
         input: { ...graphSelection, stageId: undefined, graphRevision: graph.revision, inputBindings: {} }, grantAction: "pipeline.run" };
     await withReviews(target, [
-        browse,
-        browse,
-        browse, openGraph,
-        browse, openGraph, artefacts(target, [currentInput]),
-        browse, openGraph,
-        { ...runWhole, result: complete },
-        browse, openGraph,
-        { ...runWhole, result: undefined, snapshot: interrupted, failure: new Error(interrupted.diagnostics[0].message) },
-    ], async () => {
-        const review = async () => {
-            await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
-            await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
-            await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
-        };
-        const beforeBrowse = vscode.commands.executeCommand("sarga.runPipeline");
-        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Cancel");
-        await beforeBrowse;
-        const beforeChoice = vscode.commands.executeCommand("sarga.runPipeline");
-        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
-        await dismissQuickInput(portFile, "Sarga pipeline");
-        await beforeChoice;
-        const beforeInspect = vscode.commands.executeCommand("sarga.runPipeline");
-        await chooseDialogButton(portFile, "Read the SDK pipeline catalogue?", "Approve");
-        await chooseQuickPickItem(portFile, "Sarga pipeline", entry.name);
+        inspectStage, artefacts(target, [currentInput]),
+        openGraph, { ...runWhole, result: complete },
+        openGraph, { ...runWhole, result: undefined, snapshot: interrupted, failure: new Error(interrupted.diagnostics[0].message) },
+    ], async creative => {
+        const beforeInspect = runReviewed(creative, graphSelection);
         await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Cancel");
         await beforeInspect;
-        const withoutStage = vscode.commands.executeCommand("sarga.runPipeline");
-        await review();
-        await dismissQuickInput(portFile, "Pipeline scope");
-        await withoutStage;
-        const withoutInput = vscode.commands.executeCommand("sarga.runPipeline");
-        await review();
-        await chooseQuickPickItem(portFile, "Pipeline scope", "Import Beacon");
+        const withoutInput = runReviewed(creative, pinnedStage);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
         await dismissQuickInput(portFile, "Saved input for asset");
         await withoutInput;
-        const whole = vscode.commands.executeCommand("sarga.runPipeline");
-        await review();
-        await chooseQuickPickItem(portFile, "Pipeline scope", "Whole pipeline");
+        const whole = runReviewed(creative, graphSelection);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
         await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
         await whole;
         await expectEvidence(content.uri, "export-mesh: reused");
-        const stopped = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runPipeline")), /stopped after the export/u);
-        await review();
-        await chooseQuickPickItem(portFile, "Pipeline scope", "Whole pipeline");
+        const stopped = assert.rejects(runReviewed(creative, graphSelection), /stopped after the export/u);
+        await chooseDialogButton(portFile, "Open the selected pipeline graph?", "Approve");
         await chooseDialogButton(portFile, "Run this pipeline selection?", "Approve");
         await stopped;
         await expectEvidence(mesh.uri, "import-beacon: unexecuted", "PIPELINE_TOOL_STOPPED");
