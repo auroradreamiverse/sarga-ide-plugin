@@ -37,7 +37,7 @@ export function projectItemMenu(item: ProjectTreeItem, target?: TargetModel,
             open: true,
             source: !!(measurement || buildItem.source || buildItem.sourceType),
             build: buildAvailable,
-            run: (pipeline && !!target) || applies("run.plan"),
+            run: (pipeline && buildAvailable) || applies("run.plan"),
             debug: !pipeline && applies("debug.launch"),
             artefacts: (pipeline && !!target) || applies("receipts.list"),
         });
@@ -54,12 +54,12 @@ function ordered(enabled: Partial<Record<ProjectItemCommand, boolean>>): Project
 
 export function projectItemProblem(item: ProjectTreeItem, action: ProjectItemCommand, target?: TargetModel): string | undefined {
     const binding = item.selection.measurement?.binding;
-    if (binding && ["run", "debug"].includes(action)) {
+    if (binding && action === "debug") {
         const { query } = binding;
         const declared = posix.join(URI.parse(query.workspace.root).path, query.input);
         if (declared !== URI.parse(binding.variant).path) return "This Sarga action does not admit a measurement override.";
     }
-    if (action === "build" && item.selection.buildItem) return undefined;
+    if ((action === "build" || action === "run") && item.selection.buildItem) return undefined;
     const capability = requirements[action];
     if (!capability || !target || target.capabilities.available.includes(capability)) return undefined;
     if ((action === "build" || action === "tests") && target.capabilities.available.includes("gradle")) return undefined;

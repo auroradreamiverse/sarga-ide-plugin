@@ -28,6 +28,7 @@ export interface BuildHierarchyItem {
     readonly stages?: readonly BuildHierarchyStage[];
     readonly measurementInputs?: readonly string[];
     readonly libraryTargets?: readonly string[];
+    readonly inputProducers?: readonly string[];
 }
 
 export interface BuildHierarchyStage {
@@ -61,6 +62,7 @@ export interface BuildItemReviewQuery {
     readonly target: TargetRef;
     readonly itemId: string;
     readonly measurements: readonly BuildMeasurementBinding[];
+    readonly runScope?: { readonly pipelineId?: string; readonly stageId?: string };
 }
 
 export interface BuildItemReview {
@@ -71,4 +73,5 @@ export interface BuildItemReview {
     readonly fingerprint: string;
     readonly diagnostics: readonly Diagnostic[];
     readonly refreshScope?: string;
+    readonly placement?: { readonly pipeline: BuildHierarchyItem; readonly source: SourceSpan; readonly stage: BuildHierarchyStage };
 }

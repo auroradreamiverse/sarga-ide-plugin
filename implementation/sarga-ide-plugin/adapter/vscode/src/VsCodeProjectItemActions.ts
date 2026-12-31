@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
-import { BuildHierarchyKind } from "./BuildHierarchyProtocol";
-import type { ContextualActionCandidate } from "./ActionContextProtocol";
+import { BuildHierarchyKind, type BuildItemReview } from "./BuildHierarchyProtocol";
+import type { ContextualActionCandidate, PipelineSelection } from "./ActionContextProtocol";
 import type { ProjectItemCommand } from "./ProjectItemMenu";
 import type { NativeGameEntry } from "./ProjectTreeInventory";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
@@ -14,13 +14,13 @@ import type { VsCodeTargetDetails } from "./VsCodeTargetDetails";
 export class VsCodeProjectItemActions {
     constructor(private readonly tree: VsCodeProjectTree, private readonly contextual: VsCodeContextualActions,
         private readonly views: ReadOnlyViews, private readonly targets: VsCodeTargetDetails,
-        private readonly creative: VsCodeCreativeViews, private readonly execution: Pick<VsCodeRunDebugViews, "buildItem" | "gameBuild">) {}
+        private readonly creative: VsCodeCreativeViews, private readonly execution: Pick<VsCodeRunDebugViews, "buildItem" | "gameBuild" | "runItem">) {}
 
     async open(item: ProjectTreeItem, action: ProjectItemCommand): Promise<void> {
         const workspace = this.tree.itemWorkspace(item);
         if (!workspace) return;
         const { buildItem, gameEntry, measurement } = item.selection;
-        const target = action === "build" ? this.tree.itemBuildTarget(item) : this.tree.itemTarget(item);
+        const target = action === "build" || action === "run" ? this.tree.itemBuildTarget(item) : this.tree.itemTarget(item);
         if (action === "open") {
             if ((buildItem || item.contextValue === "sarga.storyboard") && item.command) await vscode.commands.executeCommand(item.command.command, ...item.command.arguments ?? []);
             else if (gameEntry && target) this.showGameEntry(target, gameEntry);
@@ -53,6 +53,14 @@ export class VsCodeProjectItemActions {
             await this.execution.buildItem({ target: target.ref, itemId: buildItem.id, measurements });
             return;
         }
+        if (action === "run" && buildItem) {
+            const placement = item.selection.pipelineStage;
+            const measurements = this.tree.buildMeasurements(buildItem, workspace);
+            const runScope = placement ? { pipelineId: placement.pipeline.id, stageId: placement.stage.id } : {};
+            await this.execution.runItem({ target: target.ref, itemId: buildItem.id, measurements, runScope },
+                review => this.launchAuthored(review));
+            return;
+        }
         const binding = measurement?.binding;
         if (binding && action !== "artefacts" &&
             vscode.Uri.parse(binding.variant).fsPath !== vscode.Uri.joinPath(vscode.Uri.parse(workspace.root), binding.query.input).fsPath) {
@@ -79,19 +87,41 @@ export class VsCodeProjectItemActions {
             return;
         }
         if (!buildItem) return;
-        if (buildItem.kind === BuildHierarchyKind.Pipeline && action !== "build") {
+        if (buildItem.kind === BuildHierarchyKind.Pipeline && action === "artefacts") {
             const registration = await this.tree.itemPipeline(target.ref, buildItem.selector);
             if (!registration?.ref) throw new Error("The selected pipeline has no current Sarga registration.");
             const pipeline = { request: { target: target.ref, pipeline: registration.ref, registration, inputs: [] } };
-            const actionId = action === "artefacts" ? "pipeline.results" : action === "run" ? "pipeline.run" : undefined;
-            if (actionId) await this.contextual.openSelection({ workspace, subject: { workflow: { pipeline } } }, actionId);
+            await this.contextual.openSelection({ workspace, subject: { workflow: { pipeline } } }, "pipeline.results");
             return;
         }
         const source = await this.tree.itemSource(item, false);
         const resource = source.uri;
-        const actionId = action === "artefacts" ? "results.source" : action === "run" ? "source.run-declared-operation" : "source.debug-entry";
+        const actionId = action === "artefacts" ? "results.source" : "source.debug-entry";
         await this.contextual.openSelection({ workspace, subject: { resource } }, actionId,
             action === "artefacts" ? undefined : candidate => candidate.sourceEntry?.selector === buildItem.selector);
+    }
+
+    private async launchAuthored(review: BuildItemReview): Promise<void> {
+        const { item, source, placement, query: { target } } = review;
+        const workspace = target.workspace;
+        if (placement || item.kind === BuildHierarchyKind.Pipeline) {
+            const selector = placement?.pipeline.selector ?? item.selector;
+            const registration = await this.tree.itemPipeline(target, selector);
+            const origin = placement?.source ?? source;
+            if (!registration?.ref || registration.ref.identity !== origin.contentDigest || registration.ref.uri !== origin.uri) {
+                throw new Error("The authored pipeline changed. Review it again.");
+            }
+            const request: PipelineSelection = { target, pipeline: registration.ref, registration, inputs: [], stageId: placement?.stage.id };
+            const graph = placement && await this.creative.pipelineGraph(request);
+            const stageId = request.stageId;
+            const selected = { ...request, graphRevision: graph?.revision };
+            await this.contextual.openSelection({ workspace, subject: { workflow: { pipeline: { request: selected, graph } } } },
+                stageId ? "pipeline.run-stage" : "pipeline.run");
+            return;
+        }
+        await this.contextual.openSelection({ workspace, subject: { resource: source.uri } },
+            "source.run-declared-operation", candidate => candidate.sourceEntry?.selector === item.selector &&
+                candidate.sourceEntry.declaration.uri === source.uri);
     }
 
     private showGameEntry(target: TargetModel, entry: NativeGameEntry): void {

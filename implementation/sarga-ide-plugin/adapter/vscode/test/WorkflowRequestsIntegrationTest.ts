@@ -15,6 +15,7 @@ import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, Wor
 import type { ActionContextResult, ActionContextSelection, ActionSource, PreparedActionContext, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
 import type { PresentationWorkspaceSnapshot } from "../src/CreativeProtocol";
 import type { BuildHierarchy, BuildItemReview, BuildItemReviewQuery } from "../src/BuildHierarchyProtocol";
+import type { BuildMeasurementSet } from "../src/BuildMeasurementProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
 import type { ActionGrant, BuildAction, BuildOutput, BuildRequest, Diagnostic, ProjectSnapshot, ScaffoldProjectCatalogue, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
@@ -377,6 +378,35 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
             assert.equal(authored.uri, pathToFileURL(bandSource).href);
             assert.ok(bandCode.slice(authored.range.start, authored.range.end).includes("RingBand"));
         }
+        if (installedSdk) {
+            const owner = snapshot.targets.find(target => target.ref.module === ":ring:components:band");
+            const pipeline = graph.items.find(item => item.selector === ":lotus-m1-ring");
+            assert.ok(owner && pipeline);
+            const declaredInput = bandInput("ring-band");
+            const measured = await requestWorkflow<BuildMeasurementSet>(connection, "sarga/project/measurements",
+                { workspace: snapshot.workspace, itemSelector: ":band", input: declaredInput }, ignoreDiagnostics);
+            const alternate = measured.variants.find(variant => variant.label === "alternate-band")?.binding;
+            assert.ok(alternate);
+            const runReview: BuildItemReviewQuery = {
+                target: owner.ref, itemId: "operation::band", measurements: [alternate],
+                runScope: { pipelineId: pipeline.id, stageId: "band" },
+            };
+            const review = await requestWorkflow<BuildItemReview>(connection, "sarga/run/reviewItem", runReview, ignoreDiagnostics);
+            assert.equal(review.placement?.stage.id, "band");
+            assert.equal(review.placement?.pipeline.selector, ":lotus-m1-ring");
+            assert.match(review.placement?.source.contentDigest ?? "", /^[a-f0-9]{64}$/u);
+            assert.deepEqual(review.measurements, [alternate]);
+            assert.equal(review.diagnostics[0]?.code, "build.measurement-override-unavailable");
+            await assert.rejects(requestWorkflow(connection, "sarga/run/reviewItem", {
+                ...runReview, runScope: { pipelineId: pipeline.id, stageId: "assembly" },
+            }, ignoreDiagnostics), /no longer uses this producer/u);
+            await assert.rejects(operation("sarga/build/start", {
+                target: owner.ref, action: "compile", variant: owner.ref.target, role: "client", platform: "jvm", architecture: "any",
+                itemReview: review,
+                grant: { workspace: snapshot.workspace, action: "compile", trusted: true, selectionFingerprint: review.fingerprint,
+                    confirmation: "The Run review cannot authorize compilation." },
+            }), /build\.item-stale/u);
+        }
         const row = (label: string) => `Array.from(document.querySelectorAll(".tree-row"))
             .find(item => item.querySelector(".summary")?.textContent === ${JSON.stringify(label)})`;
         const expand = async (label: string) => {
@@ -443,6 +473,19 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
             })()`);
             assert.equal(view.evaluate('document.querySelector("#cache").value'), "cold");
             assert.match(String(view.evaluate('document.body.textContent')), /Refresh project.*Lotus%20Ring%20Hierarchy/u);
+            await editor.commands.executeCommand("sarga.projectItem.run", menu);
+            const run = await until(() => webviewTabs().find(panel => panel.label === "Sarga Run" &&
+                panel.evaluate('document.querySelector("h1")?.textContent === "Run"')), "scoped Run review");
+            assert.match(String(run.evaluate('document.body.textContent')), /lotus-m1-ring › band/u);
+            assert.match(String(run.evaluate('document.querySelector("label small").textContent')), /alternate-band/u);
+            assert.equal(run.evaluate('document.querySelector("button[data-action=run]").disabled'), true);
+            run.evaluate(`(() => {
+                const variants = document.querySelector("select[data-input]");
+                variants.selectedIndex = 0;
+                variants.dispatchEvent(new Event("change", { bubbles: true }));
+            })()`);
+            await until(() => run.evaluate('!document.querySelector("button[data-action=run]").disabled') ? true : undefined,
+                "the declared measurement becomes runnable again");
         }
     } finally {
         await plugin.deactivate();

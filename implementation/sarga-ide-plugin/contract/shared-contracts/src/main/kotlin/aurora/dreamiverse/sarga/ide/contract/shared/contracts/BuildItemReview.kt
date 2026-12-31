@@ -5,11 +5,39 @@ package aurora.dreamiverse.sarga.ide.contract.shared.contracts
  * @property target Current SDK target in the selected workspace.
  * @property itemId Exact registered producer.
  * @property measurements Explicit selections that override declared defaults.
+ * @property runScope Present when reviewing execution rather than a compile-only build.
  */
 data class BuildItemReviewQuery(
     val target: TargetRef,
     val itemId: String,
     val measurements: List<BuildMeasurementBinding> = emptyList(),
+    val runScope: RunItemScope? = null,
+)
+
+/**
+ * Optionally anchors a Run to a specific stage of a registered pipeline.
+ * @property pipelineId Identity of the enclosing pipeline in the current hierarchy.
+ * @property stageId Exact stage identity published by that pipeline.
+ */
+data class RunItemScope(
+    val pipelineId: String? = null,
+    val stageId: String? = null,
+) {
+    init {
+        require((pipelineId == null) == (stageId == null))
+    }
+}
+
+/**
+ * Exact saved source and placement carried by a stage Run.
+ * @property pipeline Registered pipeline that owns the stage.
+ * @property source Current authored pipeline source and digest.
+ * @property stage Reviewed stage with its declared predecessors.
+ */
+data class RunItemPlacement(
+    val pipeline: BuildHierarchyItem,
+    val source: SourceSpan,
+    val stage: BuildHierarchyStage,
 )
 
 /**
@@ -21,6 +49,7 @@ data class BuildItemReviewQuery(
  * @property fingerprint Identity used to authorize this selection.
  * @property diagnostics Prerequisites preventing execution.
  * @property refreshScope Project cache scope admitted by the installed public compiler, when available.
+ * @property placement Exact pipeline and stage for a step Run.
  */
 data class BuildItemReview(
     val query: BuildItemReviewQuery,
@@ -30,6 +59,7 @@ data class BuildItemReview(
     val fingerprint: String,
     val diagnostics: List<Diagnostic> = emptyList(),
     val refreshScope: Uri? = null,
+    val placement: RunItemPlacement? = null,
 )
 
 /** Supplies the current review for a registered producer. */

@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type { ActionContextResult, ContextualActionCandidate, SourceSpan } from "./ActionContextProtocol";
 import type { ContextualActionHandler, ContextualActionInvocation } from "./VsCodeContextualActions";
+import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
+import { showAuthoredRunReview } from "./VsCodeAuthoredRunView";
 import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import type { ArtefactView } from "./CreativeProtocol";
@@ -306,6 +308,13 @@ export class VsCodeRunDebugViews {
             if (diagnostics.some(issue => issue.severity === "error")) throw new Error(diagnosticMessage(diagnostics));
             return this.executeBuild(request, false, observe);
         }, this.buildResults);
+    }
+
+    async runItem(query: BuildItemReviewQuery, invoke: (review: BuildItemReview) => Promise<void>): Promise<void> {
+        return showAuthoredRunReview(this.views, query,
+            selected => this.requests.read<BuildItemReview>("sarga/run/reviewItem", selected),
+            binding => this.requests.read<BuildMeasurementSet>("sarga/project/measurements", binding.query),
+            invoke);
     }
 
     async gameBuild(target: TargetRef, label: string, entry?: string): Promise<void> {

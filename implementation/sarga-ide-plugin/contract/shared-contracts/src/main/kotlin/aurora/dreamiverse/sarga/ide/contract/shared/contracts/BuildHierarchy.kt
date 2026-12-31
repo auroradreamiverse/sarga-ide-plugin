@@ -24,6 +24,7 @@ data class BuildHierarchy(
  * @property stages Authored step placements when this is a pipeline.
  * @property measurementInputs Workspace-relative measurement files declared by the operation.
  * @property libraryTargets Project targets declared as pipeline libraries.
+ * @property inputProducers Producers referenced directly by this operation's inputs.
  */
 data class BuildHierarchyItem(
     val id: String,
@@ -38,6 +39,7 @@ data class BuildHierarchyItem(
     val stages: List<BuildHierarchyStage> = emptyList(),
     val measurementInputs: List<String> = emptyList(),
     val libraryTargets: List<String> = emptyList(),
+    val inputProducers: List<String> = emptyList(),
 )
 
 /**

@@ -218,6 +218,10 @@ export class VsCodeCreativeViews {
         await this.presentResults("Sarga project results", receipts, open, diagnostics);
     }
 
+    pipelineGraph(selection: PipelineSelection): Promise<PipelineGraph> {
+        return this.requests.read<PipelineGraph>("sarga/pipelines/graph", selection);
+    }
+
     private async pipelineResults(selection: PipelineSelection | undefined, open: (ref: ArtefactRef) => Promise<void>): Promise<void> {
         if (!selection?.registration) throw new Error("Select an exact registered Sarga pipeline.");
         const { target, stageId, graphRevision, registration } = selection;
@@ -488,7 +492,7 @@ export class VsCodeCreativeViews {
             "Open the selected pipeline graph?", `${entry.id}\n${request.pipeline.identity}`);
         if (!inspect) return;
         const selection = { ...request, grant: inspect };
-        const graph = await this.requests.read<PipelineGraph>("sarga/pipelines/graph", selection);
+        const graph = await this.pipelineGraph(selection);
         const selectedStage = request.stageId ? graph.nodes.find(node => node.id === request.stageId) : undefined;
         if (request.authoredPreview && (graph.revision !== request.pipeline.identity || !isDeepStrictEqual(graph.pipeline, request.pipeline))) {
             throw new Error("The saved pipeline source changed. Select it again.");

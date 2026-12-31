@@ -171,6 +171,18 @@ internal class SargaWorkflowRequests(
             }
         }
 
+    @JsonRequest("run/reviewItem")
+    fun reviewRunItem(request: BuildItemReviewQuery) =
+        operations.read {
+            target(request.target) {
+                if (request.runScope == null) {
+                    workspaceFailure("run.item-selection", "Select an authored Run scope.")
+                } else {
+                    clients.project.buildItemReview.review(request)
+                }
+            }
+        }
+
     @JsonRequest("run/destinations")
     fun destinations(request: TargetRef) = operations.read { target(request) { clients.execution.destinations(request) } }
 
@@ -510,7 +522,8 @@ internal class SargaWorkflowRequests(
                 current
             }
 
-            review.query.target != request.target || request.action != "compile" || request.declaredAction != null ||
+            review.query.target != request.target || review.query.runScope != null ||
+                request.action != "compile" || request.declaredAction != null ||
                 (current as? Result.Success)?.value != review -> {
                 workspaceFailure(
                     "build.item-stale",

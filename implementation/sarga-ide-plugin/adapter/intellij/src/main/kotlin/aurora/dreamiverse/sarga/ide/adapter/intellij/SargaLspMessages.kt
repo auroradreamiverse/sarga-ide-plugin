@@ -150,6 +150,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/build/reviewItem")
     fun reviewBuildItem(query: BuildItemReviewQuery): CompletableFuture<SargaReply<BuildItemReview>>
 
+    @JsonRequest("sarga/run/reviewItem")
+    fun reviewRunItem(query: BuildItemReviewQuery): CompletableFuture<SargaReply<BuildItemReview>>
+
     @JsonRequest("sarga/build/validate")
     fun validateBuild(request: BuildRequest): CompletableFuture<SargaReply<List<Diagnostic>>>
 

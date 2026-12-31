@@ -2,11 +2,14 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementBinding
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunItemScope
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -115,7 +118,7 @@ private object SidebarEligibility {
     ): String? {
         val binding = node.measurement?.binding
         val override = binding != null && !isDeclaredMeasurement(binding)
-        if (override && action in setOf(SidebarAction.RUN, SidebarAction.DEBUG)) {
+        if (override && action == SidebarAction.DEBUG) {
             return "This Sarga action does not admit a measurement override."
         }
         val authoredBuild = action == SidebarAction.BUILD && node.hierarchy != null
@@ -180,7 +183,7 @@ private object SidebarEligibility {
     ): List<SidebarAction> {
         val item = node.hierarchy?.item
         val pipeline = item?.kind == BuildHierarchyKind.PIPELINE
-        val scopedPipeline = pipeline && target != null
+        val scopedPipeline = pipeline && itemBuildTarget(node, target) != null
         val source = node.measurement != null || item?.source != null || item?.sourceType != null
         val build = itemBuildTarget(node, target) != null
         return listOfNotNull(
@@ -227,7 +230,14 @@ private class IntellijSidebarActions(
             adapter.snapshots().any { it.workspace == node.project.workspace },
         ) { "Select the current Sarga project." }
         val owner = itemTarget(node)
-        val target = if (action == SidebarAction.BUILD) itemBuildTarget(node, owner) else owner
+        val target =
+            if (action in
+                setOf(SidebarAction.BUILD, SidebarAction.RUN)
+            ) {
+                itemBuildTarget(node, owner)
+            } else {
+                owner
+            }
         val entry = node.entry?.selection as? IntellijInventorySelection.GameEntry
         if (action == SidebarAction.TESTS) {
             val test = node.entry?.selection as? IntellijInventorySelection.Test
@@ -411,6 +421,12 @@ private class IntellijSidebarActions(
             val hierarchy = checkNotNull(node.hierarchy) { "Select a current registered build item." }
             val bindings = hierarchy.item.measurementInputs.mapNotNull { hierarchy.measurement(workspace, it).binding }
             IntellijBuildItemFlow(project).open(BuildItemReviewQuery(target.ref, hierarchy.item.id, bindings))
+        } else if (action == SidebarAction.RUN && buildItem != null) {
+            val hierarchy = checkNotNull(node.hierarchy)
+            val bindings = buildItem.measurementInputs.mapNotNull { hierarchy.measurement(workspace, it).binding }
+            val scope = if (stage == null) RunItemScope() else RunItemScope(stage.pipeline.id, stage.stage.id)
+            val query = BuildItemReviewQuery(target.ref, buildItem.id, bindings, scope)
+            openAuthoredRunReview(project, query) { review -> launchAuthored(node, review) }
         } else if (buildItem?.kind == BuildHierarchyKind.PIPELINE) {
             pipeline(node, target, buildItem.selector, action)
         } else {
@@ -419,13 +435,6 @@ private class IntellijSidebarActions(
             when (action) {
                 SidebarAction.ARTEFACTS -> {
                     menu.invoke(anchor, "results.source")
-                }
-
-                SidebarAction.RUN -> {
-                    menu.invoke(anchor, "source.run-declared-operation") {
-                        it.sourceEntry?.selector ==
-                            buildItem?.selector
-                    }
                 }
 
                 SidebarAction.DEBUG -> {
@@ -437,6 +446,57 @@ private class IntellijSidebarActions(
 
                 else -> {
                     return
+                }
+            }
+        }
+    }
+
+    private suspend fun launchAuthored(
+        node: IntellijInventoryNode,
+        review: BuildItemReview,
+    ) {
+        val target = review.query.target
+        val placement = review.placement
+        val pipeline = placement?.pipeline ?: review.item.takeIf { it.kind == BuildHierarchyKind.PIPELINE }
+        val subject =
+            if (pipeline == null) {
+                IntellijActionSubject(resource = review.source.uri)
+            } else {
+                val registration = checkNotNull(IntellijProjectInventory(requests).pipeline(target, pipeline.selector))
+                val ref = checkNotNull(registration.ref)
+                val origin = placement?.source ?: review.source
+                check(ref.identity == origin.contentDigest && ref.uri == origin.uri) {
+                    "The authored pipeline changed. Review it again."
+                }
+                val request = PipelineRequest(target, ref, placement?.stage?.id, emptyList(), null, null, registration)
+                val graph =
+                    if (placement ==
+                        null
+                    ) {
+                        null
+                    } else {
+                        requests.query<PipelineGraph>(request, SargaWorkflowServer::pipelineGraph)
+                    }
+                val current = request.copy(graphRevision = graph?.revision)
+                val workflow = IntellijWorkflowSelection(pipeline = IntellijPipelineSelection(current, graph))
+                IntellijActionSubject(workflow = workflow)
+            }
+        val anchor = IntellijActionAnchor(null, node, target.workspace, sidebarSubject = subject)
+        val menu = project.service<IntellijMenuContext>()
+        when {
+            placement != null -> {
+                menu.invoke(anchor, "pipeline.run-stage")
+            }
+
+            pipeline != null -> {
+                menu.invoke(anchor, "pipeline.run")
+            }
+
+            else -> {
+                menu.invoke(anchor, "source.run-declared-operation") {
+                    val entry = it.sourceEntry
+                    entry != null && entry.selector == review.item.selector &&
+                        entry.declaration.uri == review.source.uri
                 }
             }
         }

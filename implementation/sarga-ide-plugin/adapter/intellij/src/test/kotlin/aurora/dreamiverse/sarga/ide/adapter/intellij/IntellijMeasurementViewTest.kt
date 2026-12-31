@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunItemScope
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -55,23 +56,12 @@ internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
             assertEquals("19.5", values.getValueAt(0, 1))
             assertEquals(alternate.toUri(), selection.binding?.variant)
             assertEquals(input, selection.binding?.query?.input)
-            val source =
-                interact {
-                    requests.read {
-                        it.buildItemSource(
-                            BuildItemSourceQuery(
-                                snapshot.workspace,
-                                measurement = selection.query,
-                                variant = alternate.toUri(),
-                            ),
-                        )
-                    }
-                }
-            assertEquals(alternate.toUri(), source.uri)
-            interact { project.service<IntellijSourceActions>().revealAuthoredSource(alternate, source) }
-            assertEquals(alternate, editor.selectedFiles.single().toNioPath())
-            val target = snapshot.targets.single { it.ref.module == ":band" }.ref
-            assertBuildReview(editor, target, checkNotNull(selection.binding))
+            assertMeasurementSource(editor, selection, alternate)
+            assertReviews(
+                editor,
+                snapshot.targets.single { it.ref.module == ":band" }.ref,
+                checkNotNull(selection.binding),
+            )
         } finally {
             editor.openFiles
                 .filterIsInstance<SargaEditorFile>()
@@ -81,6 +71,37 @@ internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
             UIUtil.dispatchAllInvocationEvents()
             root.toFile().deleteRecursively()
         }
+    }
+
+    private fun assertMeasurementSource(
+        editor: FileEditorManager,
+        selection: IntellijMeasurementSelection,
+        alternate: Path,
+    ) {
+        val source =
+            interact {
+                requests.read {
+                    it.buildItemSource(
+                        BuildItemSourceQuery(
+                            selection.query.workspace,
+                            measurement = selection.query,
+                            variant = alternate.toUri(),
+                        ),
+                    )
+                }
+            }
+        assertEquals(alternate.toUri(), source.uri)
+        interact { project.service<IntellijSourceActions>().revealAuthoredSource(alternate, source) }
+        assertEquals(alternate, editor.selectedFiles.single().toNioPath())
+    }
+
+    private fun assertReviews(
+        editor: FileEditorManager,
+        target: TargetRef,
+        binding: BuildMeasurementBinding,
+    ) {
+        assertBuildReview(editor, target, binding)
+        assertRunReview(editor, target, binding)
     }
 
     private fun assertBuildReview(
@@ -101,6 +122,33 @@ internal class IntellijMeasurementViewTest : IntellijSdkPlatformTestCase() {
         assertTrue(details.text.contains(cacheSummary(target.workspace.root)))
         val build = UIUtil.findComponentsOfType(review.view, JButton::class.java).single { it.text == "Build" }
         assertFalse(build.isEnabled)
+    }
+
+    private fun assertRunReview(
+        editor: FileEditorManager,
+        target: TargetRef,
+        binding: BuildMeasurementBinding,
+    ) {
+        interact {
+            openAuthoredRunReview(
+                project,
+                BuildItemReviewQuery(target, "operation::band", listOf(binding), RunItemScope()),
+            ) {
+                error("This test exercises review without launching the native operation.")
+            }
+        }
+        val review = editor.selectedFiles.filterIsInstance<SargaEditorFile>().single { it.name == "Sarga Run" }
+        val text = checkNotNull(UIUtil.findComponentOfType(review.view, JBTextArea::class.java))
+        assertTrue(text.text.contains("does not admit a measurement override"))
+        val run = UIUtil.findComponentsOfType(review.view, JButton::class.java).single { it.text == "Run" }
+        assertFalse(run.isEnabled)
+        checkNotNull(UIUtil.findComponentOfType(review.view, ComboBox::class.java)).selectedIndex = 0
+        interact {
+            withTimeout(12_000) {
+                while (!withContext(Dispatchers.EDT) { run.isEnabled }) delay(25)
+            }
+        }
+        assertFalse(text.text.contains("does not admit a measurement override"))
     }
 
     private fun measurementView(editor: FileEditorManager): IntellijMeasurementView? =

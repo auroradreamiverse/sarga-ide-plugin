@@ -60,6 +60,7 @@ internal class BuildRoute {
 
     private fun itemMatches(request: BuildRequest): Boolean =
         request.itemReview?.query?.target == request.target &&
+            request.itemReview?.query?.runScope == null &&
             request.action == "compile" && request.declaredAction == null
 
     private fun approved(request: BuildRequest): Boolean {

@@ -55,6 +55,7 @@ internal class SdkBuildHierarchy(
             val bindingIds = item.references.mapNotNull { operations[referenceSelector(it)]?.id }
             item.uses += bindingIds.filterNot { it == item.id }
         }
+        val directProducers = operations.values.associate { it.id to it.uses.toList() }
         val buildTargets = operations.values.groupBy(Item::targetId)
         for (item in pipelines.values) connect(item, pipelines, operations, buildTargets)
         val games = targets.filter { it.gameTarget != null }.map { game(it, operations.values) }
@@ -79,6 +80,7 @@ internal class SdkBuildHierarchy(
                     item.placements,
                     item.measurementInputs,
                     if (item.kind == BuildHierarchyKind.PIPELINE) item.references else emptyList(),
+                    directProducers[item.id].orEmpty(),
                 )
             }
         return BuildHierarchy(rows, diagnostics)
@@ -145,6 +147,7 @@ internal class SdkBuildHierarchy(
             kind = BuildHierarchyKind.PIPELINE,
             source = file?.toUri(),
             outputs = graph?.exports.orEmpty().map { it.id },
+            measurementInputs = pipelineMeasurementInputs(row),
             references = row.path("libraries").map(::publishedRunSelector),
             steps = steps,
             dependencies = graph?.dependencies.orEmpty(),

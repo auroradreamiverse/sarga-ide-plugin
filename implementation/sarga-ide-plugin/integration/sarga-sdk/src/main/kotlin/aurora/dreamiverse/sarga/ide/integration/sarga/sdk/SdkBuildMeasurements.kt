@@ -32,13 +32,19 @@ internal class SdkBuildMeasurements {
         try {
             val root = Path.of(query.workspace.root).toRealPath()
             val project = requireNotNull(SdkPublishedProject.open(root)) { "No published Sarga project is available." }
-            val operations = project.runDeclarations()?.path("operations").orEmpty()
+            val declarations = project.runDeclarations()
             val operation =
-                operations.singleOrNull {
-                    publishedRunSelector(it.required("declaration").required("task")) ==
-                        query.itemSelector
+                declarations?.path("operations").orEmpty().singleOrNull {
+                    publishedRunSelector(it.required("declaration").required("task")) == query.itemSelector
                 }
-            require(operation != null && query.input in declaredMeasurementInputs(operation)) {
+            val pipeline =
+                declarations?.path("pipelines").orEmpty().singleOrNull {
+                    publishedRunSelector(it.required("id")) == query.itemSelector
+                }
+            require(
+                query.input in operation?.let(::declaredMeasurementInputs).orEmpty() ||
+                    query.input in pipeline?.let(::pipelineMeasurementInputs).orEmpty(),
+            ) {
                 "The selected build item no longer declares this measurement input."
             }
             val input = root.resolve(query.input).normalize()
@@ -131,14 +137,18 @@ internal class SdkBuildMeasurements {
 }
 
 internal fun declaredMeasurementInputs(operation: JsonNode): List<String> =
-    operation.path("planInputs").mapNotNull { input ->
-        input.textValue()?.takeIf { path ->
-            val segments = path.split('/')
-            val position = segments.indexOf("measurement-sets")
-            position >= 0 && segments.size == position + MEASUREMENT_PATH_FIELDS &&
-                path.substringAfterLast('.') in MEASUREMENT_FORMATS &&
-                !path.startsWith('/') && segments.none { it in setOf("", ".", "..") }
-        }
+    operation.path("planInputs").mapNotNull { input -> declaredMeasurementPath(input.textValue()) }
+
+internal fun pipelineMeasurementInputs(pipeline: JsonNode): List<String> =
+    pipeline.path("inputs").mapNotNull { input -> declaredMeasurementPath(input.path("path").textValue()) }
+
+private fun declaredMeasurementPath(value: String?): String? =
+    value?.takeIf { path ->
+        val segments = path.split('/')
+        val position = segments.indexOf("measurement-sets")
+        position >= 0 && segments.size == position + MEASUREMENT_PATH_FIELDS &&
+            path.substringAfterLast('.') in MEASUREMENT_FORMATS &&
+            !path.startsWith('/') && segments.none { it in setOf("", ".", "..") }
     }
 
 private fun JsonNode?.orEmpty(): Iterable<JsonNode> = this ?: emptyList()

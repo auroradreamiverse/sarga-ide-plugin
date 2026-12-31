@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyItem
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
@@ -9,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementBi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunItemPlacement
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import java.io.IOException
@@ -33,24 +35,27 @@ internal class SdkBuildItemReview(
             require(owns(project, query, exact)) { "The selected target does not own this build item." }
             val location = source(BuildItemSourceQuery(project.workspace, exact.id)).valueForReview()
             requireNotNull(location.contentDigest) { "The SDK did not return an exact authored source revision." }
-            val bindings = measurements(query, exact)
+            val placement = runPlacement(hierarchy, query, exact)
+            val declarations = measurementDeclarations(hierarchy, query, exact, placement)
+            val bindings = measurements(query, declarations)
+            val operation = if (query.runScope == null) "compiler" else "Run operation"
             val diagnostics =
                 bindings
                     .filter { Path.of(it.variant) != Path.of(project.workspace.root).resolve(it.query.input) }
                     .map { binding ->
                         sdkDiagnostic(
                             "build.measurement-override-unavailable",
-                            "The installed Sarga compiler does not admit a measurement override " +
+                            "The installed Sarga $operation does not admit a measurement override " +
                                 "for ${binding.query.input}.",
                         )
                     }
             val pin =
                 HexFormat.of().formatHex(
                     MessageDigest.getInstance("SHA-256").digest(
-                        sdkIdeJson.writeValueAsBytes(listOf(query, exact, location, bindings)),
+                        sdkIdeJson.writeValueAsBytes(listOf(query, exact, location, bindings, placement)),
                     ),
                 )
-            Result.success(BuildItemReview(query, exact, location, bindings, pin, diagnostics, refreshScope))
+            Result.success(BuildItemReview(query, exact, location, bindings, pin, diagnostics, refreshScope, placement))
         } catch (failure: IOException) {
             sdkFailure("build.item-review", failure)
         } catch (failure: IllegalStateException) {
@@ -78,27 +83,83 @@ internal class SdkBuildItemReview(
         }
     }
 
-    private fun measurements(
+    private fun runPlacement(
+        graph: BuildHierarchy,
         query: BuildItemReviewQuery,
         item: BuildHierarchyItem,
-    ): List<BuildMeasurementBinding> {
-        val requested = query.measurements.associateBy { it.query.input }
-        require(requested.size == query.measurements.size && requested.keys.all { it in item.measurementInputs }) {
-            "The reviewed measurement does not belong to this build item."
+    ): RunItemPlacement? {
+        val pipelineId = query.runScope?.pipelineId
+        val stageId = query.runScope?.stageId
+        require((pipelineId == null) == (stageId == null)) { "Select an exact pipeline and stage together." }
+        if (pipelineId == null) return null
+        val pipeline = graph.items.singleOrNull { it.id == pipelineId && it.kind == BuildHierarchyKind.PIPELINE }
+        requireNotNull(pipeline) { "Select a current registered pipeline." }
+        val step = pipeline.stages.singleOrNull { it.id == stageId && it.itemId == item.id }
+        requireNotNull(step) { "The selected pipeline stage no longer uses this producer." }
+        val location = source(BuildItemSourceQuery(query.target.workspace, pipelineId)).valueForReview()
+        requireNotNull(location.contentDigest) { "The pipeline did not resolve to a saved source revision." }
+        return RunItemPlacement(pipeline, location, step)
+    }
+
+    private fun measurementDeclarations(
+        graph: BuildHierarchy,
+        query: BuildItemReviewQuery,
+        item: BuildHierarchyItem,
+        placement: RunItemPlacement?,
+    ): List<BuildMeasurementQuery> {
+        val byId = graph.items.associateBy(BuildHierarchyItem::id)
+        val seen = linkedSetOf<BuildHierarchyItem>()
+
+        fun collect(producer: BuildHierarchyItem) {
+            if (seen.add(producer) && query.runScope != null) {
+                val owners = producer.inputProducers + producer.stages.map { it.itemId }
+                owners.mapNotNull(byId::get).forEach(::collect)
+            }
         }
-        return item.measurementInputs.map { input ->
-            val request = BuildMeasurementQuery(query.target.workspace, item.selector, input)
-            val variants = SdkBuildMeasurements().read(request).valueForReview().variants
+        collect(item)
+        if (placement != null) {
+            val stages = placement.pipeline.stages.associateBy { it.id }
+            val dependencies = mutableSetOf<String>()
+
+            fun upstream(id: String) {
+                if (dependencies.add(id)) {
+                    val dependency = stages[id]
+                    dependency?.let { byId[it.itemId] }?.let(::collect)
+                    dependency?.dependencies?.forEach(::upstream)
+                }
+            }
+            placement.stage.dependencies.forEach(::upstream)
+        }
+        return seen
+            .flatMap { producer ->
+                producer.measurementInputs.map { input ->
+                    BuildMeasurementQuery(query.target.workspace, producer.selector, input)
+                }
+            }.distinct()
+    }
+
+    private fun measurements(
+        query: BuildItemReviewQuery,
+        inputs: List<BuildMeasurementQuery>,
+    ): List<BuildMeasurementBinding> {
+        val requested = query.measurements.associateBy(BuildMeasurementBinding::query)
+        require(requested.size == query.measurements.size && requested.keys.all { it in inputs }) {
+            "The reviewed measurement does not belong to this selection."
+        }
+        return inputs.map { input ->
+            val variants = SdkBuildMeasurements().read(input).valueForReview().variants
             val choice = requested[input]
             val binding =
-                if (choice == null) {
+                if (choice ==
+                    null
+                ) {
                     variants.firstOrNull()?.binding
                 } else {
                     variants.singleOrNull { it.binding == choice }?.binding
                 }
-            requireNotNull(binding) {
-                "The selected measurement revision changed. Review the current measurement file."
-            }
+            requireNotNull(
+                binding,
+            ) { "The selected measurement revision changed. Review the current measurement file." }
         }
     }
 
