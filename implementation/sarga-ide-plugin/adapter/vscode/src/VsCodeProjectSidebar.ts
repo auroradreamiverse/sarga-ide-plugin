@@ -147,6 +147,7 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
                 tooltip: typeof item.tooltip === "string" ? item.tooltip : undefined,
                 icon: item.iconPath instanceof vscode.ThemeIcon ? item.iconPath.id : undefined,
                 expandable: item.collapsibleState !== vscode.TreeItemCollapsibleState.None,
+                paged: item.kind === "next",
                 expanded: item.collapsibleState === vscode.TreeItemCollapsibleState.Expanded,
                 openable: !!item.command,
                 actionable: actionable(item),

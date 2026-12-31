@@ -52,7 +52,9 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
     function clearRows(group: HTMLUListElement): void {
         if (group.contains(document.activeElement)) restoreFocus = focused;
         for (const [id, branch] of branches) {
-            if (group.contains(branch.row)) branches.delete(id);
+            if (!group.contains(branch.row)) continue;
+            if (branch.row.dataset.paged === "true") expanded.delete(id);
+            branches.delete(id);
         }
         group.replaceChildren();
     }
@@ -90,6 +92,7 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             row.className = "tree-row";
             row.dataset.id = model.id;
             row.dataset.openable = String(model.openable);
+            if (model.paged) row.dataset.paged = "true";
             row.style.setProperty("--depth", String(depth));
             row.title = model.tooltip ?? model.label;
             row.setAttribute("role", "treeitem");

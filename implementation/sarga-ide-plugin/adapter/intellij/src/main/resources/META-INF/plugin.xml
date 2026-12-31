@@ -37,14 +37,12 @@
             <action id="Sarga.NewProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaProject" text="New Sarga Project"/>
             <action id="Sarga.NewModule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaModule" text="New Sarga Module"/>
             <action id="Sarga.NewSubmodule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaSubmodule" text="New Sarga Submodule"/>
-            <action id="Sarga.ImportProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.ImportSargaProject" text="Import Sarga Project"/>
             <action id="Sarga.SelectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SelectSargaTarget" text="Select Sarga Target"/>
             <action id="Sarga.InspectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.InspectSargaTarget" text="Inspect Target"/>
         </group>
         <group id="Sarga.Workflows" text="Sarga Workflows" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
             <group id="Sarga.Workflows.Project" text="Project" popup="true">
-                <action id="Sarga.Refresh" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Refresh Sarga Project from Gradle"/>
             </group>
             <group id="Sarga.Workflows.Execution" text="Build, Run and Test" popup="true">
                 <action id="Sarga.Build" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Build Sarga Target"/>

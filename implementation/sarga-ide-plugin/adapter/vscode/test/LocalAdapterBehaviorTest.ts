@@ -1525,6 +1525,7 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
     const declaredModules = { ":": course.workspace.root, ":props": pathToFileURL(join(directory, "props")).href };
     const snapshot = { ...project(course), declaredModules, active: course };
     const changes = new Emitter<ProjectChange>();
+    const inventoryChanges = new Emitter<WorkspaceInventoryChange>();
     let response: "page" | "changed" | "repeated" | "error" | "wait" = "page";
     let unblock!: () => void;
     const reading = new Promise<void>(resolve => { unblock = resolve; });
@@ -1552,7 +1553,7 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
             } as T;
         },
     }, () => [], uri => URI.parse(uri).path);
-    const tree = new VsCodeProjectTree({ onProjectChanged: changes.event }, inventory, {
+    const tree = new VsCodeProjectTree({ onProjectChanged: changes.event, onInventoryChanged: inventoryChanges.event }, inventory, {
         storyboards: async () => [],
         artefacts: async workspace => {
             assert.deepEqual(workspace, course.workspace);
@@ -1602,14 +1603,15 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
         assert.equal(last.contextValue, "sarga.summary");
         for (const invalid of ["repeated", "changed"] as const) {
             response = invalid;
-            assert.match(String((await tree.getChildren(next))[0].label), /Refresh Sarga Projects/u);
+            assert.deepEqual(await tree.getChildren(next), []);
+            assert.equal(refreshes.at(-1), "Pipelines");
         }
         response = "error";
         assert.equal((await tree.getChildren(next))[0].label, "SDK rejected the retained pipeline cursor");
         response = "wait";
         const pending = tree.getChildren(pipelines);
         await reading;
-        await editor.commands.executeCommand("sarga.refreshInventory");
+        inventoryChanges.fire({ workspace: course.workspace, sections: ["PIPELINES"], sequence: 1 });
         assert.deepEqual(await pending, []);
         changes.fire({ root: course.workspace.root, project: { ...snapshot, workspace: { ...course.workspace, revision: 2 },
             targets: [info({ ...course, workspace: { ...course.workspace, revision: 2 } })] }, diagnostics: [], needsImport: false });
@@ -1620,6 +1622,7 @@ test("keeps loaded inventory pages, errors and refresh scoped to the declaring p
     } finally {
         refreshListener.dispose();
         tree.dispose();
+        inventoryChanges.dispose();
         changes.dispose();
     }
 });

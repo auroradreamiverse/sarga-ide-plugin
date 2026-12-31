@@ -5,6 +5,7 @@ export interface SidebarRow {
     readonly tooltip?: string;
     readonly icon?: string;
     readonly expandable: boolean;
+    readonly paged: boolean;
     readonly expanded: boolean;
     readonly openable: boolean;
     readonly actionable: boolean;

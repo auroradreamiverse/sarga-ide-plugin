@@ -7,8 +7,6 @@ import { verifyBlenderRun } from "./verifyBlenderRun";
 import { verifyDeliveryRoundTrip } from "./verifyDeliveryRoundTrip";
 
 export async function verifyCreativeWorkflow(root: vscode.Uri, portFile: string): Promise<void> {
-    const importApproval = chooseDialogButton(portFile, "Import the selected Sarga project?", "Approve");
-    await Promise.all([importApproval, vscode.commands.executeCommand("sarga.importProject", root)]);
     await selectTarget(root, portFile, ":lotus-ring · main");
     await verifyPipeline(root, portFile);
     await selectTarget(root, portFile, ":lotus-ring-production · storyboards");

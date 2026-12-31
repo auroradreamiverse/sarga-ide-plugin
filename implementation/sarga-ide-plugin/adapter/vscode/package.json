@@ -56,11 +56,9 @@
       { "command": "sarga.collapseProjectTree", "title": "Collapse All", "icon": "$(collapse-all)" },
       { "command": "sarga.debugActions", "title": "Sarga Actions", "icon": "$(list-selection)" },
       { "command": "sarga.operationActions", "title": "Active Operations", "category": "Sarga" },
-      { "command": "sarga.refreshInventory", "title": "Refresh Sarga Projects", "category": "Sarga", "icon": "$(refresh)" },
       { "command": "sarga.newProject", "title": "New Sarga Project", "category": "Sarga" },
       { "command": "sarga.newModule", "title": "New Sarga Module", "category": "Sarga" },
       { "command": "sarga.newSubmodule", "title": "New Sarga Submodule", "category": "Sarga" },
-      { "command": "sarga.importProject", "title": "Import Project", "category": "Sarga" },
       { "command": "sarga.selectTarget", "title": "Select Target", "category": "Sarga" },
       { "command": "sarga.inspectTarget", "title": "Inspect Target", "category": "Sarga" },
       { "command": "sarga.build", "title": "Build Target", "category": "Sarga" },
@@ -114,7 +112,6 @@
         { "command": "sarga.debugActions", "when": "false" }
       ],
       "view/title": [
-        { "command": "sarga.refreshInventory", "when": "view == sarga.projects", "group": "navigation" },
         { "command": "sarga.collapseProjectTree", "when": "view == sarga.projects", "group": "navigation@9" },
         { "command": "sarga.actions", "when": "view == workbench.debug.welcome", "group": "navigation" },
         { "command": "sarga.runSavedConfiguration", "when": "view == workbench.debug.welcome", "group": "sarga@1" },

@@ -31,18 +31,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() {
-    fun testRefreshReviewsTheExactProjectBeforeImportingTheGradleGraph() =
-        withCourse { course, _ ->
-            val prompt = declineDialog("Sarga.Refresh", course.file)
-            assertTrue(prompt.startsWith("Evaluate the Gradle graph for "))
-            assertTrue(
-                prompt.contains(
-                    course.target.workspace.root
-                        .toASCIIString(),
-                ),
-            )
-        }
-
     fun testTargetBuildOpensTheDeclaredBuildPickerBeforeAnySdkOperation() =
         withCourse(useRunFixture = true) { course, _ ->
             val builds = IntellijBuildChoices(requests)
@@ -180,7 +168,6 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
             "Sarga.NewProject",
             "Sarga.NewModule",
             "Sarga.NewSubmodule",
-            "Sarga.ImportProject",
             "Sarga.SelectTarget",
             "Sarga.InspectTarget",
         )) {

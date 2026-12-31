@@ -138,8 +138,7 @@ async function resolveDependencies(project: vscode.Uri, portFile: string, approv
 async function verifySdkAuthoring(project: vscode.Uri, uri: vscode.Uri, portFile: string): Promise<void> {
     const document = await vscode.workspace.openTextDocument(uri);
     const editor = await vscode.window.showTextDocument(document);
-    const approve = chooseDialogButton(portFile, "Import the selected Sarga project?", "Approve");
-    await Promise.all([approve, vscode.commands.executeCommand("sarga.importProject", project)]);
+    await resolveDependencies(project, portFile, "Approve");
     const pick = chooseQuickPickItem(portFile, "Sarga target", ": · main");
     await Promise.all([pick, vscode.commands.executeCommand("sarga.selectTarget", uri)]);
     const source = editor.document.getText();

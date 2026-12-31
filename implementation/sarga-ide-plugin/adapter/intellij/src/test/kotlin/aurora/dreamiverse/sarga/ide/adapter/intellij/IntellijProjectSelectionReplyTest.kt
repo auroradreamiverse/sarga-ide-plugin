@@ -29,41 +29,12 @@ internal class IntellijProjectSelectionReplyTest : IntellijNativeReplyTestCase()
     private val adapter get() = project.service<IntellijAdapter>()
     private val capabilities = CapabilitySet(emptySet(), emptyMap(), "registered")
 
-    fun testImportedProjectRestoresItsActiveSdkTargetWithoutASecondSelection() =
-        withProject { test ->
-            for (file in listOf(test.folder, test.projectFile)) {
-                open(test.root, test.snapshot)
-                target(test.client)
-                interact(15_000) { controls.importProject(file) }
-                UIUtil.dispatchAllInvocationEvents()
-                assertEquals(test.snapshot, adapter.projectFor(test.folder)?.project)
-                assertFalse(checkNotNull(adapter.projectFor(test.folder)).needsImport)
-            }
-        }
-
-    fun testImportedProjectUsesTheExactSelectedTargetAndMayCancelTargetSelection() =
-        withProject { test ->
-            val initial = test.snapshot.copy(active = null)
-            open(test.root, initial)
-            select("Sarga Target") { labels ->
-                assertEquals(listOf(":creative · client · sdk", ":creative:props · server · sdk"), labels)
-                labels.last()
-            }
-            target(test.server)
-            interact(15_000) { controls.importProject(test.projectFile) }
-            open(test.root, initial)
-            select("Sarga Target", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.first() }
-            interact(15_000) { controls.importProject(test.folder) }
-            UIUtil.dispatchAllInvocationEvents()
-            assertEquals(initial, adapter.projectFor(test.folder)?.project)
-        }
-
     fun testMissingTargetsCannotOpenAPickerOrImplicitlyCreateASargaModule() =
         withProject { test ->
             val targetless = test.snapshot.copy(targets = emptyList(), active = null)
-            open(test.root, targetless)
-            val failure = interact(15_000) { runCatching { controls.importProject(test.folder) }.exceptionOrNull() }
-            assertEquals("Import a Sarga project with a declared Gradle target.", failure?.message)
+            publish(targetless, needsImport = false)
+            val failure = interact { runCatching { controls.activeTarget(test.folder) }.exceptionOrNull() }
+            assertEquals("Open a Sarga project with declared targets.", failure?.message)
             UIUtil.dispatchAllInvocationEvents()
             assertEquals(targetless, adapter.projectFor(test.folder)?.project)
         }
@@ -78,8 +49,7 @@ internal class IntellijProjectSelectionReplyTest : IntellijNativeReplyTestCase()
             try {
                 for (selection in listOf(null, LightVirtualFile("Generated.txt", "unsaved content"))) {
                     open(base, model)
-                    target(client)
-                    interact(15_000) { controls.importProject(selection) }
+                    assertEquals(client.ref, interact { controls.activeTarget(selection) })
                 }
             } finally {
                 adapter.projectChanged(saved ?: ProjectChange(owned.root, null, false))
@@ -87,11 +57,10 @@ internal class IntellijProjectSelectionReplyTest : IntellijNativeReplyTestCase()
             }
         }
 
-    fun testKnownChangedProjectPreventsExecutionButCanStillShowItsLastPublishedSnapshot() =
+    fun testKnownChangedProjectKeepsThePublishedTargetAvailableForActionReview() =
         withProject { test ->
             publish(test.snapshot, needsImport = true)
-            val failure = interact { runCatching { controls.activeTarget(test.document) }.exceptionOrNull() }
-            assertEquals("Import the changed Sarga project before selecting a target.", failure?.message)
+            assertEquals(test.snapshot.active, interact { controls.activeTarget(test.document) })
             assertEquals(test.snapshot, interact { controls.currentProject(test.document) })
             assertTrue(checkNotNull(adapter.projectFor(test.document)).needsImport)
         }

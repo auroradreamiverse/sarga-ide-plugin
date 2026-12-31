@@ -43,7 +43,7 @@ import java.util.concurrent.CompletableFuture
 internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() {
     fun testRegisteredWorkflowActionsCannotRunWithoutAnIntelliJProject() {
         val actions =
-            listOf("Sarga.Refresh", "Sarga.Results", "Sarga.Storyboard", "Sarga.RunStoryboard", "Sarga.Delivery")
+            listOf("Sarga.Results", "Sarga.Storyboard", "Sarga.RunStoryboard", "Sarga.Delivery")
         for (id in actions) {
             val command = checkNotNull(ActionManager.getInstance().getAction(id))
             val noProject =
@@ -59,19 +59,19 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
         }
     }
 
-    fun testOnlyRegisteredRefreshRemainsEnabledForAnOwnedProjectThatNeedsImport() =
+    fun testOwnedProjectActionsRemainAvailableForReviewAfterTheGraphChanges() =
         withProject(needsImport = true) { fixture ->
-            for (id in listOf("Sarga.Refresh", "Sarga.Results", "Sarga.RunStoryboard", "Sarga.Delivery")) {
+            for (id in listOf("Sarga.Results", "Sarga.RunStoryboard", "Sarga.Delivery")) {
                 val command = checkNotNull(ActionManager.getInstance().getAction(id))
                 val event = fixture.event()
                 command.update(event)
-                assertEquals(id, id == "Sarga.Refresh", event.presentation.isEnabled)
+                assertTrue(id, event.presentation.isEnabled)
             }
         }
 
     fun testWorkflowUpdateWithAProjectAndNoFileKeepsProjectWideActionsEnabled() {
         val data = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).build()
-        for (id in listOf("Sarga.Refresh", "Sarga.Results", "Sarga.Storyboard", "Sarga.Delivery")) {
+        for (id in listOf("Sarga.Results", "Sarga.Storyboard", "Sarga.Delivery")) {
             val event = AnActionEvent.createFromDataContext(ActionPlaces.PROJECT_VIEW_POPUP, null, data)
             checkNotNull(ActionManager.getInstance().getAction(id)).update(event)
             assertTrue(id, event.presentation.isEnabled)
@@ -261,43 +261,6 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
                 }
                 awaitTab(window, "Sarga Storyboards")
             }
-        }
-
-    fun testRegisteredImportReopensTheClickedDirectoryAndSelectsTheReportedActiveTarget() =
-        withProject(needsImport = true) { fixture ->
-            val owner = fixture.target.workspace
-            nativeRead(
-                "openProject",
-                fixture.snapshot,
-            ) { assertEquals(OpenProject(owner.root), decode<OpenProject>(it)) }
-            val selected = CompletableDeferred<TargetRef>()
-            nativeRead("selectTarget", fixture.snapshot.targets.single()) { selected.complete(decode<TargetRef>(it)) }
-            fixture.fire("Sarga.ImportProject")
-            assertEquals(fixture.target, interact { withTimeout(8_000) { selected.await() } })
-            interact {
-                withTimeout(8_000) {
-                    val adapter = project.service<IntellijAdapter>()
-                    while (adapter.projectFor(fixture.file)?.needsImport == true) delay(15)
-                }
-            }
-            assertEquals(fixture.snapshot, project.service<IntellijAdapter>().projectFor(fixture.file)?.project)
-        }
-
-    fun testRegisteredImportKeepsTheDiscoveredProjectWhenItsTargetPickerIsDismissed() =
-        withProject(needsImport = true) { fixture ->
-            val owner = fixture.target.workspace
-            val noSelection = fixture.snapshot.copy(active = null)
-            nativeRead("openProject", noSelection) { assertEquals(OpenProject(owner.root), decode<OpenProject>(it)) }
-            val dismissed = CompletableDeferred<Unit>()
-            select("Sarga Target", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf(":course · course · sdk"), labels)
-                dismissed.complete(Unit)
-                labels.single()
-            }
-            fixture.fire("Sarga.ImportProject")
-            interact { withTimeout(8_000) { dismissed.await() } }
-            UIUtil.dispatchAllInvocationEvents()
-            assertEquals(noSelection, project.service<IntellijAdapter>().projectFor(fixture.file)?.project)
         }
 
     fun testRegisteredNewSubmoduleRequestsOnlyStartersForItsOwnerAndPreservesTheProjectOnDismissal() =

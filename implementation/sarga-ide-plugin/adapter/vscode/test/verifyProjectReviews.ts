@@ -96,9 +96,6 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         { published: undefined, problem: "SDK discovery transport unavailable" },
     ] as const;
     const sdk = sdkReviews(target, [
-        { method: "sarga/project/open", input: { root: workspace.root }, result: project },
-        { method: "sarga/project/refresh", input: {}, grantOnly: true, grantAction: "gradle.import",
-            grantFingerprint: "", result: project },
         { method: "sarga/project/select", input: target, result: model },
         { method: "sarga/project/starters", input: newProject, result: [starter] },
         { method: "sarga/project/starters", input: newProject, result: [starter] },
@@ -109,7 +106,6 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
             grantFingerprint: child.fingerprint, result: child.destination },
         { method: "sarga/project/open", input: { root: workspace.root }, result: discovered },
         { method: "sarga/project/starters", input: moduleOnly, result: [moduleStarter] },
-        { method: "sarga/project/open", input: { root: workspace.root }, result: project },
         { method: "sarga/project/starters", input: newProject, result: [starter] },
         { method: "sarga/project/starters", input: moduleOnly, result: [moduleStarter] },
         { method: "sarga/project/preview", input: moduleRequest, result: { ...child, diagnostics: [{
@@ -131,16 +127,11 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
     const actions = new VsCodeProjectActions({ projectFor: async () => change }, sdk.requests);
     const bindings = actions.bind();
     try {
-        await assert.rejects(actions.activeTarget(root), /Import the updated Sarga project/u);
-        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.selectTarget", root)), /Import the Sarga project/u);
+        await assert.rejects(actions.activeTarget(root), /Open a Sarga project with declared targets/u);
+        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.selectTarget", root)), /Open a Sarga project/u);
         change = undefined;
-        await assert.rejects(actions.activeTarget(root), /Import the Sarga project/u);
-
-        const importing = vscode.commands.executeCommand("sarga.importProject", root);
-        await chooseDialogButton(portFile, "Import the selected Sarga project?", "Approve");
-        await importing;
-
-        change = { root: workspace.root, needsImport: false, diagnostics: [], project };
+        await assert.rejects(actions.activeTarget(root), /Open a Sarga project with declared targets/u);
+        change = { root: workspace.root, needsImport: true, diagnostics: [], project };
         const choosing = actions.activeTarget(root);
         await chooseQuickPickItem(portFile, "Sarga target", ":course · editor");
         assert.deepEqual(await choosing, target);
@@ -183,9 +174,6 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
 
         change = { root: workspace.root, needsImport: false, diagnostics: [], project: { ...project, active: target } };
         assert.deepEqual(await actions.activeTarget(root), target);
-        const importCancelled = vscode.commands.executeCommand("sarga.importProject");
-        await chooseDialogButton(portFile, "Import the selected Sarga project?", "Cancel");
-        await importCancelled;
         const dialectCancelled = vscode.commands.executeCommand("sarga.newProject", root);
         await dismissQuickInput(portFile, "Project-wide Sarga syntax");
         await dialectCancelled;
@@ -213,10 +201,10 @@ export async function verifyProjectReviews(root: vscode.Uri, portFile: string): 
         await vscode.commands.executeCommand("sarga.selectTarget", asNode(":course", target));
         await assert.rejects(actions.activeTarget(asNode(":missing")), /no declared targets/u);
         await assert.rejects(actions.activeTarget(asNode(undefined, { ...target, target: "old" })), /no longer available/u);
-        await assert.rejects(actions.activeTarget(asNode(undefined, target, "file:///unopened-project")), /Refresh the selected Sarga project/u);
+        await assert.rejects(actions.activeTarget(asNode(undefined, target, "file:///unopened-project")), /The selected Sarga project is no longer available/u);
         change = { ...change, needsImport: true };
-        await assert.rejects(actions.workspaceFor(root), /Import the updated Sarga project before opening its storyboard/u);
-        await assert.rejects(actions.activeTarget(asNode(":course")), /Refresh the selected Sarga project/u);
+        assert.deepEqual(await actions.workspaceFor(root), refreshedTarget.workspace);
+        assert.deepEqual(await actions.activeTarget(asNode(":course")), refreshedTarget);
         change = { ...change, project: undefined, diagnostics: [{ severity: "error", code: "NO_PROJECT", message: "No registered project" }] };
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.newModule", root)), /No registered project/u);
         change = { root: workspace.root, needsImport: false, diagnostics: [], project: discovered };

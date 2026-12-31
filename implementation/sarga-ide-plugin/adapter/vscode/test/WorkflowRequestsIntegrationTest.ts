@@ -603,7 +603,9 @@ test("binds the production extension to the live language server and clears deta
         sidebar = editor.openSidebar("sarga.projects");
         assert.ok(sidebar);
         sidebar.evaluate("true");
-        assert.equal(editor.registeredCommand("sarga.importProject"), true);
+        for (const removed of ["sarga.importProject", "sarga.refreshInventory", "sarga.chooseProject"]) {
+            assert.equal(editor.registeredCommand(removed), false);
+        }
         assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), true);
         assert.equal(editor.registeredCommand("sarga.debugGame"), true);
         await open(studio);

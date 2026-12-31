@@ -180,7 +180,7 @@ class IntellijEditorTest : BasePlatformTestCase() {
         }
     }
 
-    fun testNativeGameActionsRequireARefreshedProjectContext() {
+    fun testNativeGameActionsRemainAvailableForReviewWithoutManualRefresh() {
         val folder = Files.createTempDirectory("sarga-intellij-course-menu-").toRealPath()
         try {
             val source = Files.writeString(folder.resolve("Course.sarga"), "val course = \"Course\"")
@@ -198,7 +198,7 @@ class IntellijEditorTest : BasePlatformTestCase() {
                     .add(CommonDataKeys.VIRTUAL_FILE, course)
                     .build()
             val menu = ActionManager.getInstance()
-            val refresh = checkNotNull(menu.getAction("Sarga.Refresh"))
+            assertNull(menu.getAction("Sarga.Refresh"))
             val debug = checkNotNull(menu.getAction("Sarga.Debug"))
             val status = checkNotNull(menu.getAction("Sarga.DeliveryStatus"))
             val delivery = checkNotNull(menu.getAction("Sarga.Delivery"))
@@ -207,17 +207,7 @@ class IntellijEditorTest : BasePlatformTestCase() {
             for (action in nativeActions) {
                 val event = TestActionEvent.createTestEvent(action, data)
                 action.update(event)
-                assertFalse(event.presentation.isEnabled)
-            }
-            val reimport = TestActionEvent.createTestEvent(refresh, data)
-            refresh.update(reimport)
-            assertTrue(reimport.presentation.isEnabled)
-            adapter.projectChanged(ProjectChange(root, snapshot.copy(workspace = workspace.copy(revision = 2)), false))
-            UIUtil.dispatchAllInvocationEvents()
-            for (action in nativeActions) {
-                val current = TestActionEvent.createTestEvent(action, data)
-                action.update(current)
-                assertTrue(current.presentation.isEnabled)
+                assertTrue(event.presentation.isEnabled)
             }
         } finally {
             folder.toFile().deleteRecursively()

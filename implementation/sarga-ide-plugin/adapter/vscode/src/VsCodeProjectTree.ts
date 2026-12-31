@@ -64,8 +64,6 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         if (inventory) this.bindings.push(inventory);
         this.bindings.push(
             this.source.onProjectChanged(change => this.projectChanged(change)),
-            vscode.commands.registerCommand("sarga.refreshInventory", () => this.refresh()),
-            vscode.commands.registerCommand("sarga.chooseProject", () => this.chooseProject()),
             vscode.commands.registerCommand("sarga.revealStoryboardSection", async (root: string) => {
                 const key = [...this.projects.keys()].find(path => resolve(vscode.Uri.parse(path).fsPath) === resolve(vscode.Uri.parse(root).fsPath));
                 if (!key) return;
@@ -284,10 +282,12 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             const previous = item.page?.previous ?? [];
             const next = result.next ?? undefined;
             if ((item.page && item.page.revision !== result.revision) || (next && previous.includes(next))) {
-                return [this.notice(item, "Refresh Sarga Projects to read the current inventory.")];
+                const firstPage = this.sections.get(this.sectionId(target, section));
+                if (firstPage) this.changes.fire(firstPage);
+                return [];
             }
             const entries = result.items.map(entry => this.entry(item, entry));
-            if (next) entries.push(new ProjectTreeItem("next", treeId(this.sectionId(target, section), next), "More",
+            if (next) entries.push(new ProjectTreeItem("next", treeId(this.sectionId(target, section), result.revision, next), "More",
                 item.selection, vscode.TreeItemCollapsibleState.Collapsed,
                 { cursor: next, revision: result.revision, previous: [...previous, next] }));
             return entries.length ? entries : [this.notice(item, section === "runs" ? "No active runs" : "No items")];
@@ -401,20 +401,8 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         }
     }
 
-    private async chooseProject(): Promise<void> {
-        const selection = await vscode.window.showQuickPick(this.choices().map(choice => ({
-            ...choice, description: choice.path,
-        })), { title: "Select Sarga Project" });
-        if (selection) this.select(selection.root);
-    }
-
     private sectionId(target: TargetRef, section: InventorySection): string {
         return treeId(target.workspace.root, target.module, target.target, section);
-    }
-
-    private refresh(): void {
-        this.invalidate();
-        this.changes.fire(undefined);
     }
 
     private invalidate(root?: string): void {

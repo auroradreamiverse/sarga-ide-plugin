@@ -41,7 +41,7 @@ internal class IntellijProjectActions(
         file: VirtualFile?,
         node: IntellijInventoryNode?,
     ) {
-        val selected = node?.project ?: snapshot(file, acceptChanged = true)
+        val selected = node?.project ?: snapshot(file)
         IntellijTargetDetails(requests, project.service()).open(selected, node, file)
     }
 
@@ -61,14 +61,6 @@ internal class IntellijProjectActions(
         IntellijTargetDetails(requests, project.service()).open(snapshot, node, anchor.file)
     }
 
-    suspend fun importProject(selected: VirtualFile?) {
-        val root = selectedDirectory(selected)
-        val imported = requests.read { it.openProject(OpenProject(root.toUri())) }
-        adapter.projectChanged(ProjectChange(root.toUri(), imported, false))
-        val chosen = imported.active ?: chooseTarget(imported)?.ref
-        if (chosen != null) requests.read { it.selectTarget(chosen) }
-    }
-
     suspend fun selectTarget(file: VirtualFile?) {
         val chosen = chooseTarget(snapshot(file)) ?: return
         requests.read { it.selectTarget(chosen.ref) }
@@ -84,7 +76,7 @@ internal class IntellijProjectActions(
         val submodule = kind == "submodule"
         val snapshot =
             node?.let { requests.read { remote -> remote.currentProject(it.project.workspace) } }
-                ?: snapshot(location, acceptChanged = true)
+                ?: snapshot(location)
         val dialect =
             if (newProject) {
                 requests.choose("Sarga Project Dialect", SourceDialect.entries) { it.name } ?: return
@@ -237,17 +229,10 @@ internal class IntellijProjectActions(
     private fun moduleIds(snapshot: ProjectSnapshot) =
         snapshot.declaredModules.keys + snapshot.targets.map { it.ref.module }
 
-    suspend fun currentProject(file: VirtualFile?): ProjectSnapshot = snapshot(file, acceptChanged = true)
+    suspend fun currentProject(file: VirtualFile?): ProjectSnapshot = snapshot(file)
 
-    private suspend fun snapshot(
-        file: VirtualFile?,
-        acceptChanged: Boolean = false,
-    ): ProjectSnapshot {
-        val known = file?.let(adapter::projectFor)
-        if (known != null) {
-            check(acceptChanged || !known.needsImport) { "Import the changed Sarga project before selecting a target." }
-            known.project?.let { return it }
-        }
+    private suspend fun snapshot(file: VirtualFile?): ProjectSnapshot {
+        file?.let(adapter::projectFor)?.project?.let { return it }
         val base = checkNotNull(project.basePath) { "Open the project folder first." }
         return requests.read { it.openProject(OpenProject(Path.of(base).toUri())) }
     }
@@ -259,7 +244,7 @@ internal class IntellijProjectActions(
     }
 
     private suspend fun chooseTarget(snapshot: ProjectSnapshot): TargetModel? {
-        check(snapshot.targets.isNotEmpty()) { "Import a Sarga project with a declared Gradle target." }
+        check(snapshot.targets.isNotEmpty()) { "Open a Sarga project with declared targets." }
         return requests.choose(
             "Sarga Target",
             snapshot.targets,
@@ -310,14 +295,6 @@ internal class NewSargaSubmodule : SargaProjectAction() {
         file: VirtualFile?,
         node: IntellijInventoryNode?,
     ) = actions.create("submodule", file, node)
-}
-
-internal class ImportSargaProject : SargaProjectAction() {
-    override suspend fun perform(
-        actions: IntellijProjectActions,
-        file: VirtualFile?,
-        node: IntellijInventoryNode?,
-    ) = actions.importProject(file)
 }
 
 internal class SelectSargaTarget : SargaProjectAction() {

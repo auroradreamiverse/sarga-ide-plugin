@@ -20,7 +20,6 @@ export class VsCodeProjectActions {
             this.requests.command("sarga.newProject", location => this.create("project", location)),
             this.requests.command("sarga.newModule", location => this.create("module", location)),
             this.requests.command("sarga.newSubmodule", location => this.create("submodule", location)),
-            this.requests.command("sarga.importProject", location => this.importProject(location)),
             this.requests.command("sarga.selectTarget", location => this.selectTarget(location)),
         ];
     }
@@ -30,9 +29,8 @@ export class VsCodeProjectActions {
         const resource = await this.location(location);
         if (!resource) return undefined;
         const change = await this.source.projectFor(resource);
-        if (change?.needsImport) throw new Error("Import the updated Sarga project before selecting a target.");
         const project = change?.project;
-        if (!project?.targets.length) throw new Error("Import the Sarga project before using its targets.");
+        if (!project?.targets.length) throw new Error("Open a Sarga project with declared targets.");
         return project.active ?? (await this.pickTarget(project))?.ref;
     }
 
@@ -40,17 +38,7 @@ export class VsCodeProjectActions {
         const change = await this.source.projectFor(resource);
         if (change?.presentation) return change.presentation.workspace;
         if (change?.project?.presentation) return change.project.presentation.workspace;
-        if (change?.needsImport) throw new Error("Import the updated Sarga project before opening its storyboard.");
         return change?.project?.workspace;
-    }
-
-    private async importProject(location: unknown): Promise<void> {
-        const folder = isUri(location) ? location : await this.folder(undefined);
-        if (!folder) return;
-        const { workspace } = await this.requests.read<ProjectSnapshot>("sarga/project/open", { root: folder.toString() });
-        const grant = await reviewGrant(workspace, "gradle.import", "", "Import the selected Sarga project?",
-            vscode.Uri.parse(workspace.root).fsPath);
-        if (grant) await this.requests.run<ProjectSnapshot>("sarga/project/refresh", grant, "Importing Sarga project");
     }
 
     private async selectTarget(location: unknown): Promise<void> {
@@ -62,7 +50,7 @@ export class VsCodeProjectActions {
         const resource = await this.location(location);
         if (!resource) return;
         const context = await this.source.projectFor(resource);
-        if (!context?.project || context.needsImport) throw new Error("Import the Sarga project before selecting a target.");
+        if (!context?.project) throw new Error("Open a Sarga project before selecting a target.");
         const item = await this.pickTarget(context.project);
         if (item) await this.requests.read<TargetModel>("sarga/project/select", item.ref);
     }
@@ -71,8 +59,8 @@ export class VsCodeProjectActions {
         const { root, module, target } = item.selection;
         const change = await this.source.projectFor(vscode.Uri.parse(root));
         const project = change?.project;
-        if (!project || project.workspace.root !== root || change.needsImport) {
-            throw new Error("Refresh the selected Sarga project and choose a current target.");
+        if (!project || project.workspace.root !== root) {
+            throw new Error("The selected Sarga project is no longer available.");
         }
         if (target) {
             const current = project.targets.find(({ ref }) => ref.workspace.id === target.workspace.id &&
