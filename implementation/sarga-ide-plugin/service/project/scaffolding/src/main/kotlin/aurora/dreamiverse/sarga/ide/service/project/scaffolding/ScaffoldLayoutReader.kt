@@ -25,6 +25,7 @@ internal fun readLayout(
         "A scaffold layout needs valid project dialects."
     }
     val fields = yaml.entries("folderFields").map(::folderField).unique("folder field IDs", ScaffoldFolderField::id)
+    require(fields.all { dialects.containsAll(it.dialects) }) { "A folder field uses a syntax outside its layout." }
     val profileOptions = yaml.entries("profiles").map(::profile).unique("profiles", ScaffoldProfileOption::id)
     val folderIds = fields.mapTo(linkedSetOf(), ScaffoldFolderField::id)
     val placement = ScaffoldPlacements(folderIds, dialects, template)
@@ -47,11 +48,12 @@ internal fun readLayout(
 }
 
 private fun folderField(yaml: ScaffoldYaml): ScaffoldFolderField {
-    yaml.enforce("id", "label", "suggestedName")
+    yaml.enforce("id", "label", "suggestedName", "dialects")
     return ScaffoldFolderField(
         scaffoldId(yaml.text("id")),
         yaml.text("label"),
         scaffoldFolder(yaml.text("suggestedName")),
+        yaml.texts("dialects").unique("folder dialects") { it },
     )
 }
 

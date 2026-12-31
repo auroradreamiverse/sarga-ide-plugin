@@ -115,6 +115,29 @@ test("reads the bundled project types without opening any SDK workspace", async 
             type.dispatchEvent(new Event("change"));
             return document.querySelector("#layout-field").hidden && document.querySelector("#layout").value === "game";
         })()`), true);
+        form.evaluate(`(() => {
+            document.querySelector("#name").value = "Beacon Course";
+            const assemblies = document.querySelector('[data-field="assemblies"]');
+            assemblies.value = "levels";
+            assemblies.dispatchEvent(new Event("input", { bubbles: true }));
+            document.querySelector("#details").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        })()`);
+        await until(() => form.evaluate(`!document.querySelector("#review-panel").hidden &&
+            document.querySelector("#changes").textContent.includes(":levels:course:main")`) ? true : undefined,
+        "review uses the custom owner path");
+        assert.match(String(form.evaluate('document.querySelector("#destination").textContent')), /Beacon Course$/u);
+        await assert.rejects(access(join(sandbox, "Beacon Course")), { code: "ENOENT" });
+        form.evaluate(`(() => {
+            document.querySelector("#back").click();
+            const type = document.querySelector("#type");
+            type.value = "animation";
+            type.dispatchEvent(new Event("change", { bubbles: true }));
+            type.value = "game";
+            type.dispatchEvent(new Event("change", { bubbles: true }));
+        })()`);
+        assert.equal(form.evaluate(`document.querySelector('[data-field="assemblies"]').value`), "levels");
+        assert.equal(form.evaluate(`document.querySelector("#review-tab").disabled`), true);
+
     } finally {
         await plugin.deactivate();
         useLanguageConnection(undefined);

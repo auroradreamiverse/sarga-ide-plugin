@@ -3,9 +3,12 @@ package aurora.dreamiverse.sarga.ide.client.project
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectModelPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectScaffoldingClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
@@ -18,16 +21,20 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 internal class ProjectCreation(
     private val model: ProjectModelPort,
     private val scaffold: ScaffoldingPort,
-) {
-    fun projectTypes(): Result<ScaffoldProjectCatalogue> = scaffold.projectTypes()
+) : ProjectScaffoldingClientApi {
+    override val projectTypes: Result<ScaffoldProjectCatalogue>
+        get() = scaffold.projectTypes()
 
-    fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> =
+    override fun reviewProject(selection: ScaffoldProjectSelection): Result<ScaffoldProjectReview> =
+        scaffold.reviewProject(selection)
+
+    override fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> =
         forCreation(query.workspace, query.kind, query.dialect) { scaffold.starters(query) }
 
-    fun preview(request: ScaffoldRequest): Result<ScaffoldPlan> =
+    override fun preview(request: ScaffoldRequest): Result<ScaffoldPlan> =
         forCreation(request.workspace, request.kind, request.dialect) { scaffold.preview(request) }
 
-    fun apply(
+    override fun create(
         plan: ScaffoldPlan,
         grant: ActionGrant,
     ): Result<Uri> {

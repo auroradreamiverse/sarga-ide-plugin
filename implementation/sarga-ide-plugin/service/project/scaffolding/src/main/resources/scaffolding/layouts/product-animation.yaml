@@ -9,7 +9,7 @@ folderFields:
   - {id: component, label: First component module, suggestedName: model}
   - {id: assembly, label: Product assembly module, suggestedName: complete-product}
   - {id: shot, label: First shot module, suggestedName: product-still}
-  - {id: schema-support, label: Java schema support module, suggestedName: schema-support}
+  - {id: schema-support, label: Java schema support module, suggestedName: schema-support, dialects: [java]}
 directories:
   - "{studio}/cameras"
   - "{studio}/lighting"

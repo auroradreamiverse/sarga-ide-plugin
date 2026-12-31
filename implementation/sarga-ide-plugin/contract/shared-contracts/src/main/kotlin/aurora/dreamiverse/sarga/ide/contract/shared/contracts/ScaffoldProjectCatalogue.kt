@@ -47,11 +47,13 @@ data class ScaffoldLayoutOption(
  * @property id Stable reference for a file or directory placement rule.
  * @property label The label shown in the project form.
  * @property suggestedName Starter value the user can change.
+ * @property dialects Syntax IDs that use this folder, empty when all dialects use it.
  */
 data class ScaffoldFolderField(
     val id: String,
     val label: String,
     val suggestedName: String,
+    val dialects: List<String> = emptyList(),
 )
 
 /**

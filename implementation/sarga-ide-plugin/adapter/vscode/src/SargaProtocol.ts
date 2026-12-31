@@ -461,8 +461,35 @@ export interface ScaffoldLayoutOption {
     readonly label: string;
     readonly revision: number;
     readonly dialects: readonly ("kotlin" | "java")[];
-    readonly folderFields: readonly { readonly id: string; readonly label: string; readonly suggestedName: string }[];
+    readonly folderFields: readonly { readonly id: string; readonly label: string; readonly suggestedName: string;
+        readonly dialects: readonly ("kotlin" | "java")[] }[];
     readonly profiles: readonly { readonly id: string; readonly label: string; readonly revision: number }[];
+}
+
+export interface ScaffoldProjectSelection {
+    readonly catalogueRevision: string;
+    readonly typeId: string;
+    readonly layoutId: string;
+    readonly projectName: string;
+    readonly location: string;
+    readonly dialect: "kotlin" | "java";
+    readonly folderNames: Readonly<Record<string, string>>;
+    readonly profileId?: string;
+}
+
+export interface ScaffoldProjectReview {
+    readonly selection: ScaffoldProjectSelection;
+    readonly destination: string;
+    readonly directories: readonly string[];
+    readonly files: readonly string[];
+    readonly modules: readonly {
+        readonly id: string;
+        readonly directory: string;
+        readonly targetId?: string;
+        readonly targetKind?: string;
+        readonly dependencies: readonly string[];
+    }[];
+    readonly revision: string;
 }
 
 export interface ScaffoldPlan {

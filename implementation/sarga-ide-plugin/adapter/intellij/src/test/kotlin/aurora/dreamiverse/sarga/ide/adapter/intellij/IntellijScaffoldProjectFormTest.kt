@@ -8,11 +8,15 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.testFramework.TestActionEvent
+import com.intellij.ui.components.JBTabbedPane
+import com.intellij.ui.components.JBTextField
+import com.intellij.ui.table.JBTable
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import javax.swing.JButton
 
 internal class IntellijScaffoldProjectFormTest : IntellijSdkPlatformTestCase() {
     fun testNewProjectActionRendersTheBundledTypesAndChangesLayoutOptions() {
@@ -32,7 +36,9 @@ internal class IntellijScaffoldProjectFormTest : IntellijSdkPlatformTestCase() {
                 }
             }
         try {
-            val (types, layouts) = UIUtil.findComponentsOfType(file.view, ComboBox::class.java).toList()
+            val combos = UIUtil.findComponentsOfType(file.view, ComboBox::class.java)
+            val types = combos.single { it.accessibleContext.accessibleName == "Project type" }
+            val layouts = combos.single { it.accessibleContext.accessibleName == "Layout" }
             assertEquals(
                 listOf("Animation", "Game"),
                 (0 until types.itemCount).map {
@@ -46,6 +52,24 @@ internal class IntellijScaffoldProjectFormTest : IntellijSdkPlatformTestCase() {
             types.selectedIndex = 1
             assertEquals("game", (layouts.selectedItem as ScaffoldLayoutOption).id)
             assertFalse(layouts.parent.isVisible)
+            val fields = UIUtil.findComponentsOfType(file.view, JBTextField::class.java)
+            fields.single { it.accessibleContext.accessibleName == "Name" }.text = "Beacon Course"
+            fields.single { it.accessibleContext.accessibleName == "Assemblies folder" }.text = "levels"
+            val tabs = checkNotNull(UIUtil.findComponentOfType(file.view, JBTabbedPane::class.java))
+            UIUtil.findComponentsOfType(file.view, JButton::class.java).single { it.text == "Review Files" }.doClick()
+            interact {
+                withTimeout(12_000) {
+                    while (withContext(Dispatchers.EDT) { tabs.selectedIndex != 1 }) delay(25)
+                }
+            }
+            val table = checkNotNull(UIUtil.findComponentOfType(file.view, JBTable::class.java))
+            assertTrue((0 until table.rowCount).any { table.getValueAt(it, 1) == ":levels:course:main" })
+            tabs.selectedIndex = 0
+            types.selectedIndex = 0
+            types.selectedIndex = 1
+            val updated = UIUtil.findComponentsOfType(file.view, JBTextField::class.java)
+            assertEquals("levels", updated.single { it.accessibleContext.accessibleName == "Assemblies folder" }.text)
+            assertFalse(tabs.isEnabledAt(1))
         } finally {
             manager.closeFile(file)
         }

@@ -117,3 +117,13 @@ internal fun <T> List<T>.unique(
     require(map(identity).distinct().size == size) { "Duplicate scaffold $field." }
     return this
 }
+
+internal fun resolveScaffoldPath(
+    rule: String,
+    folders: Map<String, String>,
+): String =
+    scaffoldRelative(
+        placeholder.replace(rule) { match ->
+            checkNotNull(folders[match.groupValues[1]]) { "A required scaffold folder name is missing." }
+        },
+    )
