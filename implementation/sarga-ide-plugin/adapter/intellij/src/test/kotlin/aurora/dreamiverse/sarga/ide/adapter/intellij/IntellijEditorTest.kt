@@ -51,7 +51,6 @@ class IntellijEditorTest : BasePlatformTestCase() {
         System.getProperty("sarga.intellij.zip")?.let(::assertInstalledReleaseArchive)
         val menu = ActionManager.getInstance()
         for (id in listOf(
-            "Sarga.NewProject",
             "Sarga.Debug",
             "Sarga.Tests",
             "Sarga.Storyboard",

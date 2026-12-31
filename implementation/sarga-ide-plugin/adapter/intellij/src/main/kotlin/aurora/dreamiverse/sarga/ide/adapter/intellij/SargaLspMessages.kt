@@ -11,14 +11,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorksp
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
@@ -141,15 +137,6 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/project/createNew")
     fun createNewProject(approval: ScaffoldProjectApproval): CompletableFuture<SargaReply<URI>>
-
-    @JsonRequest("sarga/project/starters")
-    fun projectStarters(query: ScaffoldStarterQuery): CompletableFuture<SargaReply<List<ScaffoldStarter>>>
-
-    @JsonRequest("sarga/project/preview")
-    fun previewProject(request: ScaffoldRequest): CompletableFuture<SargaReply<ScaffoldPlan>>
-
-    @JsonRequest("sarga/project/create")
-    fun createProject(request: Confirmed<ScaffoldPlan>): CompletableFuture<SargaReply<URI>>
 
     @JsonRequest("sarga/project/refresh")
     fun refreshProject(request: JsonElement): CompletableFuture<JsonObject>

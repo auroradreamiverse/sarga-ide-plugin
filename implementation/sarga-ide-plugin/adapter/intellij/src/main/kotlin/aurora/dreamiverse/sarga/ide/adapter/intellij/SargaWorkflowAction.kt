@@ -54,13 +54,8 @@ internal class SargaWorkflowAction : AnAction() {
     }
 
     companion object {
-        private val creationKinds = mapOf(
-            "project.new" to "project",
-            "project.add-module" to "module",
-            "project.add-submodule" to "submodule",
-        )
         fun supportsContextual(id: String): Boolean =
-            id in creationKinds || id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION ||
+            id == "project.inspect" || id == RESOLVE_DEPENDENCIES_ACTION ||
                 IntellijSourceAction.forId(id) != null || IntellijExecutionAction.forId(id) != null ||
                 IntellijScopedResults.supports(id) || IntellijCreativeAction.forId(id) != null ||
                 IntellijStoryboards.supports(id) ||
@@ -75,14 +70,11 @@ internal class SargaWorkflowAction : AnAction() {
             choice: IntellijActionCandidate?,
         ) {
             val actions = project.service<IntellijProjectActions>()
-            val kind = creationKinds[actionId]
             val source = IntellijSourceAction.forId(actionId)
             val execution = IntellijExecutionAction.forId(actionId)
             val creative = IntellijCreativeAction.forId(actionId)
             if (source != null) {
                 project.service<IntellijSourceActions>().perform(source, selection, choice?.target, scope.preferredTarget)
-            } else if (kind != null) {
-                actions.create(kind, selection.file, selection.node)
             } else if (actionId == "project.inspect") {
                 actions.inspectActionContext(selection, scope, choice?.target)
             } else if (execution != null) {

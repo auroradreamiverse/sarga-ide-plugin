@@ -206,21 +206,6 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
             interact { dismissed.await() }
         }
 
-    fun testContextualNewProjectKeepsTheExplicitWorkspaceWhenDialectChoiceIsCancelled() =
-        withProject { fixture ->
-            val owner = fixture.target.workspace
-            nativeRead("currentProject", fixture.snapshot) { assertEquals(owner, decode<WorkspaceRef>(it)) }
-            val scope = IntellijActionScope(owner, owner.root, null, null, null)
-            val node = IntellijInventoryNode(owner.id, fixture.snapshot)
-            val anchor = IntellijActionAnchor(fixture.file, node, owner)
-            select("Sarga Project Dialect", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("KOTLIN", "JAVA"), labels)
-                labels.last()
-            }
-            interact { SargaWorkflowAction.dispatchContextual(project, anchor, "project.new", scope, null) }
-            Files.list(fixture.file.toNioPath()).use { assertEquals(0L, it.count()) }
-        }
-
     fun testContextualStoryboardGalleryKeepsTheExplicitOwnerBeforeAnyBoardIsOpened() =
         withProject { fixture ->
             withEvidenceWindow { window ->
@@ -261,38 +246,6 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
                 }
                 awaitTab(window, "Sarga Storyboards")
             }
-        }
-
-    fun testRegisteredNewSubmoduleRequestsOnlyStartersForItsOwnerAndPreservesTheProjectOnDismissal() =
-        withProject { fixture ->
-            val owner = fixture.target.workspace
-            val dismissed = CompletableDeferred<Unit>()
-            val starter =
-                aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter(
-                    "empty",
-                    1,
-                    "installed",
-                    "preserve",
-                    listOf(":course"),
-                    emptyList(),
-                    emptyList(),
-                )
-            nativeRead("projectStarters", listOf(starter)) {
-                val query = decode<aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery>(it)
-                assertEquals(owner, query.workspace)
-                assertEquals(owner.root, query.parent)
-                assertEquals("submodule", query.kind)
-                assertEquals(fixture.target.sdk, query.sdk)
-                assertEquals(fixture.target.dialect, query.dialect)
-            }
-            select("Sarga Starter", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("Empty submodule"), labels)
-                dismissed.complete(Unit)
-                labels.single()
-            }
-            fixture.fire("Sarga.NewSubmodule")
-            interact { withTimeout(8_000) { dismissed.await() } }
-            Files.list(fixture.file.toNioPath()).use { assertEquals(0L, it.count()) }
         }
 
     fun testContextualRunResultsKeepsItsRetainedClientBuildAndNeverOpensTheActiveTargetInventory() =

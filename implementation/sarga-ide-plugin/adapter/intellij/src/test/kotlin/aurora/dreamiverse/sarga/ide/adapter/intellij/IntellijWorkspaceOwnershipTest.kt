@@ -87,39 +87,6 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
             }
         }
 
-    fun testOpenValidProjectRetainsTheNewestSnapshotWhenOlderScaffoldDiscoveryFails() =
-        withRoots { fixture ->
-            val selected = fixture.outerModel
-            val newer = selected.copy(workspace = selected.workspace.copy(revision = 4))
-            publish(newer)
-            adapter.retainProjectAfterDiscoveryFailure(selected)
-            UIUtil.dispatchAllInvocationEvents()
-            val found = checkNotNull(adapter.projectFor(requireFile(fixture.outerFile)))
-            assertEquals(newer, found.project)
-            assertFalse(found.needsImport)
-        }
-
-    fun testFailedDiscoveryRestoresTheLastUsableProjectAndMarksItForImport() =
-        withRoots { fixture ->
-            val selected = fixture.outerModel
-            val broken =
-                selected.copy(
-                    workspace = selected.workspace.copy(revision = 3),
-                    problems =
-                        listOf(
-                            Diagnostic("SCHEMA_INVALID", "ERROR", "Restore the module declaration.", null, null, null),
-                        ),
-                )
-            for (known in listOf(broken, null)) {
-                if (known == null) remove(selected.workspace) else publish(known)
-                adapter.retainProjectAfterDiscoveryFailure(selected)
-                UIUtil.dispatchAllInvocationEvents()
-                val found = checkNotNull(adapter.projectFor(requireFile(fixture.outerFile)))
-                assertEquals(selected, found.project)
-                assertTrue(found.needsImport)
-            }
-        }
-
     fun testRemovingAContentRootDropsItsSnapshotAndItsLateServerNotifications() =
         withRoots { fixture ->
             val nested = requireFile(fixture.nested)
@@ -208,7 +175,7 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
             }
         }
 
-    fun testRepeatedProjectRootObservationPublishesOneRemovalAndRejectsLateDiscoveryRecovery() =
+    fun testRepeatedProjectRootObservationPublishesOneRemoval() =
         withRoots { fixture ->
             val nested = requireFile(fixture.nested)
             val file = requireFile(fixture.nestedFile)
@@ -231,7 +198,6 @@ internal class IntellijWorkspaceOwnershipTest : IntellijSdkPlatformTestCase() {
 
             dropContentRoot(nested)
             awaitDiscovery { adapter.projectFor(file) == null }
-            adapter.retainProjectAfterDiscoveryFailure(snapshot)
             UIUtil.dispatchAllInvocationEvents()
 
             assertEquals(listOf(snapshot.workspace.root), events)

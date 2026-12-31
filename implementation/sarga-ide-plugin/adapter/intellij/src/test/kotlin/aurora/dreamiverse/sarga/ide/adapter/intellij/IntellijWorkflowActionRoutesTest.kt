@@ -6,7 +6,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.JsonParser
 import com.intellij.openapi.actionSystem.ActionManager
@@ -165,9 +164,6 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
 
     fun testRegisteredProjectAndInspectionActionsAreDisabledWithoutAnEditorProject() {
         for (id in listOf(
-            "Sarga.NewProject",
-            "Sarga.NewModule",
-            "Sarga.NewSubmodule",
             "Sarga.SelectTarget",
             "Sarga.InspectTarget",
         )) {
@@ -185,34 +181,6 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
         }
     }
 
-    fun testRegisteredNewProjectOpensOnlyTheNativeDialectChoiceBeforeWriterAdmission() =
-        withCourse { course, _ ->
-            val dialects = dismissPicker("Sarga.NewProject", course.file, "Sarga Project Dialect") { it.first() }
-            assertEquals(listOf("KOTLIN", "JAVA"), dialects)
-        }
-
-    fun testRegisteredNewModuleOffersOnlyProjectCompatibleStarterChoicesBeforeWriting() =
-        withCourse { course, _ ->
-            val starters = dismissPicker("Sarga.NewModule", course.file, "Sarga Starter") { it.first() }
-            val query =
-                ScaffoldStarterQuery(
-                    course.target.workspace,
-                    course.target.workspace.root,
-                    "module",
-                    course.target.sdk,
-                    course.target.dialect,
-                )
-            val published =
-                interact { requests.read { it.projectStarters(query) } }
-                    .filter { it.wrapperMode == "preserve" }
-            assertTrue(
-                starters.toString(),
-                starters.all { label ->
-                    label == "Empty module" || published.any { label.startsWith("${it.id} ·") }
-                },
-            )
-        }
-
     fun testRegisteredSelectTargetShowsTheActualDeclaredOwnerAndSdk() =
         withCourse { course, _ ->
             val choices =
@@ -221,96 +189,6 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
                 }
             assertTrue(choices.any { it.endsWith(" · ${course.target.sdk}") })
         }
-
-    fun testRegisteredNewProjectRejectsSelectingAnArbitrarySourceFileAsADestination() =
-        withCourse { course, _ ->
-            val root = course.file.toNioPath()
-            VfsRootAccess.allowRootAccess(testRootDisposable, root.toString())
-            val path = root.resolve("course-artefacts.yaml")
-            val file = checkNotNull(VfsUtil.findFile(path, true))
-            select("Sarga Project Dialect") { it.single { name -> name == "KOTLIN" } }
-            assertEquals("Select a folder for the new Sarga project.", declineDialog("Sarga.NewProject", file))
-        }
-
-    fun testRegisteredProjectStarterUsesTheChosenDialectAndCanBeDismissedWithoutCreatingFiles() =
-        withCourse { course, _ ->
-            val root = course.file.toNioPath()
-            val before = Files.list(root).use { it.toList().toSet() }
-            for (dialect in listOf("KOTLIN", "JAVA")) {
-                select("Sarga Project Dialect") { it.single { name -> name == dialect } }
-                val choices = dismissPicker("Sarga.NewProject", course.file, "Sarga Starter") { it.first() }
-                assertTrue(dialect, choices.any { it == "Empty project" })
-                assertEquals(before, Files.list(root).use { it.toList().toSet() })
-            }
-        }
-
-    fun testRegisteredNewProjectValidatesTheDirectoryBeforeRequestingAWriteReview() =
-        withCourse { course, _ ->
-            val root = course.file.toNioPath()
-            val before = Files.list(root).use { it.toList().toSet() }
-            val input =
-                TestDialogManager.setTestInputDialog { prompt ->
-                    assertEquals("Directory name", prompt)
-                    "../outside-review"
-                }
-            try {
-                select("Sarga Project Dialect") { it.single { name -> name == "KOTLIN" } }
-                select("Sarga Starter") { it.single { row -> row == "Empty project" } }
-                val error = declineDialog("Sarga.NewProject", course.file)
-                assertEquals("Use letters, digits, hyphens, or underscores in the directory name.", error)
-            } finally {
-                TestDialogManager.setTestInputDialog(input)
-            }
-            assertEquals(before, Files.list(root).use { it.toList().toSet() })
-        }
-
-    fun testRegisteredNewProjectAllowsCancellingTheDirectoryWithoutAnApplyReview() =
-        withCourse { course, _ ->
-            val received = CompletableDeferred<String>()
-            val input =
-                TestDialogManager.setTestInputDialog { prompt ->
-                    received.complete(prompt)
-                    null
-                }
-            try {
-                select("Sarga Project Dialect") { it.single { name -> name == "KOTLIN" } }
-                select("Sarga Starter") { it.single { row -> row == "Empty project" } }
-                fire("Sarga.NewProject", course.file)
-                assertEquals("Directory name", interact { received.await() })
-            } finally {
-                TestDialogManager.setTestInputDialog(input)
-            }
-        }
-
-    fun testRegisteredNewProjectCanDeclineItsExactEmptyScaffoldWithoutWritingFiles() {
-        val root = Files.createTempDirectory("sarga-intellij-scaffold-review-").toRealPath()
-        val adapter = project.service<IntellijAdapter>()
-        try {
-            VfsRootAccess.allowRootAccess(testRootDisposable, root.toString())
-            val file = checkNotNull(VfsUtil.findFile(root, true))
-            val opened = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
-            adapter.projectChanged(ProjectChange(opened.workspace.root, opened, false))
-            UIUtil.dispatchAllInvocationEvents()
-            val old =
-                TestDialogManager.setTestInputDialog { prompt ->
-                    assertEquals("Directory name", prompt)
-                    "course-preview"
-                }
-            try {
-                select("Sarga Project Dialect") { it.single { name -> name == "KOTLIN" } }
-                select("Sarga Starter") { it.single { row -> row == "Empty project" } }
-                val review = declineDialog("Sarga.NewProject", file)
-                assertTrue(review, review.contains(root.resolve("course-preview").toString()))
-                assertTrue(review, review.contains("sarga.project.json"))
-            } finally {
-                TestDialogManager.setTestInputDialog(old)
-            }
-            assertFalse(Files.exists(root.resolve("course-preview")))
-        } finally {
-            adapter.projectChanged(ProjectChange(root.toUri(), null, false))
-            root.toFile().deleteRecursively()
-        }
-    }
 
     fun testPipelineInventoryUsesTheSdkRegistrationIdentityAndRevision() =
         withCourse(useRunFixture = true) { course, _ ->

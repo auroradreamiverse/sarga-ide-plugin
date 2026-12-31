@@ -58,7 +58,7 @@ internal class IntellijContextMenuTest : IntellijSdkPlatformTestCase() {
                     .add(inventoryNodeKey, rootNode)
                     .build()
             val projectEvent = popup(menu, projectView, ActionPlaces.PROJECT_VIEW_POPUP)
-            val projectActions = awaitActions(menu, projectEvent, "New Sarga Module")
+            val projectActions = awaitActions(menu, projectEvent, "Inspect Target")
             assertTrue(projectActions.any { it.templatePresentation.text == "Inspect Target" })
             assertFalse(projectActions.any { it.templatePresentation.text == "New Sarga Submodule" })
 

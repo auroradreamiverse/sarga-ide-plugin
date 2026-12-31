@@ -168,21 +168,6 @@ internal class IntellijAdapter(
         }
     }
 
-    fun retainProjectAfterDiscoveryFailure(previous: ProjectSnapshot) {
-        val root = previous.workspace.root
-        val path = Path.of(root).toAbsolutePath().normalize()
-        ApplicationManager.getApplication().invokeLater {
-            if (project.isDisposed || closedRoot(path)) return@invokeLater
-            val current = projects[path]?.project
-            if (current != null &&
-                current.problems.none { it.severity.equals("error", ignoreCase = true) }
-            ) {
-                return@invokeLater
-            }
-            updateProject(path, ProjectChange(root, previous, true))
-        }
-    }
-
     private fun closedRoot(path: Path) = removedRoots.any(path::startsWith) && roots.none(path::startsWith)
 
     private fun updateProject(

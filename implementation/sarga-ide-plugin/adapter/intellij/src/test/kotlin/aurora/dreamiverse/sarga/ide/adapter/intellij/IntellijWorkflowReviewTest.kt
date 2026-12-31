@@ -1,9 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ui.DialogWrapper
@@ -17,45 +14,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
-    fun testStarterReviewUsesTheSdkFilePlanAndShowsEmptyProjectAsAnOption() {
-        val sdk = environmentPath("SARGA_SDK_EXECUTABLE")
-        val root = Files.createTempDirectory("sarga-intellij-starter-review-").toRealPath()
-        try {
-            val choices = IntellijScaffoldChoices(requests)
-            val snapshot = interact { requests.read { it.openProject(OpenProject(root.toUri())) } }
-            val query =
-                ScaffoldStarterQuery(snapshot.workspace, root.toUri(), "project", sdk.toString(), snapshot.dialect)
-            val starters = interact { requests.read { it.projectStarters(query) } }
-            val starter =
-                starters.first {
-                    it.gameCombinations.isEmpty() && it.prerequisites.isEmpty() && it.toolchain != null
-                }
-            select("Sarga Starter") { labels ->
-                assertTrue(labels.contains("Empty project"))
-                labels.single { it.startsWith(starter.id + " ·") }
-            }
-            val selected = checkNotNull(interact { choices.starter(query) })
-            assertEquals(starter, selected.starter)
-            val plan = interact { requests.read { it.previewProject(starterRequest(query, starter)) } }
-            val detail = choices.detail(plan)
-            assertTrue(detail.contains("ring-workshop"))
-            assertTrue(detail.contains("build.gradle.kts"))
-            assertFalse(Files.exists(Path.of(plan.destination)))
-
-            select("Sarga Starter") { "Empty project" }
-            val empty = checkNotNull(interact { choices.starter(query) })
-            val offeredEmpty = starters.single { it.id == "empty" && it.wrapperMode == "verified" }
-            assertEquals(offeredEmpty, empty.starter)
-            assertTrue(offeredEmpty.targetIds.isEmpty())
-            assertNull(empty.gameSelection)
-
-            select("Sarga Starter", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.first() }
-            assertNull(interact { choices.starter(query) })
-        } finally {
-            root.toFile().deleteRecursively()
-        }
-    }
-
     fun testSavedBuildSelectionKeepsTheExactNativeCellAndAllowsCancellation() {
         val (_, target) = imported("SARGA_LSP_DISTANCE_PROJECT", "smoke")
         val build =
@@ -158,23 +116,4 @@ internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
         val failure = interact { runCatching { inspection.show(null, target, capture = true) }.exceptionOrNull() }
         assertEquals("Select a managed SDK run to capture runtime evidence.", failure?.message)
     }
-
-    private fun starterRequest(
-        query: ScaffoldStarterQuery,
-        starter: ScaffoldStarter,
-    ): ScaffoldRequest =
-        ScaffoldRequest(
-            workspace = query.workspace,
-            parent = query.parent,
-            name = "ring-workshop",
-            kind = query.kind,
-            sdk = query.sdk,
-            dialect = query.dialect,
-            starter = null,
-            modules = emptyList(),
-            capabilities = emptySet(),
-            targets = emptyList(),
-            wrapper = true,
-            selectedStarter = starter,
-        )
 }

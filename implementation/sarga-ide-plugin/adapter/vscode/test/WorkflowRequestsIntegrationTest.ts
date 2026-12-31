@@ -1,12 +1,12 @@
 import { strict as assert } from "node:assert";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type * as vscode from "vscode";
 import { CancellationToken, CancellationTokenSource, createMessageConnection, type MessageConnection } from "vscode-jsonrpc/node";
@@ -16,7 +16,7 @@ import type { ActionContextResult, ActionContextSelection, ActionSource, Prepare
 import type { PresentationWorkspaceSnapshot } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
-import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldProjectCatalogue, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
+import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldProjectCatalogue, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
 import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
 import { assertDialog, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
@@ -107,6 +107,9 @@ test("reads the bundled project types without opening any SDK workspace", async 
         });
         const sidebar = editor.openSidebar("sarga.projects");
         assert.ok(sidebar);
+        for (const command of ["sarga.newProject", "sarga.newModule", "sarga.newSubmodule"]) {
+            assert.equal(editor.registeredCommand(command), false);
+        }
         await editor.commands.executeCommand("sarga.newProjectForm");
         const form = webviewTabs().find(panel => panel.label === "New Sarga Project");
         assert.ok(form);
@@ -228,7 +231,7 @@ test("uses the selected Java workspace for contextual actions with a cancellatio
             { workspace: selected.workspace, subject: { resource: uri(java) } }, ignoreDiagnostics, cancellation.token);
         assert.deepEqual(result.scope.workspace, selected.workspace);
         assert.equal(result.scope.resource, uri(java));
-        assert.ok(result.actions.some(action => action.id === "project.new"));
+        assert.ok(!result.actions.some(action => action.id === "project.new"));
         assert.ok(result.actions.some(action => action.id === "project.inspect"));
     } finally {
         cancellation.dispose();
@@ -873,60 +876,6 @@ test("reports the actual Gradle preparation failure and retries the same publish
     assert.deepEqual(prepared.diagnostics, []);
     assert.deepEqual((await open(java)).workspace, unrelated.workspace);
     await assert.rejects(access(join(root, "build/sarga/targets/main/compiled/code.jar")), { code: "ENOENT" });
-});
-
-test("reviews SDK starter digests, cancels cleanly and discovers an empty nested module", {
-    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
-    timeout: 120_000,
-}, async () => {
-    const base = await open(sandbox);
-    const plan = async (parent: string, snapshot: ProjectSnapshot, kind: ScaffoldRequest["kind"], name: string,
-        dialect: ScaffoldRequest["dialect"], starterId: string, parentModule?: string) => {
-        const query: ScaffoldStarterQuery = { workspace: snapshot.workspace, parent: uri(parent), kind, sdk: "sarga", dialect };
-        const available = await requestWorkflow<readonly ScaffoldStarter[]>(connection, "sarga/project/starters", query, ignoreDiagnostics);
-        const selectedStarter = available.find(item => item.id === starterId &&
-            (!parentModule || item.parentModuleIds.includes(parentModule)));
-        assert.ok(selectedStarter, `Missing ${starterId} in ${kind} starter catalogue`);
-        assert.equal(selectedStarter.wrapperMode, kind === "project" ? "verified" : "preserve");
-        const request: ScaffoldRequest = { ...query, name, selectedStarter, modules: [], capabilities: [], targets: [],
-            wrapper: kind === "project", parentModule };
-        const result = await requestWorkflow<ScaffoldPlan>(connection, "sarga/project/preview", request, ignoreDiagnostics);
-        assert.deepEqual(result.diagnostics, []);
-        assert.ok(result.review?.files.some(item => item.path.endsWith("/sarga.project.json")));
-        assert.equal(fileURLToPath(result.destination).replace(/\/$/u, ""), join(parent, name));
-        return result;
-    };
-    const apply = async (selection: ScaffoldPlan) => {
-        const grant: ActionGrant = { workspace: selection.workspace, action: "project.create", trusted: true,
-            selectionFingerprint: selection.fingerprint, confirmation: randomUUID() };
-        const created = await requestWorkflow<string>(connection, "sarga/project/create", { selection, grant }, ignoreDiagnostics);
-        const folder = fileURLToPath(created).replace(/\/$/u, "");
-        assert.equal(fileURLToPath(selection.destination).replace(/\/$/u, ""), folder);
-        assert.ok(selection.review?.files.length);
-        for (const { path, after } of selection.review.files) {
-            assert.equal(createHash("sha256").update(await readFile(new URL(path))).digest("hex"), after.digest, path);
-        }
-        return folder;
-    };
-    const declined = await plan(sandbox, base, "project", "unapplied-review", "JAVA", "empty");
-    await assert.rejects(access(new URL(declined.destination)), { code: "ENOENT" });
-    const studio = await apply(await plan(sandbox, base, "project", "review-studio", "KOTLIN", "model-test"));
-    const emptyJava = await apply(await plan(sandbox, base, "project", "review-java", "JAVA", "empty"));
-    const initial = await open(studio);
-    assert.equal(initial.dialect, "KOTLIN");
-    assert.deepEqual(initial.targets.map(item => item.ref.target).sort(), ["main", "smoke"]);
-    const assets = await apply(await plan(studio, initial, "module", "review-assets", "KOTLIN", "empty"));
-    const refreshed = await open(studio);
-    assert.ok(refreshed.declaredModules?.[":review-assets"]);
-    await apply(await plan(assets, refreshed, "submodule", "review-references", "KOTLIN", "empty", ":review-assets"));
-    const nested = await open(studio);
-    assert.deepEqual(Object.keys(nested.declaredModules ?? {}).sort(), [":", ":review-assets", ":review-assets:review-references"]);
-    assert.ok(nested.targets.every(item => item.ref.module === ":"));
-    const javaSnapshot = await open(emptyJava);
-    assert.equal(javaSnapshot.dialect, "JAVA");
-    assert.deepEqual(javaSnapshot.targets, []);
-    await assert.rejects(access(join(studio, ".gradle")), { code: "ENOENT" });
-    await assert.rejects(access(join(emptyJava, ".gradle")), { code: "ENOENT" });
 });
 
 function operation<T>(method: string, input: unknown): Promise<T> {

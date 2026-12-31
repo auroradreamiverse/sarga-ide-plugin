@@ -31,7 +31,6 @@ const { verifyCreativeReviews } = require("./verifyCreativeReviews") as typeof i
 const { verifyDeliveryReviews } = require("./verifyDeliveryReviews") as typeof import("./verifyDeliveryReviews");
 const { verifyDestinationBuild } = require("./verifyDestinationBuild") as typeof import("./verifyDestinationBuild");
 const { verifyEvidenceLinks, verifyScopedResults } = require("./verifyEvidenceLinks") as typeof import("./verifyEvidenceLinks");
-const { verifyProjectReviews } = require("./verifyProjectReviews") as typeof import("./verifyProjectReviews");
 const { verifyRunDebugHandoff } = require("./verifyRunDebugHandoff") as typeof import("./verifyRunDebugHandoff");
 const { verifyRuntimeCaptureReview } = require("./verifyRuntimeCaptureReview") as typeof import("./verifyRuntimeCaptureReview");
 const { verifyRuntimeInspection } = require("./verifyRuntimeInspection") as typeof import("./verifyRuntimeInspection");
@@ -94,7 +93,6 @@ test("routes standalone Presentation through the project tree, command and resou
     const sdk = target("lotus-ring");
     return verifyPresentationWorkbench(root, local, project({ ...sdk, workspace: { ...sdk.workspace, root: root.toString() } }));
 });
-test("reviews project and module creation, cancel and conflict before materialization", () => verifyProjectReviews(root, local));
 test("pins destination-bound native builds and launches the exact primary receipt", () => verifyDestinationBuild(context, root, local));
 test("forwards run, role, Stop and reviewed attach to the native adapter", () => verifyRunDebugHandoff(context, root, local));
 test("keeps Test Explorer outcomes and retained retries on the reviewed cell", () => verifyNativeTestController(root, local));

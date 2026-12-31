@@ -18,21 +18,10 @@ internal class WorkspaceActionCatalogue(
     private val presentation: PresentationCreativeClientApi? = null,
 ) {
     fun project(
-        scope: ActionContextScope,
         project: ProjectSnapshot?,
         targets: List<TargetModel>,
-        directory: Boolean,
     ): List<ContextualAction> =
-        buildList {
-            if (directory) add(ContextualAction("project.new", "New Sarga Project", emptyList()))
-            if (project != null) {
-                val kind = if (scope.module == null || scope.module == ":") "module" else "submodule"
-                val title = if (kind == "module") "Module" else "Submodule"
-                add(ContextualAction("project.add-$kind", "New Sarga $title", emptyList()))
-                addAll(projectViews(project, targets))
-                addAll(execution.actions(targets, project))
-            }
-        }
+        if (project == null) emptyList() else projectViews(project, targets) + execution.actions(targets, project)
 
     fun target(
         target: TargetModel,

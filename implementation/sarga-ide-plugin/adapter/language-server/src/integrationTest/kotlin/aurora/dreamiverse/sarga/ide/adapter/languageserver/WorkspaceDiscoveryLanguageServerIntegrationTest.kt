@@ -444,7 +444,7 @@ class WorkspaceDiscoveryLanguageServerIntegrationTest {
                 assertEquals("PRESENTATION_PIN_NOT_INSTALLED", gallery.diagnostic?.code)
                 val build = menu.actions.single { it.id == "build.target" }
                 assertEquals(listOf(target), build.candidates.map { it.target })
-                assertEquals(subject == folderSubject, menu.actions.any { it.id == "project.new" })
+                assertFalse(menu.actions.any { it.id == "project.new" })
             }
 
             val oldWorkspace = project.workspace.copy(revision = project.workspace.revision - 1)

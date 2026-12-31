@@ -34,9 +34,6 @@
         <group id="Sarga.ProjectActions" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaContextMenu" text="Sarga" popup="true">
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-            <action id="Sarga.NewProject" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaProject" text="New Sarga Project"/>
-            <action id="Sarga.NewModule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaModule" text="New Sarga Module"/>
-            <action id="Sarga.NewSubmodule" class="aurora.dreamiverse.sarga.ide.adapter.intellij.NewSargaSubmodule" text="New Sarga Submodule"/>
             <action id="Sarga.SelectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SelectSargaTarget" text="Select Sarga Target"/>
             <action id="Sarga.InspectTarget" class="aurora.dreamiverse.sarga.ide.adapter.intellij.InspectSargaTarget" text="Inspect Target"/>
         </group>

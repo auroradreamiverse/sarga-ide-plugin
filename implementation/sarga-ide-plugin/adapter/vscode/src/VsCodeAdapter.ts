@@ -85,9 +85,6 @@ export class VsCodeAdapter {
             await this.openResult(candidate.evidence.ref);
         };
         return new Map<string, ContextualActionHandler>([
-            ["project.new", async ({ scope }) => this.createFromScope("project", scope.resource)],
-            ["project.add-module", async ({ scope }) => this.createFromScope("module", scope.resource)],
-            ["project.add-submodule", async ({ scope }) => this.createFromScope("submodule", scope.resource)],
             ["project.inspect", async ({ scope, candidate }) => {
                 await this.targetDetails.open(scope.resource && vscode.Uri.parse(scope.resource), candidate?.target);
             }],
@@ -109,11 +106,6 @@ export class VsCodeAdapter {
                 workspace: result.test.target.workspace, subject: { workflow: { testResult: result } },
             }))
             : this.creative.inspectSaved(ref);
-    }
-
-    private async createFromScope(kind: "project" | "module" | "submodule", resource?: string): Promise<void> {
-        if (!resource) throw new Error("Select a folder or Sarga project for this action.");
-        await this.projects.create(kind, vscode.Uri.parse(resource));
     }
 
     dispose(): Promise<void> {

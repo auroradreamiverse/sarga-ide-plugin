@@ -37,6 +37,7 @@ internal class IntellijScaffoldProjectFormTest : IntellijSdkPlatformTestCase() {
                     checkNotNull(current)
                 }
             }
+        val projectLocation = Files.createTempDirectory("sarga-intellij-creation-")
         try {
             val combos = UIUtil.findComponentsOfType(file.view, ComboBox::class.java)
             val types = combos.single { it.accessibleContext.accessibleName == "Project type" }
@@ -55,6 +56,8 @@ internal class IntellijScaffoldProjectFormTest : IntellijSdkPlatformTestCase() {
             assertEquals("game", (layouts.selectedItem as ScaffoldLayoutOption).id)
             assertFalse(layouts.parent.isVisible)
             val fields = UIUtil.findComponentsOfType(file.view, JBTextField::class.java)
+            val location = fields.single { it.accessibleContext.accessibleName == "Location" }
+            location.text = projectLocation.toRealPath().toString()
             fields.single { it.accessibleContext.accessibleName == "Name" }.text = "Beacon Course"
             fields.single { it.accessibleContext.accessibleName == "Assemblies folder" }.text = "levels"
             val tabs = checkNotNull(UIUtil.findComponentOfType(file.view, JBTabbedPane::class.java))
@@ -75,6 +78,7 @@ internal class IntellijScaffoldProjectFormTest : IntellijSdkPlatformTestCase() {
             createReviewedProject(file, tabs)
         } finally {
             manager.closeFile(file)
+            projectLocation.toFile().deleteRecursively()
         }
     }
 

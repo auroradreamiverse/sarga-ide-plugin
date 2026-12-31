@@ -12,7 +12,6 @@ import { verifyCreativeReviews } from "./verifyCreativeReviews";
 import { verifyDeliveryReviews } from "./verifyDeliveryReviews";
 import { verifyDestinationBuild } from "./verifyDestinationBuild";
 import { verifyEvidenceLinks, verifyScopedResults } from "./verifyEvidenceLinks";
-import { verifyProjectReviews } from "./verifyProjectReviews";
 import { verifyRunDebugHandoff } from "./verifyRunDebugHandoff";
 import { verifyRuntimeCaptureReview } from "./verifyRuntimeCaptureReview";
 import { verifyTestAdmission } from "./verifyTestAdmission";
@@ -30,7 +29,6 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         await verifyDestinationBuild(context, root, portFile);
         await verifyRunDebugHandoff(context, root, portFile);
         await verifyRuntimeCaptureReview(root, portFile);
-        await verifyProjectReviews(root, portFile);
         await verifyDeliveryReviews(context, root, portFile);
         await verifyWorkflowTransport(portFile);
         await verifyEvidenceLinks(context, root);

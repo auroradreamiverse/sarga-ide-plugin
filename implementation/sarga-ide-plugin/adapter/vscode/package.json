@@ -57,9 +57,6 @@
       { "command": "sarga.debugActions", "title": "Sarga Actions", "icon": "$(list-selection)" },
       { "command": "sarga.operationActions", "title": "Active Operations", "category": "Sarga" },
       { "command": "sarga.newProjectForm", "title": "New Project", "category": "Sarga", "icon": "$(new-folder)" },
-      { "command": "sarga.newProject", "title": "New Sarga Project", "category": "Sarga" },
-      { "command": "sarga.newModule", "title": "New Sarga Module", "category": "Sarga" },
-      { "command": "sarga.newSubmodule", "title": "New Sarga Submodule", "category": "Sarga" },
       { "command": "sarga.selectTarget", "title": "Select Target", "category": "Sarga" },
       { "command": "sarga.inspectTarget", "title": "Inspect Target", "category": "Sarga" },
       { "command": "sarga.build", "title": "Build Target", "category": "Sarga" },
@@ -107,7 +104,6 @@
     ],
     "menus": {
       "commandPalette": [
-        { "command": "sarga.newProject", "when": "false" },
         { "command": "sarga.resourceActions", "when": "false" },
         { "command": "sarga.projectViewActions", "when": "false" },
         { "command": "sarga.collapseProjectTree", "when": "false" },

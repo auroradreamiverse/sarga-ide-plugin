@@ -184,7 +184,7 @@ internal class IntellijScaffoldProjectForm(
 
     private fun projectCreated(root: java.net.URI) {
         val path = Path.of(root)
-        val base = project.basePath?.let(Path::of)?.toRealPath()
+        val base = project.basePath?.let { runCatching { Path.of(it).toRealPath() }.getOrNull() }
         val inside = base != null && path.startsWith(base)
         val open: (() -> Unit)? = if (inside) null else ({ ProjectUtil.openOrImport(path, project, true) })
         review.created(path, open)
