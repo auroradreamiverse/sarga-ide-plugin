@@ -147,9 +147,10 @@ window.addEventListener("message", event => {
     iconAction(fullScreen, state.fullScreen ? "Exit Full Screen" : "Full Screen", state.fullScreen ? "exit" : "full", state.fullScreen);
     iconAction(split, state.split ? "Single view" : "Split view", state.split ? "single" : "split", state.split);
     split.dataset.action = state.split ? "single" : "split";
+    split.hidden = state.fullScreen;
     panes.forEach((pane, index) => {
         pane.style.order = index === state.first ? 0 : 1;
-        pane.hidden = !state.split && index !== state.first;
+        pane.hidden = state.fullScreen ? index !== state.focused : !state.split && index !== state.first;
         pane.classList.toggle("focused", index === state.focused);
         const focus = pane.querySelector("header button");
         focus.hidden = !state.split;
@@ -309,7 +310,6 @@ button:hover { background: var(--vscode-button-secondaryHoverBackground); }
 }
 #storyboard-player.full-screen .storyboard-panes { height: 100%; gap: 2px; min-height: 0; }
 #storyboard-player.full-screen .storyboard-pane { padding: 0; border-radius: 0; border-width: 0; min-height: 0; }
-#storyboard-player.full-screen.comparison .storyboard-pane.focused { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 #storyboard-player.full-screen .storyboard-pane header { display: none; }
 #storyboard-player.full-screen .storyboard-content { height: 100%; display: grid; grid-template-rows: minmax(0, 95%) 5%; }
 #storyboard-player.full-screen .storyboard-content h1 { display: none; }

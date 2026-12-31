@@ -26,7 +26,7 @@ registerEditorHost();
 
 const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
 const { verifyPresentationBrowse, verifyPresentationRejections, verifyPresentationPlayback, verifyPresentationExport,
-    verifyPresentationReceipts, verifyPresentationWorkbench } = require("./verifyPresentationGallery") as typeof import("./verifyPresentationGallery");
+    verifyPresentationReceipts, verifyPresentationWorkbench, verifyStoryboardComparison } = require("./verifyPresentationGallery") as typeof import("./verifyPresentationGallery");
 const { verifyCreativeReviews } = require("./verifyCreativeReviews") as typeof import("./verifyCreativeReviews");
 const { verifyDeliveryReviews } = require("./verifyDeliveryReviews") as typeof import("./verifyDeliveryReviews");
 const { verifyDestinationBuild } = require("./verifyDestinationBuild") as typeof import("./verifyDestinationBuild");
@@ -93,6 +93,8 @@ test("opens the exact standalone Presentation board through the project tree", (
     const sdk = target("lotus-ring");
     return verifyPresentationWorkbench(root, local, project({ ...sdk, workspace: { ...sdk.workspace, root: root.toString() } }));
 });
+test("keeps comparison positions through storyboard Full Screen and Escape", () => verifyStoryboardComparison(local));
+
 test("exposes Run through scoped project actions after removing the legacy launchers", () => {
     const manifest = require("../../package.json") as {
         contributes: { commands: readonly { command: string }[]; menus: Record<string, readonly { command: string }[]> };

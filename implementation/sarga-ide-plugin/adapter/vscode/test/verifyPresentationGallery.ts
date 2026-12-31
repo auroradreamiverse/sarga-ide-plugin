@@ -14,6 +14,7 @@ import { VsCodeProjectActions } from "../src/VsCodeProjectActions";
 import { VsCodeProjectTree } from "../src/VsCodeProjectTree";
 import { VsCodePresentationGallery } from "../src/VsCodePresentationGallery";
 import { VsCodePresentationView } from "../src/VsCodePresentationView";
+import { VsCodeStoryboardWorkspace } from "../src/VsCodeStoryboardWorkspace";
 import { acceptPrompt, fillInputBox, assertDialog, assertQuickPickActions, chooseDialogButton, chooseQuickPickItem,
     dismissQuickInput, until } from "./local/EditorPrompts";
 import { assertWebview, webviewTabs } from "./local/EditorWebviews";
@@ -471,4 +472,49 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         changes.dispose();
         fixture.views.dispose();
     }
+}
+
+export async function verifyStoryboardComparison(port: string): Promise<void> {
+    const views = new ReadOnlyViews();
+    const displayed: boolean[] = [];
+    const player = new VsCodeStoryboardWorkspace(views, () => {}, async on => { displayed.push(on); }, error => assert.fail(String(error)));
+    const expect = (query: string) => assertWebview(port, "Storyboard Player", query);
+    const click = (id: string) => expect(`(() => { document.querySelector("${id}").click(); return true; })()`);
+    const key = (name: string) => expect(`(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}", bubbles: true }));
+        return true;
+    })()`);
+    const first = '<figure><img alt="Left board" src="' + cover + '"></figure><nav>' +
+        '<button data-image-zoom="fit">Fit</button><span class="storyboard-scale">Fit</span><output>1 / 2</output></nav>';
+    let panel = 1;
+    const second = (count: number) => '<figure><img alt="Right board" src="' + cover + '"></figure><nav>' +
+        '<button data-image-zoom="fit">Fit</button><span class="storyboard-scale">Fit</span><output>' +
+        count + ' / 3</output></nav>';
+    try {
+        player.replace(player.begin(), { html: first });
+        await expect('document.querySelector("output")?.textContent === "1 / 2"');
+        await click("#storyboard-split");
+        player.replace(player.begin(), { html: second(panel), navigate: direction => {
+            panel += direction === "next" ? 1 : -1;
+            return second(panel);
+        } });
+        await expect('document.querySelectorAll("output").length === 2');
+        await click("#storyboard-full-screen");
+        await expect(`document.querySelector("#storyboard-player").classList.contains("full-screen")
+            && document.querySelector("#storyboard-split").hidden
+            && document.querySelector('[data-pane="0"]').hidden
+            && !document.querySelector('[data-pane="1"]').hidden`);
+        await key("ArrowRight");
+        await expect(`document.querySelector('[data-pane="1"] output').textContent === "2 / 3"`);
+        await expect(`(() => {
+            const image = document.querySelector('[data-pane="1"] img');
+            image.dispatchEvent(new WheelEvent("wheel", {bubbles:true, cancelable:true, ctrlKey:true, deltaY:-120}));
+            return image.style.transform.includes("scale(1.34");
+        })()`);
+        await key("Escape");
+        await expect(`Array.from(document.querySelectorAll("[data-pane]")).every(pane => !pane.hidden)
+            && document.querySelector('[data-pane="0"] output').textContent === "1 / 2"
+            && document.querySelector('[data-pane="1"] output').textContent === "2 / 3"`);
+        assert.deepEqual(displayed, [true, false]);
+    } finally { views.dispose(); }
 }
