@@ -5,11 +5,13 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementBinding
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
@@ -25,19 +27,45 @@ import javax.swing.BoxLayout
 import javax.swing.Icon
 import javax.swing.JPanel
 
+internal val storyboardRowKey = DataKey.create<PresentationBoardRef>("sarga.storyboard.row")
+
 /** The Sarga tool window uses direct menu actions for the exact selected tree row. */
 internal class SargaSidebarMenu : DefaultActionGroup() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
     override fun getChildren(event: AnActionEvent?): Array<AnAction> {
-        val project = event?.project
-        val node = event?.getData(inventoryNodeKey)
-        if (project == null || node == null) return AnAction.EMPTY_ARRAY
-        val actions = SidebarEligibility.actionsFor(node, itemTarget(node))
-        return if (actions.isEmpty()) {
-            SargaContextMenu().getChildren(event)
-        } else {
-            actions.map { ItemAction(project, node, it) }.toTypedArray()
+        val project = event?.project ?: return AnAction.EMPTY_ARRAY
+        val board = event.getData(storyboardRowKey)
+        val node = event.getData(inventoryNodeKey)
+        return when {
+            board != null -> {
+                arrayOf(OpenBoard(board))
+            }
+
+            node != null -> {
+                SidebarEligibility
+                    .actionsFor(node, itemTarget(node))
+                    .map {
+                        ItemAction(project, node, it)
+                    }.toTypedArray()
+            }
+
+            else -> {
+                AnAction.EMPTY_ARRAY
+            }
+        }
+    }
+
+    private class OpenBoard(
+        private val board: PresentationBoardRef,
+    ) : AnAction("Open", null, AllIcons.Actions.MenuOpen) {
+        override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+        override fun actionPerformed(event: AnActionEvent) {
+            val project = event.project ?: return
+            project.service<IntellijRequests>().action {
+                project.service<IntellijPresentationGallery>().openPlayer(board)
+            }
         }
     }
 
@@ -420,7 +448,7 @@ private class IntellijSidebarActions(
         selector: String,
         action: SidebarAction,
     ) {
-        val reader = IntellijProjectInventory(requests, project.service())
+        val reader = IntellijProjectInventory(requests)
         val registration = checkNotNull(reader.pipeline(target.ref, selector))
         val source = checkNotNull(registration.ref)
         val request = PipelineRequest(target.ref, source, null, emptyList(), null, null, registration)

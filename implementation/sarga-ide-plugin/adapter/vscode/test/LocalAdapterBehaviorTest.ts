@@ -16,7 +16,7 @@ import { OperationPhase } from "../src/SargaProtocol";
 import type { ActionGrant, ArtefactRef, BuildAction, BuildRequest, BuildRunRequest, LaunchRequest, OperationProgress, ProjectChange, ProjectSnapshot, RunDestination, RunRef, RunSession, TargetModel, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
 import type { SavedRunConfiguration } from "../src/RunEntrySelections";
 import type { PreparedEntryLaunch } from "../src/VsCodeRunDebugViews";
-import { acceptPrompt, assertDialog, assertInputValidation, assertQuickPickActions, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox, until } from "./local/EditorPrompts";
+import { acceptPrompt, assertDialog, assertInputValidation, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox, until } from "./local/EditorPrompts";
 import { registerEditorHost } from "./local/registerEditorHost";
 import { assertWebview } from "./local/EditorWebviews";
 
@@ -89,7 +89,7 @@ test("closes only the selected Presentation playback lease using its current rev
 test("stages animatic export only after reviewing the selected timing and encoding", () => verifyPresentationExport(root, local));
 test("reopens Presentation and SDK receipts through their proper owner", () => verifyPresentationReceipts(root, local));
 
-test("routes standalone Presentation through the project tree, command and resource menu", () => {
+test("opens the exact standalone Presentation board through the project tree", () => {
     const sdk = target("lotus-ring");
     return verifyPresentationWorkbench(root, local, project({ ...sdk, workspace: { ...sdk.workspace, root: root.toString() } }));
 });
@@ -515,54 +515,34 @@ test("reopens a named run on the same destination and requires a new review afte
     }
 });
 
-test("cancels the contextual picker on caret movement and refuses a changed resource choice", async () => {
+test("rejects a changed direct action choice before dispatch", async () => {
     const ref = target("course");
-    const sourcePath = Utils.joinPath(URI.file(directory), "Open.sarga");
-    const clicked = Utils.joinPath(URI.file(directory), "Clicked.sarga");
-    await writeFile(sourcePath.fsPath, "fun openSource() = 1\n");
-    await writeFile(clicked.fsPath, "fun clickedSource() = 2\n");
-    const doc = await editor.workspace.openTextDocument(sourcePath);
-    await editor.window.showTextDocument(doc);
+    const resource = URI.file(join(directory, "Clicked.sarga")).toString();
     const projects = new Emitter<ProjectChange>();
-    let label = "Published target";
-    const handedOff: ContextualActionInvocation[] = [];
     const selections: ActionContextSelection[] = [];
+    let dispatched = false;
+    let read = 0;
     const actions = new VsCodeContextualActions({
         projectFor: async () => ({ root: ref.workspace.root, project: project(ref), diagnostics: [], needsImport: false }),
         onProjectChanged: projects.event,
     }, {
-        command: (name, callback) => editor.commands.registerCommand(name, callback),
+        command: editor.commands.registerCommand,
         async read<T>(method: string, value: unknown): Promise<T> {
             assert.equal(method, "sarga/actions/context");
             selections.push(value as ActionContextSelection);
-            return { scope: { workspace: ref.workspace }, actions: [{ id: "build.target", label: "Build Target",
+            const label = ++read === 1 ? "Published target" : "Changed target";
+            return { scope: { workspace: ref.workspace }, actions: [{ id: "build.target", label: "Build",
                 candidates: [{ label, target: ref, requiresGradlePreparation: false }] }] } as T;
         },
-    }, new Map([["build.target", async invocation => { handedOff.push(invocation); }]]),
-        () => undefined, async () => undefined, { prepare: async invocation => invocation });
-    const bindings = actions.bind();
+    }, new Map([["build.target", async () => { dispatched = true; }]]),
+        async () => undefined, { prepare: async invocation => invocation });
     try {
-        const opening = editor.commands.executeCommand("sarga.actions");
-        void opening.catch(() => {});
-        await assertQuickPickActions(local, "Sarga Actions", ["Build Target"]);
-        const moved = new editor.Position(0, 5);
-        editor.selectRange(new editor.Range(moved, moved));
-        await opening;
-        assert.equal(handedOff.length, 0);
-        assert.ok("source" in selections[0].subject);
-
-        const outOfDate = editor.commands.executeCommand("sarga.resourceActions", clicked);
-        void outOfDate.catch(() => {});
-        await assertQuickPickActions(local, "Sarga Actions", ["Build Target"]);
-        label = "Changed target";
-        await chooseQuickPickItem(local, "Sarga Actions", "Build Target");
-        await outOfDate;
+        const selection = { workspace: ref.workspace, subject: { resource } };
+        await actions.openSelection(selection, "build.target");
         await assertWorkbenchNotification(local, "The Sarga selection changed.");
-        assert.equal(handedOff.length, 0);
-        assert.deepEqual(selections.slice(1).map(item => item.subject),
-            [{ resource: clicked.toString() }, { resource: clicked.toString() }]);
+        assert.equal(dispatched, false);
+        assert.deepEqual(selections, [selection, selection]);
     } finally {
-        bindings.forEach(item => item.dispose());
         actions.dispose();
         projects.dispose();
     }
@@ -898,160 +878,37 @@ test("dispatches native source commands and rejects an edit when its review lose
     } finally { bindings.forEach(item => item.dispose()); }
 });
 
-test("resolves tree, pipeline, operation and debugger actions from their exact selected resources", async () => {
-    const ref = target("course");
-    const workspace = ref.workspace;
-    const module = Utils.joinPath(URI.file(directory), "lighting");
-    const sourceFile = Utils.joinPath(module, "Lighting.sarga");
-    const pipeline = Utils.joinPath(module, "scenes.yml");
-    const yaml = "stages:\n  preview:\n    task: ':preview'\n";
-    await mkdir(module.fsPath);
-    await Promise.all([writeFile(sourceFile.fsPath, "fun lighting() = 1\n"), writeFile(pipeline.fsPath, yaml)]);
-    const model = { ...project(ref), declaredModules: { ":lighting": module.toString() } };
-    const events = new Emitter<ProjectChange>();
-    const received: ActionContextSelection[] = [];
+test("rechecks the selected operation before dispatching its cancellation", async () => {
+    const workspace = target("course").workspace;
+    const projects = new Emitter<ProjectChange>();
+    const operationId = "lighting-render";
+    let sequence = 0;
+    const selections: ActionContextSelection[] = [];
     const dispatched: ContextualActionInvocation[] = [];
-    const archive: ArtefactRef = { target: ref, uri: Utils.joinPath(module, "course.unreal").toString(),
-        identity: "course-archive", receiptId: "course-receipt", format: "sarga.unreal.package" };
-    const debugged: RunRef = { id: "lighting-test", entryId: ":beacon", role: "editor", processId: "3094", destinationId: "desktop-packaged", build: archive };
-    let activeDebug: RunRef | undefined;
-    let operationId: string | undefined;
-    let next: (selection: ActionContextSelection) => ActionContextResult = selection => ({ scope: { workspace: selection.workspace }, actions: [] });
-    const handlers = new Map([
-        "results.project", "storyboard.gallery", "build.target", "pipeline.inspect", "source.definition", "operation.cancel", "run.inspect",
-    ].map(id => [id, async (invocation: ContextualActionInvocation) => { dispatched.push(invocation); }] as const));
-    const actions = new VsCodeContextualActions({
-        projectFor: async resource => resource.fsPath === directory || resource.fsPath.startsWith(directory + sep)
-            ? { root: workspace.root, project: model, diagnostics: [], needsImport: false } : undefined,
-        onProjectChanged: events.event,
-    }, {
-        command: (name, callback) => editor.commands.registerCommand(name, callback),
+    const actions = new VsCodeContextualActions({ projectFor: async () => undefined, onProjectChanged: projects.event }, {
+        command: editor.commands.registerCommand,
         async read<T>(method: string, value: unknown): Promise<T> {
             assert.equal(method, "sarga/actions/context");
-            const selection = value as ActionContextSelection;
-            received.push(selection);
-            return next(selection) as T;
+            selections.push(value as ActionContextSelection);
+            return { scope: {}, actions: [{ id: "operation.cancel", label: "Cancel Operation",
+                candidates: [{ label: "Lighting render", requiresGradlePreparation: false, workflow: {
+                    active: { id: operationId, workspace, progress: { sequence: ++sequence, stage: "render",
+                        phase: OperationPhase.Running, diagnostics: [], outputs: [] } }, artefacts: [], logUris: [],
+                } }] }] } as T;
         },
-    }, handlers, () => activeDebug, async () => operationId, { prepare: async invocation => invocation });
+    }, new Map([["operation.cancel", async invocation => { dispatched.push(invocation); }]]),
+        async () => operationId, { prepare: async invocation => invocation });
     const bindings = actions.bind();
-    const invoke = (command: string, location?: unknown) => {
-        const running = editor.commands.executeCommand(command, location);
-        void running.catch(() => {});
-        return running;
-    };
-    const select = async (command: string, location: unknown, label: string, candidate?: string) => {
-        const running = invoke(command, location);
-        await chooseQuickPickItem(local, "Sarga Actions", label);
-        if (candidate) await chooseQuickPickItem(local, label, candidate);
-        await running;
-    };
-    const choice = (label: string, target?: TargetRef): ContextualActionCandidate =>
-        ({ label, target, requiresGradlePreparation: false });
-    const scope = { workspace };
     try {
-        const rootItem = new ProjectTreeItem("project", "course", "Course", { root: workspace.root });
-        const moduleItem = new ProjectTreeItem("module", "lighting", "Lighting", { root: workspace.root, module: ":lighting" });
-        const removedItem = new ProjectTreeItem("module", "retired", "Retired", { root: workspace.root, module: ":retired" });
-        const elsewhere = new ProjectTreeItem("project", "other", "Other", { root: "file:///unopened-sarga-project/" });
-        const readOnly = new ProjectTreeItem("entry", "notice", "No runs", { root: workspace.root, entry: { id: "notice", label: "No runs" } });
-        await invoke("sarga.resourceActions", "wrong selection");
-        await invoke("sarga.resourceActions", readOnly);
-        await invoke("sarga.operationActions");
-        await invoke("sarga.debugActions");
-        assert.equal(received.length, 0);
-        await assert.rejects(invoke("sarga.resourceActions", removedItem), /no longer available/u);
-        await assert.rejects(invoke("sarga.resourceActions", elsewhere), /current Sarga project/u);
-        await assert.rejects(invoke("sarga.pipelineSourceActions", URI.parse("https://example.invalid/scenes.yml")), /saved Sarga or YAML/u);
-        await invoke("sarga.resourceActions", moduleItem);
-        assert.deepEqual(received.at(-1), { workspace, subject: { resource: module.toString() } });
-        await assertWorkbenchNotification(local, "No Sarga actions apply to this selection");
-
-        const candidates = [choice("Course target", ref), choice("Lighting target", { ...ref, target: "lighting" })];
-        next = () => ({ scope: { workspace, resource: workspace.root }, actions: [
-            { id: "results.project", label: "Project Results", candidates },
-            { id: "storyboard.gallery", label: "Storyboard Gallery", candidates },
-        ] });
-        await select("sarga.resourceActions", rootItem, "Project Results");
-        await select("sarga.resourceActions", rootItem, "Storyboard Gallery");
-        assert.deepEqual(dispatched.map(item => [item.action.id, item.candidate]), [["results.project", undefined], ["storyboard.gallery", undefined]]);
-
-        const targetItem = new ProjectTreeItem("target", "course", "Course", { root: workspace.root, target: ref });
-        const diagnostic = { code: "MISSING_PROFILE", message: "Verify the lighting toolchain", severity: "error" as const };
-        const withCandidates = (diagnose: boolean) => ({ scope, actions: [{
-            id: "build.target", label: "Build Target", candidates: [candidates[0], { ...candidates[1], diagnostic: diagnose ? diagnostic : undefined }],
-        }] });
-        next = () => withCandidates(false);
-        const cancelled = invoke("sarga.resourceActions", targetItem);
-        await chooseQuickPickItem(local, "Sarga Actions", "Build Target");
-        await dismissQuickInput(local, "Build Target");
-        await cancelled;
-        assert.equal(dispatched.length, 2);
-        let refreshes = 0;
-        next = () => withCandidates(++refreshes === 2);
-        await select("sarga.resourceActions", targetItem, "Build Target", "Lighting target");
-        await assertWorkbenchNotification(local, "MISSING_PROFILE: Verify the lighting toolchain");
-        assert.equal(dispatched.length, 2);
-        next = () => withCandidates(false);
-        await select("sarga.resourceActions", targetItem, "Build Target", "Lighting target");
-        assert.deepEqual(dispatched.at(-1)?.selection.subject, { target: ref });
-        assert.equal(dispatched.at(-1)?.candidate?.target?.target, "lighting");
-
-        const document = await editor.workspace.openTextDocument(sourceFile);
-        await editor.window.showTextDocument(document);
-        next = () => ({ scope, actions: [{ id: "source.definition", label: "Go to Definition", candidates }] });
-        await select("sarga.actions", undefined, "Go to Definition");
-        await assertWorkbenchNotification(local, "Select the active Sarga target for this document");
-        next = () => ({ scope: { ...scope, preferredTarget: ref }, actions: [{ id: "source.definition", label: "Go to Definition", candidates }] });
-        await select("sarga.actions", undefined, "Go to Definition");
-        assert.equal(dispatched.at(-1)?.candidate?.target?.target, "course");
-        let changes = 0;
-        next = () => ({ scope, actions: [{ id: "source.definition", label: "Go to Definition", candidates: [candidates[0]],
-            diagnostic: ++changes === 2 ? diagnostic : undefined }] });
-        await select("sarga.actions", undefined, "Go to Definition");
-        await assertWorkbenchNotification(local, diagnostic.message);
-        assert.equal(dispatched.length, 4);
-        next = () => withCandidates(false);
-        const changing = invoke("sarga.resourceActions", targetItem);
-        await chooseQuickPickItem(local, "Sarga Actions", "Build Target");
-        await assertQuickPickActions(local, "Build Target", ["Course target", "Lighting target"]);
-        events.fire({ root: workspace.root, project: { ...model, workspace: { ...workspace, revision: 2 } }, diagnostics: [], needsImport: false });
-        await changing;
-        assert.equal(dispatched.length, 4);
-
-        const yamlDoc = await editor.workspace.openTextDocument(pipeline);
-        await editor.window.showTextDocument(yamlDoc);
-        next = () => ({ scope: {}, actions: [{ id: "pipeline.inspect", label: "Inspect Pipeline", candidates: [] }] });
-        await select("sarga.pipelineSourceActions", undefined, "Inspect Pipeline");
-        assert.deepEqual(received.at(-1)?.subject, { workflow: { pipelineSource: {
-            uri: pipeline.toString(), contentDigest: createHash("sha256").update(yaml).digest("hex"),
-        } } });
-        yamlDoc.apply([new editor.TextEdit(new editor.Range(0, 0, 0, 0), "# updated\n")]);
-        await assert.rejects(invoke("sarga.pipelineSourceActions", pipeline), /Save the pipeline definition/u);
-
-        operationId = "lighting-render";
-        let sequence = 0;
-        next = () => ({ scope: {}, actions: [{ id: "operation.cancel", label: "Cancel Operation",
-            candidates: [{ ...choice("Lighting render"), workflow: { active: { id: operationId!, workspace,
-                progress: { sequence: ++sequence, stage: "render", phase: OperationPhase.Running, diagnostics: [], outputs: [] } },
-            artefacts: [], logUris: [] } }] }] });
-        await select("sarga.operationActions", undefined, "Cancel Operation");
-        assert.deepEqual(received.at(-1)?.subject, { workflow: { operationId } });
-        assert.equal(dispatched.at(-1)?.candidate?.workflow?.active?.progress?.sequence, 2);
-
-        activeDebug = debugged;
-        next = () => ({ scope, actions: [{ id: "run.inspect", label: "Inspect Run", candidates: [
-            { ...choice("Lighting preview", ref), workflow: { run: debugged, artefacts: [archive], logUris: [] } },
-        ] }] });
-        await select("sarga.debugActions", undefined, "Inspect Run");
-        const inventoryItem = new ProjectTreeItem("entry", "active-run", "Active run", { root: workspace.root, target: ref,
-            entry: { id: debugged.id, label: debugged.role, actionSubject: { workflow: { run: debugged } } } });
-        await select("sarga.resourceActions", inventoryItem, "Inspect Run");
-        assert.deepEqual(received.slice(-4).map(item => item.subject), Array.from({ length: 4 }, () => ({ workflow: { run: debugged } })));
-        assert.equal(dispatched.at(-1)?.candidate?.workflow?.run?.processId, debugged.processId);
+        const cancel = editor.commands.executeCommand("sarga.operationActions");
+        await chooseQuickPickItem(local, "Choose an operation action", "Cancel Operation");
+        await cancel;
+        assert.deepEqual(selections.map(item => item.subject), [{ workflow: { operationId } }, { workflow: { operationId } }]);
+        assert.equal(dispatched[0]?.candidate?.workflow?.active?.progress?.sequence, 2);
     } finally {
         bindings.forEach(item => item.dispose());
         actions.dispose();
-        events.dispose();
+        projects.dispose();
     }
 });
 
@@ -1384,15 +1241,11 @@ test("selects Animation and Game projects in the sidebar and rejects actions fro
             discoveries++;
             return gameModel.buildActions as T;
         },
-    }, () => [], uri => uri), {
-        storyboards: async () => [], artefacts: async () => [], openBoard: async () => {}, openArtefact: async () => {},
+    }), {
+        storyboards: async () => [], openBoard: async () => {},
     });
     const subjects: InstanceType<typeof ProjectTreeItem>[] = [];
-    const actions = editor.commands.registerCommand("sarga.resourceActions", item => {
-        assert.ok(item instanceof ProjectTreeItem);
-        subjects.push(item);
-    });
-    tree.bind(context.extensionUri);
+    tree.bind(context.extensionUri, undefined, async item => { subjects.push(item); });
     const sidebar = editor.openSidebar("sarga.projects");
     assert.ok(sidebar);
     try {
@@ -1413,35 +1266,40 @@ test("selects Animation and Game projects in the sidebar and rejects actions fro
         const contextFor = (label: string) => sidebar.evaluate(`JSON.parse((${row(label)}).parentElement.dataset.vscodeContext)`);
 
         await selected("LotusRing");
-        await visible("band");
+        await visible("Modules");
         assert.equal(sidebar.evaluate(`!!(${row("Game Targets")})`), false);
-        const oldAction = contextFor("band");
-        await editor.commands.executeCommand("sarga.projectViewActions", oldAction);
-        assert.deepEqual(subjects.at(-1)?.selection.target, animation);
+        assert.equal(sidebar.evaluate(`!!(${row("band")})`), false);
+        assert.equal(editor.registeredCommand("sarga.projectViewActions"), false);
+        assert.equal(editor.registeredCommand("sarga.resourceActions"), false);
+        assert.equal(editor.registeredCommand("sarga.actions"), false);
 
         choose("Beacon Run");
         await selected("Beacon Run");
+        await visible("Game Targets");
         await visible("beacon-game");
+        const oldAction = contextFor("beacon-game");
+        await editor.commands.executeCommand("sarga.projectItem.open", oldAction);
+        assert.deepEqual(subjects.at(-1)?.selection.target, game);
         assert.equal(discoveries, 0);
         sidebar.evaluate(`(${row("beacon-game")}).parentElement.querySelector(".disclosure").click()`);
         await visible("course-play");
         assert.equal(discoveries, 1);
         await editor.commands.executeCommand("sarga.collapseProjectTree");
         assert.equal(sidebar.evaluate(`(${row("Game Targets")}).parentElement.getAttribute("aria-expanded")`), "false");
-        assert.deepEqual((await tree.getChildren())[0].selection.root, game.workspace.root);
-        await editor.commands.executeCommand("sarga.projectViewActions", oldAction);
-        await editor.commands.executeCommand("sarga.projectViewActions", contextFor("beacon-game"));
-        assert.deepEqual(subjects.map(item => item.selection.target), [animation, game]);
+
+        choose("LotusRing");
+        await selected("LotusRing");
+        await editor.commands.executeCommand("sarga.projectItem.open", oldAction);
+        assert.equal(subjects.length, 1);
+        assert.equal((await tree.getChildren())[0].selection.root, animation.workspace.root);
 
         updates.fire({ root: game.workspace.root, project: project(game), diagnostics: [], needsImport: false });
+        choose("Beacon Run");
         await selected("Beacon Run");
-        await until(() => !sidebar.evaluate(`!!(${row("Game Targets")})`) ? true : undefined, "undeclared game target hidden");
-        await visible("Root module");
-        sidebar.evaluate(`(${row("Root module")}).parentElement.querySelector(".disclosure").click()`);
-        await visible("beacon-game");
+        assert.equal(sidebar.evaluate(`!!(${row("Game Targets")})`), false);
+        assert.equal(sidebar.evaluate(`!!(${row("beacon-game")})`), false);
     } finally {
         sidebar.dispose();
-        actions.dispose();
         tree.dispose();
         updates.dispose();
     }
@@ -1459,18 +1317,20 @@ test("reloads only the expanded branch and discards an older inventory reply", a
         onInventoryChanged: inventoryChanges.event,
     }, new ProjectTreeInventory({
         async read<T>(method: string, value: unknown, signal?: vscode.CancellationToken): Promise<T> {
-            assert.equal(method, "sarga/pipelines/list");
-            assert.deepEqual((value as { target: TargetRef }).target, ref);
+            assert.equal(method, "sarga/project/buildHierarchy");
+            assert.deepEqual(value, ref.workspace);
             const first = ++reads === 1;
             if (first) {
                 signal?.onCancellationRequested(() => { cancelled = true; });
                 await new Promise<void>(resolve => { finishOld = resolve; });
             }
-            return { revision: first ? "previous" : "current",
-                items: [{ id: "lotus-ring-production", name: first ? "Old production" : "Lotus Ring Production" }] } as T;
+            return { revision: first ? "previous" : "current", diagnostics: [], placements: [], items: [{
+                id: "lotus-ring-production", kind: 0,
+                selector: first ? ":old-production" : ":lotus-ring-production", outputs: [], uses: [], usedBy: [], measurementInputs: [],
+            }] } as T;
         },
-    }, () => [], uri => uri), {
-        storyboards: async () => [], artefacts: async () => [], openBoard: async () => {}, openArtefact: async () => {},
+    }), {
+        storyboards: async () => [], openBoard: async () => {},
     });
     tree.bind(context.extensionUri);
     const sidebar = editor.openSidebar("sarga.projects");
@@ -1484,8 +1344,6 @@ test("reloads only the expanded branch and discards an older inventory reply", a
     try {
         sidebar.evaluate("true");
         projectChanges.fire({ root: ref.workspace.root, project: project(ref), diagnostics: [], needsImport: false });
-        await visible("lotus-ring");
-        toggle("lotus-ring");
         await visible("Pipelines");
         changed(1, ["PIPELINES"]);
         assert.equal(reads, 0);
@@ -1494,19 +1352,19 @@ test("reloads only the expanded branch and discards an older inventory reply", a
         changed(2, ["TESTS"]);
         assert.equal(reads, 1);
         changed(3, ["PIPELINES"]);
-        await visible("Lotus Ring Production");
+        await visible("lotus-ring-production");
         assert.equal(cancelled, true);
         assert.equal(reads, 2);
         finishOld();
         await new Promise<void>(resolve => setImmediate(resolve));
-        assert.equal(sidebar.evaluate(`!!(${row("Old production")})`), false);
-        assert.equal(sidebar.evaluate(`!!(${row("Lotus Ring Production")})`), true);
+        assert.equal(sidebar.evaluate(`!!(${row("old-production")})`), false);
+        assert.equal(sidebar.evaluate(`!!(${row("lotus-ring-production")})`), true);
 
         toggle("Pipelines");
         changed(4, ["PIPELINES"]);
         assert.equal(reads, 2);
         toggle("Pipelines");
-        await visible("Lotus Ring Production");
+        await visible("lotus-ring-production");
         assert.equal(reads, 3);
     } finally {
         finishOld?.();
@@ -1514,114 +1372,6 @@ test("reloads only the expanded branch and discards an older inventory reply", a
         tree.dispose();
         inventoryChanges.dispose();
         projectChanges.dispose();
-    }
-});
-
-test("keeps loaded inventory pages, errors and refresh scoped to the declaring project", async () => {
-    const course = target("course-editor");
-    const detached = { ...course, workspace: { root: pathToFileURL(join(directory, "Detached")).href, id: "detached", revision: 1 } };
-    const declaredModules = { ":": course.workspace.root, ":props": pathToFileURL(join(directory, "props")).href };
-    const snapshot = { ...project(course), declaredModules, active: course };
-    const changes = new Emitter<ProjectChange>();
-    const inventoryChanges = new Emitter<WorkspaceInventoryChange>();
-    let response: "page" | "changed" | "repeated" | "error" | "wait" = "page";
-    let unblock!: () => void;
-    const reading = new Promise<void>(resolve => { unblock = resolve; });
-    const inventory = new ProjectTreeInventory({
-        async read<T>(method: string, value: unknown, signal?: vscode.CancellationToken): Promise<T> {
-            assert.equal(method, "sarga/pipelines/list");
-            const scope = value as { target: TargetRef; cursor?: string };
-            assert.deepEqual(scope.target, course);
-            assert.equal(scope.cursor, response === "wait" ? undefined : scope.cursor && "next");
-            if (response === "error") throw new Error("SDK rejected the retained pipeline cursor");
-            if (response === "wait") {
-                assert.ok(signal);
-                unblock();
-                await new Promise<void>(resolve => signal.onCancellationRequested(resolve));
-                assert.equal(signal.isCancellationRequested, true);
-                return { revision: "inventory-1", items: [] } as T;
-            }
-            const last = !!scope.cursor;
-            return { revision: response === "changed" ? "inventory-2" : "inventory-1",
-                next: !last || response === "repeated" ? "next" : undefined,
-                items: last ? [{ id: "detached-pipeline", name: "Imported pipeline" }] :
-                    [{ id: "scenes", name: "Course Scenes", ref: {
-                        target: course, uri: pathToFileURL(join(directory, "scenes.yaml")).href, identity: "declared-scenes", format: "yaml",
-                    } }],
-            } as T;
-        },
-    }, () => [], uri => URI.parse(uri).path);
-    const tree = new VsCodeProjectTree({ onProjectChanged: changes.event, onInventoryChanged: inventoryChanges.event }, inventory, {
-        storyboards: async () => [],
-        artefacts: async workspace => {
-            assert.deepEqual(workspace, course.workspace);
-            return [{ uri: pathToFileURL(join(directory, "retained.blend")).href, identity: "retained", format: "blend", receiptId: "exact-art" }];
-        },
-        openBoard: async () => assert.fail("Expected a build output"),
-        openArtefact: async ref => { assert.equal(ref.receiptId, "exact-art"); },
-    });
-    tree.bind();
-    const refreshes: (string | undefined)[] = [];
-    const refreshListener = tree.onDidChangeTreeData(item => refreshes.push(item?.label as string | undefined));
-    try {
-        changes.fire({ root: course.workspace.root, project: snapshot, diagnostics: [], needsImport: false });
-        changes.fire({ root: detached.workspace.root,
-            diagnostics: [{ code: "MISSING_DIALECT", message: "Choose a project dialect", severity: "error" }], needsImport: true });
-        const [studio] = await tree.getChildren();
-        assert.equal(studio.selection.root, course.workspace.root);
-        tree.select(detached.workspace.root);
-        const [missing] = await tree.getChildren();
-        assert.equal(missing.description, "Project unavailable");
-        assert.equal((await tree.getChildren(missing))[0].tooltip, "MISSING_DIALECT\nChoose a project dialect");
-        tree.select(course.workspace.root);
-        const nodes = await tree.getChildren(studio);
-        const [module, props] = nodes.filter(item => item.kind === "module");
-        const artefacts = nodes.find(item => item.label === "Artefacts")!;
-        const [retained] = await tree.getChildren(artefacts);
-        assert.equal(retained.label, "retained.blend");
-        await editor.commands.executeCommand(retained.command!.command, ...retained.command!.arguments!);
-        assert.equal(props.resourceUri?.toString(), declaredModules[":props"]);
-        assert.equal((await tree.getChildren(props))[0].label, "No declared targets");
-        const [courseItem] = await tree.getChildren(module);
-        assert.equal(tree.getTreeItem(courseItem).label, "course-editor");
-        assert.match(String(courseItem.description), /Selected/u);
-        assert.equal(courseItem.command?.command, "sarga.selectTarget");
-        const categories = await tree.getChildren(courseItem);
-        const pipelines = categories.find(item => item.label === "Pipelines")!;
-        const runs = categories.find(item => item.label === "Active Runs")!;
-        assert.equal((await tree.getChildren(runs))[0].label, "No active runs");
-        tree.runsChanged(course);
-        assert.equal(refreshes.at(-1), "Active Runs");
-        const [pipeline, next] = await tree.getChildren(pipelines);
-        assert.equal(pipeline.label, "Course Scenes");
-        assert.equal(pipeline.contextValue, "sarga.entry");
-        assert.ok(pipeline.selection.entry?.actionSubject);
-        const [last] = await tree.getChildren(next);
-        assert.equal(last.label, "Imported pipeline");
-        assert.equal(last.contextValue, "sarga.summary");
-        for (const invalid of ["repeated", "changed"] as const) {
-            response = invalid;
-            assert.deepEqual(await tree.getChildren(next), []);
-            assert.equal(refreshes.at(-1), "Pipelines");
-        }
-        response = "error";
-        assert.equal((await tree.getChildren(next))[0].label, "SDK rejected the retained pipeline cursor");
-        response = "wait";
-        const pending = tree.getChildren(pipelines);
-        await reading;
-        inventoryChanges.fire({ workspace: course.workspace, sections: ["PIPELINES"], sequence: 1 });
-        assert.deepEqual(await pending, []);
-        changes.fire({ root: course.workspace.root, project: { ...snapshot, workspace: { ...course.workspace, revision: 2 },
-            targets: [info({ ...course, workspace: { ...course.workspace, revision: 2 } })] }, diagnostics: [], needsImport: false });
-        assert.deepEqual(await tree.getChildren(pipelines), []);
-        changes.fire({ root: course.workspace.root, diagnostics: [], needsImport: false });
-        assert.equal((await tree.getChildren())[0].selection.root, detached.workspace.root);
-        assert.deepEqual(await tree.getChildren(studio), []);
-    } finally {
-        refreshListener.dispose();
-        tree.dispose();
-        inventoryChanges.dispose();
-        changes.dispose();
     }
 });
 

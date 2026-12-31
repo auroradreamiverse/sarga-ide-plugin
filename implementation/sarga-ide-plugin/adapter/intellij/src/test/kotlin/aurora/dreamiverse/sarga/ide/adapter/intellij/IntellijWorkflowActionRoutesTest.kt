@@ -162,35 +162,7 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
             assertEquals("Sarga returned no eligible selections.", declineDialog("Sarga.DeliveryStatus", course.file))
         }
 
-    fun testRegisteredProjectAndInspectionActionsAreDisabledWithoutAnEditorProject() {
-        for (id in listOf(
-            "Sarga.SelectTarget",
-            "Sarga.InspectTarget",
-        )) {
-            val action = checkNotNull(ActionManager.getInstance().getAction(id)) { id }
-            val event =
-                AnActionEvent.createFromDataContext(
-                    ActionPlaces.PROJECT_VIEW_POPUP,
-                    null,
-                    DataContext.EMPTY_CONTEXT,
-                )
-            assertEquals(id, ActionUpdateThread.BGT, action.actionUpdateThread)
-            action.update(event)
-            assertFalse(id, event.presentation.isEnabled)
-            action.actionPerformed(event)
-        }
-    }
-
-    fun testRegisteredSelectTargetShowsTheActualDeclaredOwnerAndSdk() =
-        withCourse { course, _ ->
-            val choices =
-                dismissPicker("Sarga.SelectTarget", course.file, "Sarga Target") { options ->
-                    options.single { it == "${course.target.module} · ${course.target.target} · ${course.target.sdk}" }
-                }
-            assertTrue(choices.any { it.endsWith(" · ${course.target.sdk}") })
-        }
-
-    fun testPipelineInventoryUsesTheSdkRegistrationIdentityAndRevision() =
+    fun testExactPipelineLookupUsesTheSdkRegistrationIdentityAndRevision() =
         withCourse(useRunFixture = true) { course, _ ->
             val known =
                 interact {
@@ -200,58 +172,8 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
                     )
                 }
             val exact = known.items.single { it.id == ":course-artefacts" }
-            val children = inventory(IntellijInventorySection.PIPELINES, course.target)
-            val row = children.single { it.selection == IntellijInventorySelection.Pipeline(exact) }
-            assertEquals(exact.name, row.title)
-            assertEquals(exact.id, row.detail)
-            assertEquals(exact.ref, (row.selection as IntellijInventorySelection.Pipeline).registration.ref)
+            assertEquals(exact, interact { IntellijProjectInventory(requests).pipeline(course.target, exact.id) })
         }
-
-    fun testAssetInventoryUsesTheExactSavedNativeAssetAndItsAvailability() =
-        withCourse { course, _ ->
-            val query = AssetQuery(course.target, null, null, null, null)
-            val known = interact { requests.query<Page<AssetView>>(query, SargaWorkflowServer::assets) }
-            val imported = known.items.first { it.asset.receiptId != null }
-            val children = inventory(IntellijInventorySection.ASSETS, course.target)
-            val row = children.single { it.selection == IntellijInventorySelection.Asset(imported.asset) }
-            assertEquals(imported.metadata["availability"], row.detail)
-            assertTrue(row.title.isNotBlank())
-        }
-
-    fun testResultInventoryDisplaysSavedPathsAndPreservesExactTargetAndReceipt() =
-        withCourse { course, _ ->
-            val saved = interact { readSavedArtefacts(requests, course.target) }
-            val children = inventory(IntellijInventorySection.RESULTS, course.target)
-            assertEquals(
-                saved
-                    .map {
-                        it.ref
-                    }.toSet(),
-                children.map { (it.selection as IntellijInventorySelection.Result).ref }.toSet(),
-            )
-            for (row in children) {
-                val ref = (row.selection as IntellijInventorySelection.Result).ref
-                assertEquals(ref, saved.single { it.ref == ref }.ref)
-                assertEquals(course.target, ref.target)
-                assertEquals(
-                    ref.uri.path
-                        .trimEnd('/')
-                        .substringAfterLast('/'),
-                    row.title,
-                )
-            }
-        }
-
-    fun testUnstartedTargetHasNoRunningRolesOrPendingOperationsInItsInventory() =
-        withCourse { course, _ ->
-            assertEmpty(inventory(IntellijInventorySection.RUNS, course.target))
-        }
-
-    private fun inventory(
-        section: IntellijInventorySection,
-        target: TargetRef,
-    ): List<IntellijInventoryEntry> =
-        interact { IntellijProjectInventory(requests, project.service()).entries(section, target) }
 
     private fun withCourse(
         useRunFixture: Boolean = false,

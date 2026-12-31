@@ -21,7 +21,7 @@ export class VsCodeProjectItemActions {
         const { buildItem, gameEntry, measurement } = item.selection;
         const target = this.tree.itemTarget(item);
         if (action === "open") {
-            if (buildItem && item.command) await vscode.commands.executeCommand(item.command.command, ...item.command.arguments ?? []);
+            if ((buildItem || item.contextValue === "sarga.storyboard") && item.command) await vscode.commands.executeCommand(item.command.command, ...item.command.arguments ?? []);
             else if (gameEntry && target) this.showGameEntry(target, gameEntry);
             else if (target) await this.targets.open(undefined, target.ref);
             return;

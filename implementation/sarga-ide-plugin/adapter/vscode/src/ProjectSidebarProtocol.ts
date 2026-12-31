@@ -7,10 +7,8 @@ export interface SidebarRow {
     readonly tooltip?: string;
     readonly icon?: string;
     readonly expandable: boolean;
-    readonly paged: boolean;
     readonly expanded: boolean;
     readonly openable: boolean;
-    readonly actionable: boolean;
     readonly actions: readonly ProjectItemCommand[];
     readonly blockedActions?: readonly ProjectItemCommand[];
 }
@@ -47,5 +45,4 @@ export type SidebarUpdate =
 export interface SidebarContext {
     readonly sargaRow?: string;
     readonly sargaRevision?: number;
-    readonly sargaActionable: boolean;
 }

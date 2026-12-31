@@ -403,71 +403,30 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
             assertTrue(facts.contains("frame  8"))
         }
 
-    fun testAuthoredStoryboardFindsTheIndependentPublishingRootFromItsDeclaration() =
-        withEvidenceWindow { window ->
-            val root = Files.createTempDirectory("sarga-editorial-board-").toRealPath()
-            try {
-                Files.createDirectories(root.resolve("gradle"))
-                Files.writeString(
-                    root.resolve("gradle/presentation.lock.json"),
-                    """{"schemaVersion":1,"pluginId":"aurora.dreamiverse.sarga.presentation","version":"0.1.0","manifestSha256":"${session.manifestDigest}"}""",
+    fun testSidebarMenuOpensTheExactSelectedStoryboardInTheEditorPlayer() =
+        withEvidenceWindow {
+            val context =
+                SimpleDataContext
+                    .builder()
+                    .add(CommonDataKeys.PROJECT, project)
+                    .add(storyboardRowKey, exact)
+                    .build()
+            val event = AnActionEvent.createFromDataContext(ActionPlaces.PROJECT_VIEW_POPUP, null, context)
+            val unbound =
+                AnActionEvent.createFromDataContext(
+                    ActionPlaces.PROJECT_VIEW_POPUP,
+                    null,
+                    DataContext.EMPTY_CONTEXT,
                 )
-                val authored = Files.createDirectories(root.resolve("storyboards")).resolve("arrival.json")
-                Files.writeString(authored, """{"title":"Arrival"}""")
-                val file = checkNotNull(VfsUtil.findFile(authored, true))
-                val selected = workspace.copy(root = root.toUri())
-                val editorial = exact.copy(session = session.copy(workspace = selected))
-                val expected =
-                    board.copy(
-                        board = board.board.copy(uri = authored.toUri()),
-                        presentationBoard = editorial,
-                        presentationTiming = timing.copy(board = editorial),
-                    )
-                val context =
-                    SimpleDataContext
-                        .builder()
-                        .add(CommonDataKeys.PROJECT, project)
-                        .add(CommonDataKeys.VIRTUAL_FILE, file)
-                        .build()
-                val event = AnActionEvent.createFromDataContext(ActionPlaces.PROJECT_VIEW_POPUP, null, context)
-                val unbound =
-                    AnActionEvent.createFromDataContext(
-                        ActionPlaces.PROJECT_VIEW_POPUP,
-                        null,
-                        DataContext.EMPTY_CONTEXT,
-                    )
-                val menu = SargaContextMenu()
-                val scope = IntellijActionScope(null, authored.toUri(), null, null, null)
-                nativeReply("actionContext", IntellijActionContext(scope, emptyList())) {
-                    assertEquals(
-                        IntellijActionSelection(IntellijActionSubject(resource = authored.toUri()), null),
-                        decode<IntellijActionSelection>(it),
-                    )
-                }
-                awaitCondition {
-                    menu.getChildren(event).none {
-                        it.templatePresentation.text ==
-                            "Checking Sarga actions…"
-                    }
-                }
-                val open = menu.getChildren(event).single { it.templatePresentation.text == "Open This Storyboard" }
-                open.actionPerformed(unbound)
-                assertNull(window.contentManager.selectedContent)
-
-                val presentation = PresentationWorkspaceSnapshot(selected, null, null, null, emptyList())
-                nativeReply("openPresentationProject", presentation) {
-                    assertEquals(OpenProject(selected.root), decode<OpenProject>(it))
-                }
-                nativeReply(
-                    "projectStoryboards",
-                    IntellijProjectViewPage(listOf(expected), null, "gallery-r9", emptyList()),
-                ) { assertEquals(IntellijProjectViewQuery(selected), decode<IntellijProjectViewQuery>(it)) }
-                nativeReply("presentationBoard", expected) { assertEquals(editorial, decode<PresentationBoardRef>(it)) }
-                open.actionPerformed(event)
-                awaitTitle(window, "Arrival")
-                assertEquals(listOf("Market Street"), childLabels(outline(window)))
-            } finally {
-                root.toFile().deleteRecursively()
+            val open = SargaSidebarMenu().getChildren(event).single { it.templatePresentation.text == "Open" }
+            open.actionPerformed(unbound)
+            assertNull(editorContentOrNull("Storyboard Player"))
+            boardReply(board.copy(presentationTiming = null))
+            open.actionPerformed(event)
+            awaitCondition {
+                editorContentOrNull("Storyboard Player")?.let { player ->
+                    find<JBLabel>(player).any { it.text == "1 / 1" }
+                } == true
             }
         }
 

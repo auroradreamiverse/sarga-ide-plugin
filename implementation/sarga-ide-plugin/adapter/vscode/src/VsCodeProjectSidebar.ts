@@ -32,12 +32,6 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
                 if (this.ready) this.post({ type: "choices", revision: this.revision, choices: this.tree.choices() });
             }),
             vscode.commands.registerCommand("sarga.collapseProjectTree", () => this.post({ type: "collapse", revision: this.revision })),
-            vscode.commands.registerCommand("sarga.projectViewActions", (context: SidebarContext) => {
-                const item = this.item(context?.sargaRevision, context?.sargaRow);
-                if (item && actionable(item) && !this.tree.itemActions(item).length) {
-                    return vscode.commands.executeCommand("sarga.resourceActions", item);
-                }
-            }),
             ...projectItemCommands.map(action => vscode.commands.registerCommand(`sarga.projectItem.${action}`,
                 (context: SidebarContext) => this.invokeItemAction(context, action))),
         ];
@@ -139,6 +133,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
                 } catch (failure) {
                     await vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure));
                 }
+            } else {
+                await this.invokeItemAction({ sargaRevision: event.revision, sargaRow: event.id }, "open");
             }
         }
     }
@@ -187,10 +183,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
                 tooltip: tooltip || undefined,
                 icon: item.iconPath instanceof vscode.ThemeIcon ? item.iconPath.id : undefined,
                 expandable: item.collapsibleState !== vscode.TreeItemCollapsibleState.None,
-                paged: item.kind === "next",
                 expanded: item.collapsibleState === vscode.TreeItemCollapsibleState.Expanded,
-                openable: !!item.command,
-                actionable: actionable(item),
+                openable: !!item.command || actions.includes("open"),
                 actions,
                 blockedActions: blocked.map(row => row[0]),
             }];
@@ -200,11 +194,6 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
     }
 
     private post(update: SidebarUpdate): void { void this.view?.webview.postMessage(update); }
-}
-
-function actionable(item: ProjectTreeItem): boolean {
-    return item.contextValue === "sarga.project" || item.contextValue === "sarga.module" ||
-        item.contextValue === "sarga.target" || item.contextValue === "sarga.entry";
 }
 
 function sidebarHtml(source: string, script: string, style: string): string {

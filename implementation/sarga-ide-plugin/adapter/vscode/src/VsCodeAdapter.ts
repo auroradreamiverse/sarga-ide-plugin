@@ -19,7 +19,6 @@ import { VsCodeRunConfigurations } from "./VsCodeRunConfigurations";
 import { VsCodeTesting } from "./VsCodeTesting";
 import { VsCodePresentationActivation } from "./VsCodePresentationActivation";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
-import { readProjectArtefacts } from "./SavedArtefacts";
 import type { ArtefactRef } from "./SargaProtocol";
 
 export class VsCodeAdapter {
@@ -47,14 +46,10 @@ export class VsCodeAdapter {
         const requests = new SargaRequests(this.source.client, this.output);
         this.projects = new VsCodeProjectActions(this.source, requests);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
-        this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views,
-            target => this.tree.runsChanged(target));
-        this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests,
-            target => this.execution.activeRuns(target), value => vscode.Uri.parse(value).path), {
-            artefacts: async (workspace, token) => (await readProjectArtefacts(requests, workspace, token)).receipts.map(row => row.ref),
+        this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views);
+        this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests), {
             storyboards: (workspace, token) => this.creative.workspaceStoryboards(workspace, token),
             openBoard: ref => this.creative.openProjectBoard(ref),
-            openArtefact: ref => this.creative.inspectProjectArtefact(ref),
         });
         this.newProject = new VsCodeScaffoldProjectForm(requests, context.extensionUri, destination => this.tree.selectWhenDiscovered(destination));
         this.newModule = new VsCodeScaffoldModuleForm(requests, context.extensionUri,
@@ -67,7 +62,7 @@ export class VsCodeAdapter {
         const preparation = new VsCodeActionPreparation(requests);
         this.runConfigurations = new VsCodeRunConfigurations(context.workspaceState, requests, this.source, preparation, this.execution);
         this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(new VsCodeSourceActions(requests, this.source)),
-            () => this.execution.activeDebugRun(), () => requests.pickOperation(), preparation);
+            () => requests.pickOperation(), preparation);
     }
 
     async activate(): Promise<void> {

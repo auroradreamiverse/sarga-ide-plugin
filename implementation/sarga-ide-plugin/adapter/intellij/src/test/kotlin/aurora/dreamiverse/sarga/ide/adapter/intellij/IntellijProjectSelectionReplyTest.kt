@@ -69,25 +69,11 @@ internal class IntellijProjectSelectionReplyTest : IntellijNativeReplyTestCase()
             assertNull(interact { controls.activeTarget(test.folder) })
         }
 
-    fun testSelectingTargetAlwaysUsesTheExplicitPickerEvenWithAnActiveClient() =
-        withProject { test ->
-            publish(test.snapshot, needsImport = false)
-            select("Sarga Target") { labels -> labels.last() }
-            target(test.server)
-            interact { controls.selectTarget(test.folder) }
-            select("Sarga Target", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.last() }
-            interact { controls.selectTarget(test.folder) }
-        }
-
     private fun open(
         path: Path,
         snapshot: ProjectSnapshot,
     ) {
         nativeRead("openProject", snapshot) { assertEquals(OpenProject(path.toUri()), decode<OpenProject>(it)) }
-    }
-
-    private fun target(model: TargetModel) {
-        nativeRead("selectTarget", model) { assertEquals(model.ref, decode<TargetRef>(it)) }
     }
 
     private fun publish(

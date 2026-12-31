@@ -9,7 +9,6 @@ import type { PresentationBoardRef, PresentationPlaybackSnapshot, PresentationRe
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ActionGrant, ArtefactRef, ProjectChange, ProjectSnapshot, TargetRef, WorkspaceRef } from "../src/SargaProtocol";
-import { VsCodeContextualActions } from "../src/VsCodeContextualActions";
 import { VsCodeCreativeViews } from "../src/VsCodeCreativeViews";
 import { VsCodeProjectActions } from "../src/VsCodeProjectActions";
 import { VsCodeProjectTree } from "../src/VsCodeProjectTree";
@@ -356,16 +355,9 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     const fixture = setup(root, (method, input) => {
         switch (method) {
             case "sarga/project/openPresentation": return presentation;
-            case "sarga/actions/context": {
-                const workspace = owner.project?.workspace ?? presentation.workspace;
-                assert.deepEqual(input, { workspace, subject: { resource: workspace.root } });
-                return { scope: { workspace, resource: workspace.root }, actions: [{
-                    id: "storyboard.gallery", label: "Storyboard Gallery", candidates: [{
-                        label: "Workspace Storyboards", requiresGradlePreparation: false,
-                        workflow: { presentationWorkspace: presentation.workspace },
-                    }],
-                }] };
-            }
+            case "sarga/storyboards/presentation":
+                assert.deepEqual(input, { board: fixture.exact, entryId: undefined, playback: true });
+                return { viewUri: player, board: fixture.exact };
             case "sarga/storyboards/project":
                 assert.deepEqual(input, { workspace: fixture.workspace, cursor: undefined });
                 return { revision: "gallery-3", items: [fixture.board] };
@@ -393,44 +385,28 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     const changes = new Emitter<ProjectChange>();
     const source = { projectFor: async () => owner, onProjectChanged: changes.event };
     const requests = { ...fixture.requests, command: commands.registerCommand };
-    const inventory = new ProjectTreeInventory(requests, () => [], uri => uri);
+    const inventory = new ProjectTreeInventory(requests);
     const projects = new VsCodeProjectActions(source, requests);
     const views = new VsCodeCreativeViews(projects, requests, fixture.views);
     const tree = new VsCodeProjectTree(source, inventory, {
-        artefacts: async () => [],
         storyboards: (workspace, token) => views.workspaceStoryboards(workspace, token),
         openBoard: ref => views.openProjectBoard(ref),
-        openArtefact: ref => views.inspectProjectArtefact(ref),
     });
     const handlers = new Map(views.contextualHandlers(async () => assert.fail("unexpected native view")));
-    const contextual = new VsCodeContextualActions(source, requests, handlers, () => undefined, async () => undefined,
-        { prepare: async invocation => invocation });
-    const bindings = [...views.bind(), ...contextual.bind()];
+    const bindings = views.bind();
     tree.bind();
     try {
         changes.fire(owner);
         const [studio] = await tree.getChildren();
         assert.equal(studio.description, "Presentation");
         const [gallery] = await tree.getChildren(studio);
-        assert.equal(gallery.label, "View Storyboards");
-        assert.deepEqual(gallery.command?.arguments?.map(item => item.toString()), [fixture.workspace.root]);
+        assert.equal(gallery.label, "Storyboards");
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
-
-        const open = commands.executeCommand(gallery.command!.command, ...gallery.command!.arguments!);
-        await open;
-        await assertWebview(port, "Storyboard Player", 'document.querySelector("[role=status]").textContent === "1 boards"');
-
-        const menu = commands.executeCommand("sarga.resourceActions", studio);
-        await assertQuickPickActions(port, "Sarga Actions", ["Storyboard Gallery"]);
-        changes.fire({ ...owner });
-        await chooseQuickPickItem(port, "Sarga Actions", "Storyboard Gallery");
-        await menu;
-        await assertWebview(port, "Storyboard Player", 'document.querySelector("[role=status]").textContent === "1 boards"');
-
-        const stale = commands.executeCommand("sarga.resourceActions", root);
-        await assertQuickPickActions(port, "Sarga Actions", ["Storyboard Gallery"]);
-        changes.fire({ ...owner, presentation: { ...presentation, workspace: { ...fixture.workspace, revision: 4 } } });
-        await stale;
+        const [kind] = await tree.getChildren(gallery);
+        const [board] = await tree.getChildren(kind);
+        assert.ok(board.command);
+        await commands.executeCommand(board.command.command, ...board.command.arguments ?? []);
+        await assertWebview(port, "Storyboard Player", `document.querySelector("iframe")?.src === ${JSON.stringify(player + "&layout=standalone&surface=immersive")}`);
 
         sdkTarget = sdk.targets[0].ref;
         owner = { ...owner, presentation: undefined, project: { ...sdk, active: sdkTarget, presentation } };
@@ -438,10 +414,8 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
         const [hybrid] = await tree.getChildren();
         const hybridItems = await tree.getChildren(hybrid);
-        assert.equal(hybridItems.filter(item => item.label === "View Storyboards").length, 1);
-        const module = hybridItems.find(item => item.kind === "module")!;
-        const [target] = await tree.getChildren(module);
-        assert.ok(!(await tree.getChildren(target)).some(item => item.label === "Storyboards"));
+        assert.equal(hybridItems.filter(item => item.label === "Storyboards").length, 1);
+        assert.equal(hybridItems.some(item => item.label === "View Storyboards"), false);
 
         const openSource = commands.executeCommand("sarga.openStoryboardSource", URI.parse(fixture.board.board.uri));
         await chooseQuickPickItem(port, fixture.board.title, "Sarga SDK receipt");
@@ -457,7 +431,6 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         await dismissQuickInput(port, fixture.board.title);
         await byBoard;
     } finally {
-        contextual.dispose();
         bindings.forEach(binding => binding.dispose());
         tree.dispose();
         changes.dispose();

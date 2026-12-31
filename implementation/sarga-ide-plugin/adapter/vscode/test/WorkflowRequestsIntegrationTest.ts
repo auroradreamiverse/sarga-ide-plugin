@@ -389,7 +389,7 @@ test("navigates LotusRing pipeline, assembly and component relations with Band m
         const menu = sidebar.evaluate(`JSON.parse((${row("band")}).dataset.vscodeContext)`) as Record<string, unknown>;
         assert.equal(menu["sargaItem.open"], true);
         assert.equal(menu["sargaItem.source"], true);
-        assert.equal(menu.sargaActionable, false);
+        assert.equal("sargaActionable" in menu, false);
         assert.equal(menu["sargaItem.tests"], undefined);
         await editor.commands.executeCommand("sarga.projectItem.open", menu);
         const detail = await until(() => webviewTabs().find(panel => panel.label === "band"), "Band details");
@@ -561,12 +561,10 @@ test("forwards the exact Course Run and Debug choice and rejects a superseded so
     assert.ok(target, "The installed SDK must discover the published Course target.");
     const inventory = new ProjectTreeInventory({
         read: (method, input, cancellation) => requestWorkflow(connection, method, input, ignoreDiagnostics, cancellation),
-    }, () => [], resource => decodeURIComponent(new URL(resource).pathname));
-    const pipelines = await inventory.read("pipelines", target, undefined, CancellationToken.None);
-    const registered = pipelines.items.find(item => item.id === ":course-artefacts")?.actionSubject;
-    assert.ok(registered && "workflow" in registered && "pipeline" in registered.workflow);
-    assert.deepEqual(registered.workflow.pipeline.request.target, target);
-    assert.equal(registered.workflow.pipeline.request.registration?.id, ":course-artefacts");
+    });
+    const pipeline = await inventory.pipeline(target, ":course-artefacts");
+    assert.equal(pipeline?.id, ":course-artefacts");
+    assert.ok(pipeline?.ref);
     const file = join(course, "src/main/sarga/example/Course.sarga");
     const text = await readFile(file, "utf8");
     const authoredPoint = text.indexOf("val calls");
@@ -968,7 +966,7 @@ test("binds the production extension to the live language server and clears deta
         for (const removed of ["sarga.importProject", "sarga.refreshInventory", "sarga.chooseProject"]) {
             assert.equal(editor.registeredCommand(removed), false);
         }
-        assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), true);
+        assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), false);
         assert.equal(editor.registeredCommand("sarga.debugGame"), true);
         await open(studio);
         await open(tools);

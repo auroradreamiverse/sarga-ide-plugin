@@ -658,19 +658,6 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
         assertTrue(notices.all { it == target })
     }
 
-    fun testRunInventoryShowsTheExactNativeEntryAndFallsBackToTheReportedRole() {
-        val console = snapshotConsole()
-        val withEntry = reviewedRun().copy(entryId = ":course-play", role = "client")
-        val server = reviewedRun().copy(role = "dedicated-server", processId = "611")
-        record(console, runtimeSnapshot(listOf(withEntry, server)))
-        val inventory = IntellijProjectInventory(requests, snapshotControls)
-        val rows = interact { inventory.entries(IntellijInventorySection.RUNS, target) }
-        assertEquals(listOf(":course-play", "dedicated-server"), rows.map { it.title })
-        assertEquals(listOf(withEntry, server), rows.map { (it.selection as IntellijInventorySelection.Run).run })
-        assertTrue(rows[0].detail.orEmpty().contains("process 542"))
-        assertTrue(rows[1].detail.orEmpty().contains("process 611"))
-    }
-
     fun testGlobalAttachWithoutASelectedRunReportsNoEligibleRuntime() {
         val prompts = review(Messages.NO) { interact { controls.attach() } }
         assertEquals(listOf("Sarga returned no eligible selections."), prompts)

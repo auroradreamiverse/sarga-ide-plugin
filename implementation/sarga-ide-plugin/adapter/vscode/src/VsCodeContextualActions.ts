@@ -1,12 +1,10 @@
-import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type {
-    ActionContextResult, ActionContextScope, ActionContextSelection, ActionContextSubject, ActionSource,
+    ActionContextResult, ActionContextScope, ActionContextSelection, ActionContextSubject,
     ContextualAction, ContextualActionCandidate,
 } from "./ActionContextProtocol";
-import { isCurrentActionSource } from "./ActionSourceSelection";
-import type { Diagnostic, RunRef } from "./SargaProtocol";
+import type { Diagnostic } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
 import { ProjectTreeItem } from "./VsCodeProjectTree";
 import { projectModuleRoots } from "./VsCodeSourceFeatures";
@@ -32,20 +30,15 @@ export class VsCodeContextualActions implements vscode.Disposable {
         private readonly source: Pick<VsCodeSourceFeatures, "projectFor" | "onProjectChanged">,
         private readonly requests: Pick<SargaRequests, "read" | "command">,
         private readonly handlers: ReadonlyMap<string, ContextualActionHandler>,
-        private readonly activeDebugRun: () => RunRef | undefined,
         private readonly pickOperation: () => Promise<string | undefined>,
         private readonly preparation: Pick<VsCodeActionPreparation, "prepare">,
     ) {}
 
     bind(): vscode.Disposable[] {
         return [
-            this.requests.command("sarga.actions", location => this.open(location, "editor")),
-            this.requests.command("sarga.resourceActions", location => this.open(location, "resource")),
-            this.requests.command("sarga.pipelineSourceActions", location => this.openPipelineSource(location)),
-            this.requests.command("sarga.debugActions", () => this.open(undefined, "debug")),
             this.requests.command("sarga.operationActions", async () => {
                 const selected = await this.pickOperation();
-                if (selected) await this.open(selected, "operation");
+                if (selected) await this.openSelection({ subject: { workflow: { operationId: selected } } });
             }),
         ];
     }
@@ -54,88 +47,32 @@ export class VsCodeContextualActions implements vscode.Disposable {
         this.active?.cancel();
     }
 
-    openSelection(selection: ActionContextSelection, actionId?: string,
+    async openSelection(selection: ActionContextSelection, actionId?: string,
         accepts?: (candidate: ContextualActionCandidate) => boolean): Promise<void> {
-        return this.open(undefined, "workflow", selection, actionId, accepts);
-    }
-
-    async openTreeScope(item: ProjectTreeItem, actionId: string): Promise<void> {
-        const selection = await this.treeSelection(item);
-        if (selection) await this.openSelection(selection, actionId);
-    }
-
-    private async openPipelineSource(location: unknown): Promise<void> {
-        const editor = vscode.window.activeTextEditor;
-        const uri = location instanceof vscode.Uri ? location : editor?.document.uri;
-        if (!uri || uri.scheme !== "file" || uri.authority || !/\.(?:sarga|ya?ml)$/iu.test(uri.path)) {
-            throw new Error("Select a saved Sarga or YAML pipeline definition.");
-        }
-        const opened = vscode.workspace.textDocuments.find(document => document.uri.toString() === uri.toString());
-        if (opened?.isDirty) throw new Error("Save the pipeline definition before opening its actions.");
-        const document = await vscode.workspace.fs.readFile(uri);
-        const source = { uri: uri.toString(), contentDigest: createHash("sha256").update(document).digest("hex") };
-        await this.openSelection({ subject: { workflow: { pipelineSource: source } } });
-    }
-
-    private async open(location: unknown, origin: "editor" | "resource" | "debug" | "operation" | "workflow",
-        selection?: ActionContextSelection, actionId?: string,
-        accepts?: (candidate: ContextualActionCandidate) => boolean): Promise<void> {
-        if (origin === "resource" && !(location instanceof ProjectTreeItem) && !(location instanceof vscode.Uri)) return;
         this.active?.cancel();
         const cancellation = new vscode.CancellationTokenSource();
         this.active = cancellation;
-        const editor = origin === "editor" ? vscode.window.activeTextEditor : undefined;
-        const uri = location instanceof vscode.Uri ? location : editor?.document.uri.scheme === "file" ? editor.document.uri : undefined;
-        const captured = editor && uri?.toString() === editor.document.uri.toString() ? sourceSelection(editor) : undefined;
-        const debugRun = origin === "debug" ? this.activeDebugRun() : undefined;
-        const unchanged = () => {
-            if (debugRun) return isDeepStrictEqual(this.activeDebugRun(), debugRun);
-            return isCurrentActionSource(captured, sourceSelection(vscode.window.activeTextEditor));
-        };
-        let selected = selection;
+        const expected = selection.workspace;
+        const subscription = this.source.onProjectChanged(change => {
+            const current = change.project?.workspace ?? change.presentation?.workspace;
+            if (expected?.root === change.root && !isDeepStrictEqual(expected, current)) cancellation.cancel();
+        });
         let dispatch: (() => Promise<void>) | undefined;
-        const cancelIfChanged = () => { if (!unchanged()) cancellation.cancel(); };
-        const subscriptions = [
-            vscode.window.onDidChangeActiveTextEditor(cancelIfChanged),
-            vscode.window.onDidChangeTextEditorSelection(cancelIfChanged),
-            vscode.workspace.onDidChangeTextDocument(cancelIfChanged),
-            vscode.debug.onDidChangeActiveDebugSession(cancelIfChanged),
-            this.source.onProjectChanged(change => {
-                const expected = selected?.workspace;
-                const current = change.project?.workspace ?? change.presentation?.workspace;
-                if (expected?.root === change.root && !isDeepStrictEqual(expected, current)) cancellation.cancel();
-            }),
-        ];
         try {
-            if (origin === "operation" && typeof location === "string") {
-                selected = { subject: { workflow: { operationId: location } } };
-            } else if (origin === "debug") {
-                selected = debugRun && { workspace: debugRun.build.target?.workspace, subject: { workflow: { run: debugRun } } };
-            } else if (origin !== "workflow") {
-                selected = await this.selection(location, uri, captured);
-            }
-            if (!selected || !unchanged() || cancellation.token.isCancellationRequested) return;
-            dispatch = await this.choose(selected, cancellation.token, unchanged, actionId, accepts);
+            dispatch = await this.choose(selection, cancellation.token, actionId, accepts);
         } catch (failure) {
             if (!cancellation.token.isCancellationRequested) throw failure;
         } finally {
-            subscriptions.forEach(subscription => subscription.dispose());
+            subscription.dispose();
             if (this.active === cancellation) this.active = undefined;
             cancellation.dispose();
         }
         await dispatch?.();
     }
 
-    private async selection(
-        location: unknown, uri: vscode.Uri | undefined, source?: ActionSource,
-    ): Promise<ActionContextSelection | undefined> {
-        if (location instanceof ProjectTreeItem) return this.treeSelection(location);
-        const resource = uri ?? (await vscode.window.showWorkspaceFolderPick())?.uri;
-        if (resource?.scheme !== "file") return undefined;
-        const owner = await this.source.projectFor(resource);
-        const workspace = owner?.project?.workspace ?? owner?.presentation?.workspace;
-        const subject: ActionContextSubject = source ? { source } : { resource: resource.toString() };
-        return { workspace, subject };
+    async openTreeScope(item: ProjectTreeItem, actionId: string): Promise<void> {
+        const selection = await this.treeSelection(item);
+        if (selection) await this.openSelection(selection, actionId);
     }
 
     private async treeSelection(location: ProjectTreeItem): Promise<ActionContextSelection | undefined> {
@@ -153,10 +90,10 @@ export class VsCodeContextualActions implements vscode.Disposable {
     }
 
     private async choose(selection: ActionContextSelection, token: vscode.CancellationToken,
-        unchanged: () => boolean, actionId?: string,
+        actionId?: string,
         accepts?: (candidate: ContextualActionCandidate) => boolean): Promise<(() => Promise<void>) | undefined> {
         const initial = await this.read(selection, token);
-        if (token.isCancellationRequested || !unchanged()) return;
+        if (token.isCancellationRequested) return;
         const applicable = initial.actions.filter(action => (!actionId || action.id === actionId) &&
             (action.id === resolveDependenciesAction || this.handlers.has(action.id)));
         if (!applicable.length) {
@@ -167,7 +104,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         }
         const choices = applicable.map(action => ({ ...choiceLabel(action.label, action.diagnostic), action }));
         const selected = actionId ? choices[0]
-            : await vscode.window.showQuickPick(choices, { title: "Sarga Actions", matchOnDetail: true }, token);
+            : await vscode.window.showQuickPick(choices, { title: "Choose an operation action", matchOnDetail: true }, token);
         if (!selected) return;
 
         const candidates = candidatesAtScope(selected.action, initial.scope, selection.subject);
@@ -185,10 +122,10 @@ export class VsCodeContextualActions implements vscode.Disposable {
                 ...candidateLabel(choice), candidate: choice,
             })), { title: selected.label, matchOnDetail: true }, token))?.candidate
             : options[0];
-        if ((options.length > 0 && !candidate) || token.isCancellationRequested || !unchanged()) return;
+        if ((options.length > 0 && !candidate) || token.isCancellationRequested) return;
 
         const refreshed = await this.read(selection, token);
-        if (token.isCancellationRequested || !unchanged()) return;
+        if (token.isCancellationRequested) return;
         const action = refreshed.actions.find(item => item.id === selected.action.id);
         if (!action || !isDeepStrictEqual(initial.scope, refreshed.scope)) {
             showChangedSelection();
@@ -231,17 +168,6 @@ function candidatesAtScope(action: ContextualAction, scope: ActionContextScope,
     return action.candidates.filter(choice => isDeepStrictEqual(choice.target, scope.preferredTarget));
 }
 
-function sourceSelection(editor?: vscode.TextEditor): ActionSource | undefined {
-    if (!editor || editor.document.uri.scheme !== "file" || !editor.document.uri.path.toLowerCase().endsWith(".sarga")) {
-        return undefined;
-    }
-    const { document, selection } = editor;
-    return {
-        uri: document.uri.toString(), version: document.version,
-        range: { start: document.offsetAt(selection.start), end: document.offsetAt(selection.end) },
-    };
-}
-
 function candidateLabel(choice: ContextualActionCandidate): vscode.QuickPickItem {
     const target = choice.target && `${choice.target.module} · ${choice.target.target}`;
     return {
@@ -255,7 +181,7 @@ function choiceLabel(label: string, diagnostic?: Diagnostic): vscode.QuickPickIt
 }
 
 function showChangedSelection(): void {
-    void vscode.window.showWarningMessage("The Sarga selection changed. Open Sarga Actions again.");
+    void vscode.window.showWarningMessage("The Sarga selection changed. Invoke the action again.");
 }
 
 function showDiagnostic(diagnostic: Diagnostic): void {

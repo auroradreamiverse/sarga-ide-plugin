@@ -54,7 +54,6 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
         if (group.contains(document.activeElement)) restoreFocus = focused;
         for (const [id, branch] of branches) {
             if (!group.contains(branch.row)) continue;
-            if (branch.row.dataset.paged === "true") expanded.delete(id);
             branches.delete(id);
         }
         group.replaceChildren();
@@ -80,9 +79,9 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
         return element;
     }
 
-    function context(element: HTMLElement, id: string | undefined, actionable: boolean,
+    function context(element: HTMLElement, id: string | undefined,
         actions: readonly string[] = [], blocked: readonly string[] = []): void {
-        const value: ProjectSidebarContext = { sargaRow: id, sargaRevision: revision, sargaActionable: actionable && !actions.length };
+        const value: ProjectSidebarContext = { sargaRow: id, sargaRevision: revision };
         const items = Object.fromEntries(actions.map(action => [`sargaItem.${action}`, true]));
         const unavailable = Object.fromEntries(blocked.map(action => [`sargaBlocked.${action}`, true]));
         element.dataset.vscodeContext = JSON.stringify({ ...value, ...items, ...unavailable, preventDefaultContextMenuItems: true });
@@ -96,14 +95,13 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             row.className = "tree-row";
             row.dataset.id = model.id;
             row.dataset.openable = String(model.openable);
-            if (model.paged) row.dataset.paged = "true";
             row.style.setProperty("--depth", String(depth));
             row.title = model.tooltip ?? model.label;
             row.setAttribute("role", "treeitem");
             row.setAttribute("aria-level", String(depth + 1));
             row.setAttribute("aria-selected", "false");
             row.tabIndex = -1;
-            context(row, model.id, model.actionable, model.actions, model.blockedActions);
+            context(row, model.id, model.actions, model.blockedActions);
             const disclosure = icon();
             disclosure.classList.add("disclosure");
             const label = document.createElement("span");
@@ -229,7 +227,7 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             root = update.root;
             updateChoices(update.choices);
             newModule.disabled = !update.canAddModule;
-            context(projects, update.project, !!update.project, update.projectActions);
+            context(projects, update.project, update.projectActions);
             empty.hidden = !!root;
             clearRows(tree);
             populate(tree, update.rows, 0);

@@ -1,6 +1,5 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationBoardRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
@@ -62,7 +61,7 @@ internal data class IntellijInventoryNode(
 internal class IntellijInventoryTree(
     private val project: Project,
 ) : Disposable {
-    private val reader = IntellijProjectInventory(project.service(), project.service())
+    private val reader = IntellijProjectInventory(project.service())
     private val adapter = project.service<IntellijAdapter>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private val emptyRoot = DefaultMutableTreeNode()
@@ -72,6 +71,7 @@ internal class IntellijInventoryTree(
             override fun uiDataSnapshot(sink: DataSink) {
                 val selected = lastSelectedPathComponent as? DefaultMutableTreeNode
                 selected?.selection()?.let { sink[inventoryNodeKey] = it }
+                (selected?.userObject as? OutputItem.Board)?.ref?.let { sink[storyboardRowKey] = it }
             }
 
             override fun processMouseEvent(event: MouseEvent) {
@@ -118,51 +118,12 @@ internal class IntellijInventoryTree(
                 openScaffoldModuleForm(project, workspace, choice.label)
             }
         }
-    private val boardsAction =
-        JButton("View Storyboards").apply {
-            isEnabled = false
-            addActionListener {
-                val root = (picker.selectedItem as? ProjectChoice)?.root ?: return@addActionListener
-                projects[root]?.children()?.toList()?.filterIsInstance<DefaultMutableTreeNode>()
-                    ?.firstOrNull { it.userObject is OutputSection.Storyboards }?.let { tree.expandPath(TreePath(it.path)) }
-                project.service<IntellijRequests>().action {
-                    project.service<IntellijPresentationGallery>().openWorkspace(
-                        root,
-                    )
-                }
-            }
-        }
-    private val artefactsAction =
-        JButton("Inspect Artefacts").apply {
-            isEnabled = false
-            addActionListener {
-                val selected = (picker.selectedItem as? ProjectChoice)?.root ?: return@addActionListener
-                val workspace = projects[selected]?.selection()?.project?.workspace ?: return@addActionListener
-                project.service<IntellijRequests>().action {
-                    project.service<IntellijScopedResults>().workspace(
-                        workspace,
-                        null,
-                    )
-                }
-            }
-        }
     val component =
         JPanel(BorderLayout()).apply {
-            val commands =
-                JPanel().apply {
-                    add(boardsAction)
-                    add(artefactsAction)
-                }
             add(
                 JPanel(BorderLayout()).apply {
-                    add(
-                        JPanel(BorderLayout()).apply {
-                            add(picker, BorderLayout.CENTER)
-                            add(newModuleAction, BorderLayout.EAST)
-                        },
-                        BorderLayout.NORTH,
-                    )
-                    add(commands, BorderLayout.SOUTH)
+                    add(picker, BorderLayout.CENTER)
+                    add(newModuleAction, BorderLayout.EAST)
                 },
                 BorderLayout.NORTH,
             )
@@ -220,13 +181,6 @@ internal class IntellijInventoryTree(
                         watchedBranches(branch, change).forEach(::refreshBranch)
                     }
                 }
-
-                override fun activeRunsChanged(target: TargetRef) {
-                    scope.launch {
-                        val project = projects[target.workspace.root] ?: return@launch
-                        activeRunBranch(project, target)?.let(::refreshBranch)
-                    }
-                }
             },
         )
         adapter.snapshots().forEach { snapshot -> addProject(snapshot) }
@@ -269,26 +223,29 @@ internal class IntellijInventoryTree(
         val project = DefaultMutableTreeNode(IntellijInventoryNode(title, snapshot))
         project.add(outputSection(OutputSection.Pipelines(snapshot)))
         snapshot.presentation?.let { project.add(outputSection(OutputSection.Storyboards(it.workspace))) }
-        project.add(outputSection(OutputSection.Artefacts(snapshot.workspace)))
         val gameTargets = snapshot.targets.filter { it.gameTarget != null }
         if (gameTargets.isNotEmpty()) {
             val games = DefaultMutableTreeNode("Game Targets")
             gameTargets.sortedBy { it.gameTarget?.target?.targetId }.forEach { games.add(targetNode(snapshot, it)) }
             project.insert(games, 1)
         }
-        val targets = snapshot.targets.filter { it.gameTarget == null }.groupBy { it.ref.module }
         val modules =
-            (snapshot.declaredModules.keys + targets.keys).sorted().associateWith { module ->
+            snapshot.declaredModules.keys.sorted().associateWith { module ->
                 DefaultMutableTreeNode(IntellijInventoryNode(module, snapshot, module))
             }
+        val moduleSection = DefaultMutableTreeNode("Modules")
         for ((module, node) in modules) {
             val parent =
                 generateSequence(module) { candidate ->
                     if (candidate == ":") null else candidate.substringBeforeLast(':').ifEmpty { ":" }
-                }.drop(1).firstNotNullOfOrNull(modules::get) ?: project
+                }.drop(1).firstNotNullOfOrNull(modules::get) ?: moduleSection
             parent.add(node)
-            targets[module].orEmpty().sortedBy { it.ref.target }.forEach { node.add(targetNode(snapshot, it)) }
         }
+        snapshot.targets
+            .filter { it.gameTarget == null && "tests.discover" in it.capabilities.available }
+            .sortedBy { it.ref.target }
+            .forEach { target -> modules[target.ref.module]?.add(targetNode(snapshot, target)) }
+        if (moduleSection.childCount > 0) project.add(moduleSection)
         projects[key] = project
     }
 
@@ -329,10 +286,6 @@ internal class IntellijInventoryTree(
 
     private fun showSelectedProject() {
         val selected = (picker.selectedItem as? ProjectChoice)?.root?.let(projects::get)
-        boardsAction.isEnabled = selected?.children()?.toList()?.any {
-            (it as DefaultMutableTreeNode).userObject is OutputSection.Storyboards
-        } == true
-        artefactsAction.isEnabled = selected?.selection() != null
         newModuleAction.isEnabled = selected?.selection() != null
         val next = selected ?: emptyRoot
         if (next === model.root) {
@@ -359,12 +312,9 @@ internal class IntellijInventoryTree(
                 openBuildOrMeasurement(item, project, adapter)
             }
 
-            is OutputItem -> {
+            is OutputItem.Board -> {
                 project.service<IntellijRequests>().action {
-                    when (item) {
-                        is OutputItem.Board -> project.service<IntellijPresentationGallery>().openPlayer(item.ref)
-                        is OutputItem.Artefact -> project.service<IntellijScopedResults>().openFromInventory(item.ref)
-                    }
+                    project.service<IntellijPresentationGallery>().openPlayer(item.ref)
                 }
                 true
             }
@@ -400,22 +350,6 @@ internal class IntellijInventoryTree(
 
                                 is OutputSection.Storyboards -> {
                                     storyboardNodes(project.service<IntellijPresentationGallery>().catalogue(section.workspace))
-                                }
-
-                                is OutputSection.Artefacts -> {
-                                    project
-                                        .service<IntellijScopedResults>()
-                                        .projectReceipts(
-                                            section.workspace,
-                                        ).items
-                                        .map {
-                                            OutputItem.Artefact(
-                                                it.ref.uri.path
-                                                    ?.trimEnd('/')
-                                                    ?.substringAfterLast('/') ?: it.ref.format,
-                                                it.ref,
-                                            )
-                                        }
                                 }
                             }
                         }
@@ -499,7 +433,7 @@ internal class IntellijInventoryTree(
                 scope.launch {
                     val children =
                         try {
-                            val entries = withContext(Dispatchers.IO) { reader.entries(section, target) }
+                            val entries = withContext(Dispatchers.IO) { reader.tests(target) }
                             entries
                                 .map { DefaultMutableTreeNode(selection.copy(title = it.toString(), entry = it)) }
                                 .ifEmpty { listOf(DefaultMutableTreeNode("No ${section.title.lowercase()} available")) }
@@ -586,38 +520,29 @@ private fun watchedBranches(
         .filterIsInstance<DefaultMutableTreeNode>()
         .filter { node -> watchedSection(node)?.name?.let(change.sections::contains) == true }
 
-private fun activeRunBranch(
-    project: DefaultMutableTreeNode,
-    target: TargetRef,
-): DefaultMutableTreeNode? =
-    project
-        .depthFirstEnumeration()
-        .asSequence()
-        .filterIsInstance<DefaultMutableTreeNode>()
-        .firstOrNull {
-            val selection = it.selection()
-            val owner = selection?.target
-            selection?.section == IntellijInventorySection.RUNS && selection.entry == null &&
-                owner?.module == target.module && owner.target == target.target
-        }
-
 private fun watchedSection(node: DefaultMutableTreeNode): WorkspaceInventorySection? =
     when (val item = node.userObject) {
-        is OutputSection.Pipelines -> WorkspaceInventorySection.PIPELINES
-        is OutputSection.Storyboards -> WorkspaceInventorySection.STORYBOARDS
-        is OutputSection.Artefacts -> WorkspaceInventorySection.RESULTS
-        is IntellijInventoryNode -> if (item.entry == null) item.section?.watched() else null
-        else -> null
-    }
+        is OutputSection.Pipelines -> {
+            WorkspaceInventorySection.PIPELINES
+        }
 
-private fun IntellijInventorySection.watched(): WorkspaceInventorySection? =
-    when (this) {
-        IntellijInventorySection.PIPELINES -> WorkspaceInventorySection.PIPELINES
-        IntellijInventorySection.STORYBOARDS -> WorkspaceInventorySection.STORYBOARDS
-        IntellijInventorySection.ASSETS -> WorkspaceInventorySection.ASSETS
-        IntellijInventorySection.RESULTS -> WorkspaceInventorySection.RESULTS
-        IntellijInventorySection.TESTS -> WorkspaceInventorySection.TESTS
-        IntellijInventorySection.RUNS -> null
+        is OutputSection.Storyboards -> {
+            WorkspaceInventorySection.STORYBOARDS
+        }
+
+        is IntellijInventoryNode -> {
+            if (item.entry == null &&
+                item.section != null
+            ) {
+                WorkspaceInventorySection.TESTS
+            } else {
+                null
+            }
+        }
+
+        else -> {
+            null
+        }
     }
 
 private fun DefaultMutableTreeNode.selection() = userObject as? IntellijInventoryNode
@@ -635,8 +560,8 @@ private fun targetNode(
     } else if (game != null) {
         gameEntrySelections(target.buildActions).forEach { node.add(gameEntryNode(project, ref, it)) }
     }
-    for (section in IntellijInventorySection.entries) {
-        if (section == IntellijInventorySection.STORYBOARDS && project.presentation != null) continue
+    if ("tests.discover" in target.capabilities.available) {
+        val section = IntellijInventorySection.TESTS
         val branch = DefaultMutableTreeNode(IntellijInventoryNode(section.title, project, ref.module, ref, section))
         branch.add(DefaultMutableTreeNode("Expand to load"))
         node.add(branch)
@@ -675,10 +600,6 @@ private sealed class OutputSection(
         workspace: WorkspaceRef,
     ) : OutputSection(workspace, "Storyboards")
 
-    class Artefacts(
-        workspace: WorkspaceRef,
-    ) : OutputSection(workspace, "Artefacts")
-
     override fun toString(): String = title
 }
 
@@ -688,11 +609,6 @@ private sealed class OutputItem(
     class Board(
         title: String,
         val ref: PresentationBoardRef,
-    ) : OutputItem(title)
-
-    class Artefact(
-        title: String,
-        val ref: ArtefactRef,
     ) : OutputItem(title)
 
     override fun toString(): String = title

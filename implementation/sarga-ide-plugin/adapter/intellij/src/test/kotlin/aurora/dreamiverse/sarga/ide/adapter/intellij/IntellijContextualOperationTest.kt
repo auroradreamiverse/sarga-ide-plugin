@@ -72,7 +72,7 @@ internal class IntellijContextualOperationTest : IntellijSdkPlatformTestCase() {
                         studio,
                         target.module,
                         target,
-                        IntellijInventorySection.RUNS,
+                        null,
                         IntellijInventoryEntry(
                             active.title,
                             active.id,

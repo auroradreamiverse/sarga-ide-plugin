@@ -22,6 +22,7 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.components.JBTextArea
@@ -50,11 +51,9 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
             val file = checkNotNull(VfsUtil.findFile(saved, true))
             val menu = project.service<IntellijMenuContext>()
             withWindow { window ->
-                select("Saved Pipeline Definition") { it.single { choice -> choice == "Inspect Definition" } }
-                interact { menu.definition(file) }
+                interact { menu.invoke(anchor(file), "pipeline.open-definition") }
                 assertEquals(original, text(window, "Sarga Pipeline Definition"))
-                select("Saved Pipeline Definition") { it.single { choice -> choice == "Validate Definition" } }
-                interact { menu.definition(file) }
+                interact { menu.invoke(anchor(file), "pipeline.validate") }
                 assertTrue(text(window, "Sarga Pipeline Validation").contains("Definition valid."))
                 val output = directory.resolve("ActingPreview.sarga")
                 val input = TestDialogManager.setTestInputDialog { "$output" }
@@ -65,9 +64,8 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
                         Messages.YES
                     }
                 try {
-                    select("Saved Pipeline Definition") { it.single { choice -> choice == "Convert Pipeline" } }
                     select("Convert Pipeline") { it.single { choice -> choice == "sarga" } }
-                    interact { menu.definition(file) }
+                    interact { menu.invoke(anchor(file), "pipeline.convert") }
                 } finally {
                     TestDialogManager.setTestInputDialog(input)
                     TestDialogManager.setTestDialog(dialog)
@@ -76,14 +74,16 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
                 val converted = checkNotNull(VfsUtil.findFile(output, true))
                 val digest = interact { IntellijPipelineDefinitions.savedSource(converted) }
                 assertTrue(text(window, "Sarga Converted Pipeline").contains(digest.contentDigest))
-                select("Saved Pipeline Definition") { it.single { choice -> choice == "Validate Definition" } }
-                interact { menu.definition(converted) }
+                interact { menu.invoke(anchor(converted), "pipeline.validate") }
                 assertTrue(text(window, "Sarga Pipeline Validation").contains("Definition valid."))
             }
         } finally {
             directory.toFile().deleteRecursively()
         }
     }
+
+    private suspend fun anchor(file: VirtualFile) =
+        IntellijActionAnchor(file, null, null, pipelineDefinition = IntellijPipelineDefinitions.savedSource(file))
 
     fun testSelectedCourseStageUsesItsExactResolvedGraphAndTypedPorts() {
         val (review, graph) = reviewedCourseStage()

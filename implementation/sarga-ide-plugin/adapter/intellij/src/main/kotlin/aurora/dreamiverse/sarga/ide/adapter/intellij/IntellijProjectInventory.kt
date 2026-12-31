@@ -1,13 +1,10 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
@@ -39,12 +36,7 @@ internal interface IntellijInventoryListener {
 internal enum class IntellijInventorySection(
     val title: String,
 ) {
-    PIPELINES("Pipelines"),
-    STORYBOARDS("Storyboards"),
-    ASSETS("Assets"),
-    RESULTS("Results"),
     TESTS("Tests"),
-    RUNS("Active Runs"),
 }
 
 internal sealed interface IntellijInventorySelection {
@@ -93,7 +85,6 @@ internal data class IntellijInventoryEntry(
 
 internal class IntellijProjectInventory(
     private val requests: IntellijRequests,
-    private val runs: IntellijRunDebugViews,
 ) {
     suspend fun hierarchy(workspace: WorkspaceRef) = requests.read { it.buildHierarchy(workspace) }
 
@@ -108,68 +99,7 @@ internal class IntellijProjectInventory(
     suspend fun gameEntries(target: TargetRef): List<IntellijInventoryEntry> =
         gameEntrySelections(requests.read { it.buildActions(target) })
 
-    suspend fun entries(
-        section: IntellijInventorySection,
-        target: TargetRef,
-    ): List<IntellijInventoryEntry> =
-        when (section) {
-            IntellijInventorySection.PIPELINES -> {
-                pages { cursor ->
-                    requests.query<Page<PipelineEntry>>(BoardList(target, cursor), SargaWorkflowServer::listedPipelines)
-                }.map { IntellijInventoryEntry(it.name, it.id, IntellijInventorySelection.Pipeline(it)) }
-            }
-
-            IntellijInventorySection.STORYBOARDS -> {
-                pages { cursor ->
-                    requests.query<Page<StoryboardView>>(BoardList(target, cursor), SargaWorkflowServer::storyboards)
-                }.map {
-                    IntellijInventoryEntry(
-                        it.title,
-                        it.board.format,
-                        IntellijInventorySelection.Storyboard(it.board),
-                    )
-                }
-            }
-
-            IntellijInventorySection.ASSETS -> {
-                pages { cursor ->
-                    val query = AssetQuery(target, text = null, kind = null, usedBy = null, cursor = cursor)
-                    requests.query<Page<AssetView>>(query, SargaWorkflowServer::assets)
-                }.map {
-                    IntellijInventoryEntry(
-                        it.metadata["name"] ?: name(it.asset),
-                        it.metadata["availability"],
-                        IntellijInventorySelection.Asset(it.asset),
-                    )
-                }
-            }
-
-            IntellijInventorySection.RESULTS -> {
-                readSavedArtefacts(requests, target).map {
-                    IntellijInventoryEntry(
-                        name(it.ref),
-                        it.metadata["availability"],
-                        IntellijInventorySelection.Result(it.ref),
-                    )
-                }
-            }
-
-            IntellijInventorySection.TESTS -> {
-                tests(target)
-            }
-
-            IntellijInventorySection.RUNS -> {
-                val operations = runs.activeOperations(target).map {
-                    IntellijInventoryEntry(it.title, it.id, IntellijInventorySelection.Operation(it.id))
-                }
-                operations + runs.activeRuns(target).map {
-                    val detail = "${it.role} · ${it.destinationId} · process ${it.processId}"
-                    IntellijInventoryEntry(it.entryId ?: it.role, detail, IntellijInventorySelection.Run(it))
-                }
-            }
-        }
-
-    private suspend fun tests(target: TargetRef): List<IntellijInventoryEntry> {
+    suspend fun tests(target: TargetRef): List<IntellijInventoryEntry> {
         val tests = requests.query<List<TestCaseRef>>(target, SargaWorkflowServer::tests)
         val suites =
             tests.distinctBy(TestCaseRef::suite).map {
@@ -196,12 +126,6 @@ internal class IntellijProjectInventory(
                 next = page.next
             }
         }
-
-    private fun name(ref: ArtefactRef) =
-        ref.uri.path
-            ?.trimEnd('/')
-            ?.substringAfterLast('/')
-            ?.takeIf(String::isNotBlank) ?: ref.format
 }
 
 internal fun gameEntrySelections(actions: List<BuildAction>): List<IntellijInventoryEntry> =

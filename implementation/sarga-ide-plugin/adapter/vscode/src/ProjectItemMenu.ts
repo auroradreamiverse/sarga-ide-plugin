@@ -15,6 +15,7 @@ export function projectItemMenu(item: ProjectTreeItem, target?: TargetModel,
     const { buildItem, gameEntry, measurement, entry } = item.selection;
     const workflow = entry?.actionSubject && "workflow" in entry.actionSubject ? entry.actionSubject.workflow : undefined;
     if (workflow && "test" in workflow) return ["tests"];
+    if (item.contextValue === "sarga.storyboard" && item.command) return ["open"];
     const available = target?.capabilities.available ?? [];
     const applies = (capability: string) => available.includes(capability) || !!target?.capabilities.unavailable?.[capability];
     if (item.gameTarget || gameEntry) {

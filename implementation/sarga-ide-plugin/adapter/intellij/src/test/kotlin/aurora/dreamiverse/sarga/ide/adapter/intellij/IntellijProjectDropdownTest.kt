@@ -39,10 +39,17 @@ internal class IntellijProjectDropdownTest : IntellijSdkPlatformTestCase() {
             val tree = checkNotNull(UIUtil.findComponentOfType(inventory.component, Tree::class.java))
             adapter.projectChanged(ProjectChange(animation.workspace.root, animation, false))
             adapter.projectChanged(ProjectChange(declared.workspace.root, declared, false))
-            await { picker.itemCount == 2 }
+            await {
+                val choices = (0 until picker.itemCount).map { picker.getItemAt(it).toString() }
+                choices.containsAll(listOf("LotusRing", "Beacon Run"))
+            }
+            picker.selectedIndex = (0 until picker.itemCount).single { picker.getItemAt(it).toString() == "LotusRing" }
             assertFalse(tree.isRootVisible)
             assertEquals("LotusRing", picker.selectedItem.toString())
-            assertEquals(animation.targets.single().ref, selectTarget(tree, "band")?.target)
+            assertNotNull(find(tree, "Pipelines"))
+            assertNotNull(find(tree, "Modules"))
+            assertNull(find(tree, "band"))
+            assertEquals(animation.workspace, selectTarget(tree, ":production")?.project?.workspace)
             assertNull(find(tree, "Game Targets"))
 
             picker.selectedIndex = (0 until picker.itemCount).single { picker.getItemAt(it).toString() == "Beacon Run" }
@@ -54,8 +61,11 @@ internal class IntellijProjectDropdownTest : IntellijSdkPlatformTestCase() {
             adapter.projectChanged(ProjectChange(game.workspace.root, game, false))
             await { find(tree, "Game Targets") == null }
             assertEquals("Beacon Run", picker.selectedItem.toString())
-            assertEquals(game.targets.single().ref, selectTarget(tree, "beacon-game")?.target)
+            assertNull(find(tree, "beacon-game"))
+            assertEquals(game.workspace, selectTarget(tree, ":production")?.project?.workspace)
         } finally {
+            adapter.projectChanged(ProjectChange(animation.workspace.root, null, false))
+            adapter.projectChanged(ProjectChange(game.workspace.root, null, false))
             Disposer.dispose(inventory)
         }
     }
@@ -72,7 +82,15 @@ internal class IntellijProjectDropdownTest : IntellijSdkPlatformTestCase() {
         val ref = TargetRef(workspace, ":production", name, "sarga-main", "$name-graph", dialect)
         val capabilities = CapabilitySet(emptySet(), emptyMap(), "installed")
         val target = TargetModel(ref, emptyList(), emptyList(), emptyList(), emptyList(), capabilities)
-        return ProjectSnapshot(workspace, dialect, listOf(target), null, emptyList())
+        return ProjectSnapshot(
+            workspace,
+            dialect,
+            listOf(target),
+            null,
+            emptyList(),
+            declaredModules =
+                mapOf(ref.module to uri),
+        )
     }
 
     private fun TargetModel.withDesktopLaunch(): TargetModel {
@@ -113,7 +131,9 @@ internal class IntellijProjectDropdownTest : IntellijSdkPlatformTestCase() {
         label: String,
     ): IntellijInventoryNode? {
         val node = checkNotNull(find(tree, label))
-        tree.selectionPath = TreePath(node.path)
+        val path = TreePath(node.path)
+        tree.expandPath(path.parentPath)
+        tree.selectionPath = path
         val manager = DataManager.getInstance()
         val context = manager.customizeDataContext(manager.getDataContext(tree), tree as UiDataProvider)
         return inventoryNodeKey.getData(context)
