@@ -8,7 +8,7 @@ import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { testOutcome } from "./TestOutcome";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
-import { VsCodeTestRunView } from "./VsCodeTestRunView";
+import { retryableTestStatuses, VsCodeTestRunView } from "./VsCodeTestRunView";
 
 type TestSubmission = { readonly method: string; readonly input: unknown; readonly previous?: TestCaseResult };
 type MatrixAction = vscode.QuickPickItem & { readonly cell?: TestCaseResult };
@@ -151,7 +151,8 @@ export class VsCodeTesting implements vscode.Disposable {
             }
             await this.run(new vscode.TestRunRequest(chosen.map(test => this.install(test))), undefined,
                 (_item, test) => this.testSelection(test, source), (progress, result, problem) => view.report(progress, result, problem));
-        }, this.openEvidence);
+        }, (cell, view) => this.run(new vscode.TestRunRequest([this.install(cell.test)]), undefined,
+            () => this.reviewRetry(cell), (progress, result, problem) => view.report(progress, result, problem)), this.openEvidence);
     }
 
     async refreshTarget(target: TargetRef, selectSource = false): Promise<void> {
@@ -306,11 +307,11 @@ export class VsCodeTesting implements vscode.Disposable {
     }
 
     private async retrySelection(item: vscode.TestItem, test: TestCaseRef): Promise<TestSubmission | undefined> {
-        let options = (this.outcomes.get(item.id) ?? []).filter(cell => sameCase(cell.test, test, false) && retryable.has(cell.status));
+        let options = (this.outcomes.get(item.id) ?? []).filter(cell => sameCase(cell.test, test, false) && retryableTestStatuses.has(cell.status));
         if (options.length === 0) {
             const retained = await this.pickRetainedMatrix(test.target);
             if (!retained) return;
-            options = retained.filter(cell => sameCase(cell.test, test, false) && retryable.has(cell.status));
+            options = retained.filter(cell => sameCase(cell.test, test, false) && retryableTestStatuses.has(cell.status));
             if (options.length === 0) throw new Error("The selected matrix has no retryable failure for this test.");
         }
         const choice = options.length === 1 ? options[0] : (await vscode.window.showQuickPick(options.map(outcome => ({
@@ -321,8 +322,13 @@ export class VsCodeTesting implements vscode.Disposable {
 
     private async reviewRetry(choice: TestCaseResult): Promise<TestSubmission | undefined> {
         const { target } = choice.test;
-        const detail = [choice.test.id, choice.destination.id, choice.native?.roleId, choice.native?.cellId, choice.native?.choice?.toolchainId, choice.build?.identity]
-            .filter(Boolean).join(" · ");
+        if (!retryableTestStatuses.has(choice.status)) throw new Error("Select a failed or interrupted Sarga test cell.");
+        const detail = [
+            `${choice.test.suite} · ${choice.test.id}`,
+            choice.destination.id, choice.native?.roleId, choice.native?.cellId,
+            choice.native?.choice?.toolchainId, choice.native?.choice?.toolchainRevision,
+            choice.native?.matrixReceipt?.receiptId, choice.build?.receiptId, choice.build?.identity,
+        ].filter(Boolean).join("\n");
         const grant = await reviewGrant(target.workspace, "testing.run", target.graphFingerprint,
             "Retry the selected Sarga test cell?", detail);
         return grant && { method: "sarga/tests/rerun", input: { selection: choice, grant }, previous: choice };
@@ -385,7 +391,6 @@ function targetKey(target: TargetRef): string {
     return JSON.stringify([target.workspace.root, target.module, target.target]);
 }
 
-const retryable = new Set(["failed", "skipped", "cancelled", "not-run", "unreported", "observed"]);
 
 function sameCase(current: TestCaseRef, selected: TestCaseRef, revision = true): boolean {
     return current.id === selected.id && current.suite === selected.suite && isDeepStrictEqual(current.target, selected.target) &&

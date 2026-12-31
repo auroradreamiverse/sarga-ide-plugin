@@ -120,6 +120,8 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         { method: "sarga/tests/run", input: { cases: [gradleTest], destinations: [] }, grantAction: "testing.run",
             result: undefined, snapshot: { id: "retained-lighting-test", diagnostics: [], cases: [reported] },
             failure: new Error("SDK test transport stopped after recording the assertion") },
+        { method: "sarga/tests/rerun", input: { selection: reported }, grantAction: "testing.run",
+            result: { id: "lighting-test-retry", diagnostics: [], cases: [{ ...reported, status: "passed", diagnostics: [] }] } },
     ]);
     const output = vscode.window.createOutputChannel("Sarga Test Explorer admission fixture", { log: true });
     const views = new ReadOnlyViews();
@@ -280,6 +282,11 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         await assertWebview(portFile, "Sarga Run", '!document.querySelector("[data-action=run]").disabled');
         assert.match(String(runPanel.evaluate('document.querySelector("article").textContent')),
             /lighting-test[\s\S]*failed[\s\S]*Expected light output 12/u);
+        runPanel.evaluate('document.querySelector("[data-action^=retry]").click()');
+        await chooseDialogButton(portFile, "Retry the selected Sarga test cell?", "Approve");
+        await assertWebview(portFile, "Sarga Run",
+            '[...document.querySelectorAll("article")].some(row => row.textContent.includes("passed"))');
+        assert.equal(runPanel.evaluate('document.querySelectorAll("article").length'), 2);
         await invoke("test.results", { ...targetChoice, workflow: { testResult: reported, artefacts: [], logUris: [] } });
         assert.ok(vscode.window.activeTextEditor?.document.getText().includes("Expected light output 12."));
         sdk.verify();

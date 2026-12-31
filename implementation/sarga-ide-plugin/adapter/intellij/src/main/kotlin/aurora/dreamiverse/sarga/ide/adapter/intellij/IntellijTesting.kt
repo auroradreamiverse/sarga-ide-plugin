@@ -100,6 +100,7 @@ internal class IntellijTesting(
                     requests,
                     views,
                     project.service<IntellijScopedResults>()::openFromInventory,
+                    { cell, pane -> reviewRetry(cell.test.target, cell, pane) },
                 ) { selected, pane ->
                     val current = selection.catalogue(target, build)
                     check(current.containsAll(selected)) {
@@ -236,8 +237,9 @@ internal class IntellijTesting(
     private suspend fun reviewRetry(
         target: TargetRef,
         choice: TestCaseResult,
+        pane: IntellijTestRunView? = null,
     ) {
-        check(choice.status in retryable) { "Select a failed or interrupted Sarga test cell." }
+        check(choice.status in retryableTestStatuses) { "Select a failed or interrupted Sarga test cell." }
         val detail =
             listOfNotNull(
                 choice.test.id,
@@ -262,6 +264,7 @@ internal class IntellijTesting(
                 listOf(choice.destination),
                 Confirmed(choice, grant),
                 SargaWorkflowServer::rerunTest,
+                pane,
             )
         }
     }
@@ -428,7 +431,6 @@ internal class IntellijTesting(
     }
 
     companion object {
-        private val retryable = setOf("failed", "skipped", "cancelled", "not-run", "unreported", "observed")
         private val actions =
             setOf("test.run", "test.run-case", "test.run-suite", "test.results", "test.compare", "test.retry")
 
@@ -462,3 +464,5 @@ internal fun describeTestCell(cell: TestCaseResult): String =
         cell.diagnostics.orEmpty().forEach { add(it.description()) }
         cell.evidence.orEmpty().forEach { add("${it.format} · ${it.receiptId ?: it.identity} · ${it.uri}") }
     }.joinToString("\n")
+
+internal val retryableTestStatuses = setOf("failed", "skipped", "cancelled", "not-run", "unreported", "observed")

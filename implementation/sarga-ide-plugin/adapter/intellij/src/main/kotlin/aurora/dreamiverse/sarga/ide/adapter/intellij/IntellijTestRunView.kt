@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunResult
 import com.intellij.openapi.application.EDT
 import com.intellij.ui.components.JBScrollPane
@@ -22,6 +23,7 @@ internal class IntellijTestRunView(
     private val requests: IntellijRequests,
     private val views: IntellijEvidenceViews,
     private val openEvidence: suspend (ArtefactRef) -> Unit,
+    private val retry: suspend (TestCaseResult, IntellijTestRunView) -> Unit,
     submit: suspend (List<TestCaseRef>, IntellijTestRunView) -> Unit,
 ) {
     private val cases = tests.associateWith { JCheckBox(it.id) }
@@ -45,25 +47,30 @@ internal class IntellijTestRunView(
         run.isEnabled = false
         run.addActionListener {
             val selection = cases.filterValues { it.isSelected }.keys.toList()
-            running = true
-            updateRun()
-            status.text = "Reviewing selected tests…"
-            requests.action {
-                try {
-                    submit(selection, this@IntellijTestRunView)
-                } finally {
-                    withContext(Dispatchers.EDT) {
-                        running = false
-                        updateRun()
-                    }
-                }
-            }
+            execute { submit(selection, this) }
         }
         content.add(run)
         content.add(status)
         content.add(progress)
         content.add(results)
         component = JBScrollPane(content)
+    }
+
+    private fun execute(action: suspend IntellijTestRunView.() -> Unit) {
+        if (running) return
+        running = true
+        updateRun()
+        status.text = "Reviewing selected tests…"
+        requests.action {
+            try {
+                action()
+            } finally {
+                withContext(Dispatchers.EDT) {
+                    running = false
+                    updateRun()
+                }
+            }
+        }
     }
 
     fun report(
@@ -94,6 +101,13 @@ internal class IntellijTestRunView(
                     results.add(
                         JButton("Open Source").apply {
                             addActionListener { requests.action { views.source(uri, cell.test.source) } }
+                        },
+                    )
+                }
+                if (cell.status in retryableTestStatuses) {
+                    results.add(
+                        JButton("Retry").apply {
+                            addActionListener { execute { retry(cell, this) } }
                         },
                     )
                 }

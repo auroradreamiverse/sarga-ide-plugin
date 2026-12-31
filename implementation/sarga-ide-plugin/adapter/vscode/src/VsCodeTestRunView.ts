@@ -1,7 +1,9 @@
 import type * as vscode from "vscode";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
-import { OperationPhase, type ArtefactRef, type TestCaseRef, type TestRunResult, type WorkflowProgress } from "./SargaProtocol";
+import { OperationPhase, type ArtefactRef, type TestCaseRef, type TestCaseResult, type TestRunResult, type WorkflowProgress } from "./SargaProtocol";
 import { testOutcome } from "./TestOutcome";
+
+export const retryableTestStatuses = new Set(["failed", "skipped", "cancelled", "not-run", "unreported", "observed"]);
 
 type Editor = Pick<ReadOnlyViews, "presentationPanel" | "updatePresentationPanel" | "openSource">;
 
@@ -14,11 +16,13 @@ export class VsCodeTestRunView {
     private operation?: WorkflowProgress;
     private readonly results = new Map<string, TestRunResult>();
     private evidence: ArtefactRef[] = [];
+    private retryChoices = new Map<string, TestCaseResult>();
 
     constructor(
         private readonly editor: Editor,
         private readonly tests: readonly TestCaseRef[],
         private readonly submit: (selection: readonly TestCaseRef[], view: VsCodeTestRunView) => Promise<void>,
+        private readonly retry: (cell: TestCaseResult, view: VsCodeTestRunView) => Promise<void>,
         private readonly openEvidence?: (ref: ArtefactRef) => Promise<void>,
     ) {
         this.panel = editor.presentationPanel("Sarga Run", this.render(), [], true, action => void this.interact(action));
@@ -46,6 +50,11 @@ export class VsCodeTestRunView {
             return;
         }
         if (this.running && kind !== "source") return;
+        if (kind === "retry") {
+            const cell = this.retryChoices.get(index);
+            if (cell) await this.execute(() => this.retry(cell, this));
+            return;
+        }
         if (kind === "all" || kind === "suite" && test) {
             this.selected.clear();
             for (const candidate of this.tests) {
@@ -59,21 +68,25 @@ export class VsCodeTestRunView {
                 .catch(failure => this.report(undefined, undefined, String(failure)));
             return;
         } else if (kind === "run" && this.selected.size) {
-            this.running = true;
-            this.message = "";
-            this.operation = undefined;
-            this.repaint();
-            try {
-                await this.submit(this.tests.filter(item => this.selected.has(item)), this);
-            } catch (failure) {
-                this.message = failure instanceof Error ? failure.message : String(failure);
-            } finally {
-                this.running = false;
-                this.repaint();
-            }
+            await this.execute(() => this.submit(this.tests.filter(item => this.selected.has(item)), this));
             return;
         }
         this.repaint();
+    }
+
+    private async execute(action: () => Promise<void>): Promise<void> {
+        this.running = true;
+        this.message = "";
+        this.operation = undefined;
+        this.repaint();
+        try {
+            await action();
+        } catch (failure) {
+            this.message = failure instanceof Error ? failure.message : String(failure);
+        } finally {
+            this.running = false;
+            this.repaint();
+        }
     }
 
     private render(): string {
@@ -99,17 +112,26 @@ ${test.source || test.native?.source ? `<button data-action="source:${index}">Op
     }
     private renderResults(): string {
         this.evidence = [];
+        this.retryChoices.clear();
         const attempts = [...this.results.values()];
         if (!attempts.length) return "";
         return `<section aria-label="Test Results"><h3>Results</h3>${attempts.map(result =>
             `<section>${result.diagnostics.map(item => `<p>${escapeHtml(`${item.code}: ${item.message}`)}</p>`).join("")}
-${result.cases.map(cell => {
+${result.cases.map((cell, index) => {
     const source = this.tests.findIndex(test => test.id === cell.test.id && test.suite === cell.test.suite);
     return `<article><h4>${escapeHtml(`${cell.test.suite} · ${cell.test.id}`)}</h4>
 <pre>${escapeHtml(testOutcome([cell]).output.join("\n"))}</pre>
 ${source < 0 || !cell.test.source && !cell.test.native?.source ? "" : `<button data-action="source:${source}">Open Source</button>`}
-${cell.evidence.map(ref => this.evidenceButton(ref)).join("")}</article>`;
+${cell.evidence.map(ref => this.evidenceButton(ref)).join("")}
+${this.retryButton(cell, result.id, index)}</article>`;
 }).join("")}</section>`).join("")}</section>`;
+    }
+
+    private retryButton(cell: TestCaseResult, attempt: string, index: number): string {
+        if (!retryableTestStatuses.has(cell.status)) return "";
+        const key = encodeURIComponent(JSON.stringify([attempt, cell.native?.cellId, index]));
+        this.retryChoices.set(key, cell);
+        return `<button data-action="retry:${escapeHtml(key)}" ${this.running ? "disabled" : ""}>Retry</button>`;
     }
 
     private evidenceButton(ref: ArtefactRef): string {
