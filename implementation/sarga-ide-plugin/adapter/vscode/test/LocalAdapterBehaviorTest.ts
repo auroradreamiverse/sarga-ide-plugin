@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { PassThrough } from "node:stream";
@@ -96,6 +96,14 @@ test("opens the exact standalone Presentation board through the project tree", (
 test("keeps comparison positions through storyboard Full Screen and Escape", () => verifyStoryboardComparison(local));
 
 test("uses one Settings editor for the current project and global defaults", async () => {
+    const manifest = JSON.parse(await readFile("package.json", "utf8")) as {
+        contributes: { commands: { command: string }[]; menus: Record<string, { command: string; when: string }[]> };
+    };
+    const entry = manifest.contributes.commands.filter(item => /settings/i.test(item.command));
+    assert.deepEqual(entry.map(item => item.command), ["sarga.settings"]);
+    const menu = manifest.contributes.menus;
+    assert.equal(menu["view/title"].find(item => item.command === "sarga.settings")?.when, "view == sarga.projects");
+    assert.equal(menu.commandPalette.find(item => item.command === "sarga.settings")?.when, "false");
     const { VsCodeSettings } = require("../src/VsCodeSettings") as typeof import("../src/VsCodeSettings");
     const { ReadOnlyViews } = require("../src/ReadOnlyViews") as typeof import("../src/ReadOnlyViews");
     const { assertWebview, webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
