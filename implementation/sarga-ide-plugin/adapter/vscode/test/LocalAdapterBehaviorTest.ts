@@ -95,6 +95,30 @@ test("opens the exact standalone Presentation board through the project tree", (
 });
 test("keeps comparison positions through storyboard Full Screen and Escape", () => verifyStoryboardComparison(local));
 
+test("uses one Settings editor for the current project and global defaults", async () => {
+    const { VsCodeSettings } = require("../src/VsCodeSettings") as typeof import("../src/VsCodeSettings");
+    const { ReadOnlyViews } = require("../src/ReadOnlyViews") as typeof import("../src/ReadOnlyViews");
+    const { assertWebview, webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const views = new ReadOnlyViews();
+    const settings = new VsCodeSettings(views);
+    const kotlin = project(target("lotus-ring"));
+    const java = { ...project(target("beacon-run")), dialect: "JAVA" as const };
+    try {
+        settings.open(kotlin);
+        await assertWebview(local, "Sarga Settings", 'document.querySelector("output")?.textContent === "Kotlin"');
+        settings.select(java);
+        await assertWebview(local, "Sarga Settings", 'document.querySelector("output")?.textContent === "Java"');
+        await assertWebview(local, "Sarga Settings", `(() => {
+            document.querySelector('[data-action="global"]').click();
+            return true;
+        })()`);
+        settings.select(kotlin);
+        await assertWebview(local, "Sarga Settings", 'document.querySelector("h2")?.textContent === "Global Defaults"');
+        settings.open(kotlin);
+        assert.equal(webviewTabs().filter(panel => panel.label === "Sarga Settings").length, 1);
+    } finally { views.dispose(); }
+});
+
 test("exposes Run through scoped project actions after removing the legacy launchers", () => {
     const manifest = require("../../package.json") as {
         contributes: { commands: readonly { command: string }[]; menus: Record<string, readonly { command: string }[]> };

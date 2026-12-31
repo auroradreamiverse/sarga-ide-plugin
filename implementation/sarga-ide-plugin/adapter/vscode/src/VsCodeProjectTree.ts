@@ -214,8 +214,12 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         return current?.root === item.selection.root ? current : undefined;
     }
 
+    get activeProject(): ProjectSnapshot | undefined {
+        return this.selectedRoot ? this.projects.get(this.selectedRoot)?.change.project : undefined;
+    }
+
     get activeWorkspace(): WorkspaceRef | undefined {
-        return this.selectedRoot ? this.projects.get(this.selectedRoot)?.change.project?.workspace : undefined;
+        return this.activeProject?.workspace;
     }
 
     choices(): readonly { root: string; label: string; path: string }[] {

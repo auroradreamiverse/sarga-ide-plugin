@@ -53,6 +53,7 @@
       { "command": "sarga.projectItem.debugGame", "title": "Debug Game", "icon": "$(debug-start)", "enablement": "!sargaBlocked.debugGame" },
       { "command": "sarga.projectItem.artefacts", "title": "View Artefacts", "icon": "$(package)", "enablement": "!sargaBlocked.artefacts" },
       { "command": "sarga.projectItem.tests", "title": "Run Tests", "icon": "$(beaker)", "enablement": "!sargaBlocked.tests" },
+      { "command": "sarga.settings", "title": "Settings", "icon": "$(gear)", "category": "Sarga" },
       { "command": "sarga.collapseProjectTree", "title": "Collapse All", "icon": "$(collapse-all)" },
       { "command": "sarga.newProjectForm", "title": "New Project", "category": "Sarga", "icon": "$(new-folder)" },
       { "command": "sarga.selectTarget", "title": "Select Target", "category": "Sarga" },
@@ -90,10 +91,12 @@
         { "command": "sarga.projectItem.debugGame", "when": "false" },
         { "command": "sarga.projectItem.artefacts", "when": "false" },
         { "command": "sarga.projectItem.tests", "when": "false" },
+        { "command": "sarga.settings", "when": "false" },
         { "command": "sarga.collapseProjectTree", "when": "false" }
       ],
       "view/title": [
         { "command": "sarga.newProjectForm", "when": "view == sarga.projects", "group": "navigation@2" },
+        { "command": "sarga.settings", "when": "view == sarga.projects", "group": "navigation@8" },
         { "command": "sarga.collapseProjectTree", "when": "view == sarga.projects", "group": "navigation@9" },
         { "command": "sarga.runSavedConfiguration", "when": "view == workbench.debug.welcome", "group": "sarga@1" },
         { "command": "sarga.saveRunConfiguration", "when": "view == workbench.debug.welcome", "group": "sarga@2" }

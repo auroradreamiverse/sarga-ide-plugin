@@ -30,6 +30,7 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.testFramework.replaceService
+import com.intellij.ui.components.JBLabel
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
@@ -43,11 +44,54 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import javax.swing.JButton
+import javax.swing.JToggleButton
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.TreePath
 
 internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijAdapter>()
+
+    fun testSettingsGearFollowsTheSelectedProjectAndKeepsOneEditor() =
+        withInventory { fixture ->
+            fixture.awaitProject()
+            val workspace = fixture.target.workspace
+            val root = workspace.root.resolve("beacon/")
+            val beacon =
+                fixture.snapshot.copy(
+                    workspace = workspace.copy(id = "beacon", root = root),
+                    dialect = SourceDialect.JAVA,
+                    targets = emptyList(),
+                    active = null,
+                )
+            controls.projectChanged(ProjectChange(root, beacon, false))
+            val view = fixture.contents.component
+            val picker = checkNotNull(UIUtil.findComponentOfType(view, ComboBox::class.java))
+            await { picker.itemCount == 2 }
+            val gear =
+                UIUtil
+                    .findComponentsOfType(view, JButton::class.java)
+                    .single { it.toolTipText == "Settings" }
+            gear.doClick()
+            val editors = FileEditorManager.getInstance(project)
+            val file = editors.selectedFiles.single { it.name == "Sarga Settings" }
+            val content = (file as SargaEditorFile).view
+
+            fun labels() = UIUtil.findComponentsOfType(content, JBLabel::class.java).map(JBLabel::getText)
+
+            assertContainsElements(labels(), "Kotlin")
+            picker.selectedIndex = (0 until picker.itemCount).single { picker.getItemAt(it).toString() == "beacon" }
+            assertContainsElements(labels(), "Java", "beacon")
+            val global =
+                UIUtil
+                    .findComponentsOfType(content, JToggleButton::class.java)
+                    .single { it.text == "Global Defaults" }
+            global.doClick()
+            gear.doClick()
+            assertContainsElements(labels(), "Global Defaults")
+            val tabs = editors.openFiles.filter { it.name == "Sarga Settings" }
+            assertEquals(listOf(file), tabs)
+            editors.closeFile(file)
+        }
 
     fun testSelectedProjectHasOneStoryboardSectionAcrossAStandaloneTransition() =
         withInventory { fixture ->

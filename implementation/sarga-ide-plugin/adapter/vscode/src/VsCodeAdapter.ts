@@ -17,6 +17,7 @@ import { VsCodeContextualActions } from "./VsCodeContextualActions";
 import { VsCodeActionPreparation } from "./VsCodeActionPreparation";
 import { VsCodeRunConfigurations } from "./VsCodeRunConfigurations";
 import { VsCodeTesting } from "./VsCodeTesting";
+import { VsCodeSettings } from "./VsCodeSettings";
 import { VsCodePresentationActivation } from "./VsCodePresentationActivation";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
 import type { ActionContextResult, ContextualActionCandidate } from "./ActionContextProtocol";
@@ -39,6 +40,7 @@ export class VsCodeAdapter {
     private readonly contextual: VsCodeContextualActions;
     private readonly presentation: VsCodePresentationActivation;
     private readonly views = new ReadOnlyViews();
+    private readonly settings = new VsCodeSettings(this.views);
     private readonly bindings: vscode.Disposable[] = [];
     private stopping?: Promise<void>;
 
@@ -69,7 +71,13 @@ export class VsCodeAdapter {
     }
 
     async activate(): Promise<void> {
-        this.bindings.push(this.tree, this.testing, this.newProject, this.newProject.bind(), this.newModule);
+        this.bindings.push(
+            this.tree, this.testing, this.newProject, this.newProject.bind(), this.newModule,
+            vscode.commands.registerCommand("sarga.settings", () => this.settings.open(this.tree.activeProject)),
+            this.tree.onDidChangeTreeData(item => {
+                if (!item || item.kind === "project") this.settings.select(this.tree.activeProject);
+            }),
+        );
         const itemActions = new VsCodeProjectItemActions(this.tree, this.contextual, this.views, this.targetDetails, this.creative, this.execution);
         this.tree.bind(this.context.extensionUri, (workspace, label) => this.newModule.open(workspace, label),
             (item, action) => itemActions.open(item, action));

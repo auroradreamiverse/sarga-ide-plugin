@@ -33,6 +33,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
+import java.awt.FlowLayout
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.net.URI
@@ -120,12 +121,27 @@ internal class IntellijInventoryTree(
                 openScaffoldModuleForm(project, workspace, choice.label)
             }
         }
+    private val settings = project.service<IntellijSettings>()
+    private val settingsAction =
+        JButton(AllIcons.General.Settings).apply {
+            toolTipText = "Settings"
+            accessibleContext.accessibleName = "Settings"
+            addActionListener {
+                settings.open(selectedProject?.selection()?.project)
+            }
+        }
     val component =
         JPanel(BorderLayout()).apply {
             add(
                 JPanel(BorderLayout()).apply {
                     add(picker, BorderLayout.CENTER)
-                    add(newModuleAction, BorderLayout.EAST)
+                    add(
+                        JPanel(FlowLayout(FlowLayout.TRAILING, 2, 0)).apply {
+                            add(newModuleAction)
+                            add(settingsAction)
+                        },
+                        BorderLayout.EAST,
+                    )
                 },
                 BorderLayout.NORTH,
             )
@@ -296,8 +312,12 @@ internal class IntellijInventoryTree(
         showSelectedProject()
     }
 
+    private val selectedProject: DefaultMutableTreeNode?
+        get() = (picker.selectedItem as? ProjectChoice)?.root?.let(projects::get)
+
     private fun showSelectedProject() {
-        val selected = (picker.selectedItem as? ProjectChoice)?.root?.let(projects::get)
+        val selected = selectedProject
+        settings.select(selected?.selection()?.project)
         newModuleAction.isEnabled = selected?.selection() != null
         val next = selected ?: emptyRoot
         if (next === model.root) {
