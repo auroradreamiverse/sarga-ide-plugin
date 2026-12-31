@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type { TestSelection } from "./ActionContextProtocol";
 import type { ReadOnlyViews } from "./ReadOnlyViews";
-import type { ArtefactRef, ComparisonView, TargetRef, TestCaseRef, TestCaseResult, TestRunResult } from "./SargaProtocol";
+import type { ArtefactRef, ComparisonView, TargetRef, TestCaseRef, TestCaseResult, TestRunResult, WorkflowProgress } from "./SargaProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { testOutcome } from "./TestOutcome";
@@ -26,6 +26,7 @@ export class VsCodeTesting implements vscode.Disposable {
         private readonly requests: Pick<SargaRequests, "read" | "run">,
         private readonly output: vscode.LogOutputChannel,
         private readonly views: Pick<ReadOnlyViews, "open" | "presentationPanel" | "updatePresentationPanel" | "openSource">,
+        private readonly openEvidence?: (ref: ArtefactRef) => Promise<void>,
     ) {
         this.controller.refreshHandler = async () => {
             try {
@@ -143,14 +144,14 @@ export class VsCodeTesting implements vscode.Disposable {
             await this.views.open("Sarga Run", "No tests in this scope.");
             return;
         }
-        new VsCodeTestRunView(this.views, cases, async chosen => {
+        new VsCodeTestRunView(this.views, cases, async (chosen, view) => {
             const current = await this.catalogue(target, source.build);
             if (chosen.some(test => !current.some(candidate => isDeepStrictEqual(candidate, test)))) {
                 throw new Error("The selected test catalogue changed. Discover its tests again.");
             }
             await this.run(new vscode.TestRunRequest(chosen.map(test => this.install(test))), undefined,
-                (_item, test) => this.testSelection(test, source));
-        });
+                (_item, test) => this.testSelection(test, source), (progress, result, problem) => view.report(progress, result, problem));
+        }, this.openEvidence);
     }
 
     async refreshTarget(target: TargetRef, selectSource = false): Promise<void> {
@@ -204,6 +205,7 @@ export class VsCodeTesting implements vscode.Disposable {
     private async run(
         request: vscode.TestRunRequest, cancellation: vscode.CancellationToken | undefined,
         resolve: (item: vscode.TestItem, test: TestCaseRef) => Promise<TestSubmission | undefined> = (_item, test) => this.testSelection(test),
+        observe?: (progress?: WorkflowProgress, result?: TestRunResult, problem?: string) => void,
     ): Promise<void> {
         const run = this.controller.createTestRun(request);
         const items: vscode.TestItem[] = [];
@@ -229,18 +231,27 @@ export class VsCodeTesting implements vscode.Disposable {
                     let partial: TestRunResult | undefined;
                     try {
                         const result = await this.requests.run<TestRunResult>(selection.method, selection.input,
-                            "Running Sarga test", update => { partial = update.snapshot ?? partial; }, cancellation);
+                            "Running Sarga test", update => {
+                                partial = update.snapshot ?? partial;
+                                observe?.(update, update.snapshot);
+                            }, cancellation);
                         this.record(run, item, result, selection.previous);
+                        observe?.(undefined, result);
                     } catch (failure) {
                         if (partial?.cases.length) {
                             this.record(run, item, partial, selection.previous);
+                            observe?.(undefined, partial, failure instanceof Error ? failure.message : String(failure));
                         } else {
                             throw failure;
                         }
                     }
                 } catch (failure) {
                     if (failure instanceof vscode.CancellationError) run.skipped(item);
-                    else run.errored(item, new vscode.TestMessage(failure instanceof Error ? failure.message : String(failure)));
+                    else {
+                        const message = failure instanceof Error ? failure.message : String(failure);
+                        run.errored(item, new vscode.TestMessage(message));
+                        observe?.(undefined, undefined, message);
+                    }
                 }
             }
         } finally {

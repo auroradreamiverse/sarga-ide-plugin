@@ -278,6 +278,8 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
         await chooseDialogButton(portFile, "Run the selected Sarga test?", "Approve");
         await assertTestExplorerItem(portFile, gradleTest.id, "failed");
         await assertWebview(portFile, "Sarga Run", '!document.querySelector("[data-action=run]").disabled');
+        assert.match(String(runPanel.evaluate('document.querySelector("article").textContent')),
+            /lighting-test[\s\S]*failed[\s\S]*Expected light output 12/u);
         await invoke("test.results", { ...targetChoice, workflow: { testResult: reported, artefacts: [], logUris: [] } });
         assert.ok(vscode.window.activeTextEditor?.document.getText().includes("Expected light output 12."));
         sdk.verify();

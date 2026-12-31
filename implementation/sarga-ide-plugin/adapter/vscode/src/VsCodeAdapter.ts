@@ -69,7 +69,9 @@ export class VsCodeAdapter {
         this.delivery = new VsCodeDeliveryViews(requests, this.views, context.workspaceState);
         this.creative = new VsCodeCreativeViews(requests, this.views, context.extensionUri,
             root => this.presentation.ensure(root), this.delivery, resultActions);
-        this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views);
+        this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views, async ref => {
+            await resultActions(ref, "results.open");
+        });
         const preparation = new VsCodeActionPreparation(requests);
         this.runConfigurations = new VsCodeRunConfigurations(context.workspaceState, requests, this.source, preparation, this.execution);
         this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(),

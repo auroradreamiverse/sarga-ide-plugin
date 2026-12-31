@@ -95,14 +95,19 @@ internal class IntellijTesting(
         }
         withContext(Dispatchers.EDT) {
             val view =
-                IntellijTestRunView(cases, requests, views) { selected ->
+                IntellijTestRunView(
+                    cases,
+                    requests,
+                    views,
+                    project.service<IntellijScopedResults>()::openFromInventory,
+                ) { selected, pane ->
                     val current = selection.catalogue(target, build)
                     check(current.containsAll(selected)) {
                         "The selected test catalogue changed. Discover its tests again."
                     }
                     for (test in selected) {
                         val prepared = selection.prepare(test, build) ?: continue
-                        reviewRun(prepared.test, prepared)
+                        reviewRun(prepared.test, prepared, pane)
                     }
                 }
             views.openEditor("Sarga Run", view.component)
@@ -186,33 +191,8 @@ internal class IntellijTesting(
         contextual(action.id, candidate)
     }
 
-    private fun cellLabel(cell: TestCaseResult): String =
-        listOfNotNull(
-            cell.test.suite,
-            cell.test.id,
-            cell.destination.id,
-            cell.native?.roleId,
-            cell.status,
-        ).joinToString(" · ")
-
     private suspend fun showCell(cell: TestCaseResult) {
-        val text =
-            buildList {
-                add(cellLabel(cell))
-                cell.native?.let {
-                    add("Cell · ${it.cellId} · ${it.selectionRevision}")
-                    it.matrixReceipt?.let { ref -> add("Matrix · ${ref.receiptId} · ${ref.identity}") }
-                    it.assertions.orEmpty().forEach { assertion ->
-                        val status = if (assertion.passed) "Passed" else "Failed"
-                        add("$status · ${assertion.id} · ${assertion.message.orEmpty()}")
-                    }
-                    it.logs.orEmpty().forEach { log -> add("Log · $log") }
-                }
-                cell.duration?.let { add("Duration · $it") }
-                cell.build?.let { add("Build · ${it.receiptId} · ${it.identity}") }
-                cell.diagnostics.orEmpty().forEach { add(it.description()) }
-                cell.evidence.orEmpty().forEach { add("${it.format} · ${it.receiptId ?: it.identity} · ${it.uri}") }
-            }.joinToString("\n")
+        val text = describeTestCell(cell)
         val actions = linkedMapOf<String, suspend () -> Unit>()
         val logs = cell.native?.logs.orEmpty()
         if (logs.isNotEmpty()) {
@@ -289,6 +269,7 @@ internal class IntellijTesting(
     private suspend fun reviewRun(
         test: TestCaseRef,
         selection: IntellijReviewedTest,
+        pane: IntellijTestRunView? = null,
     ) {
         val target = test.target
         val detail =
@@ -318,7 +299,7 @@ internal class IntellijTesting(
                     selection.choice?.roleIds.orEmpty(),
                     listOfNotNull(selection.choice?.choiceId),
                 )
-            execute(test, selection.destinations, request, SargaWorkflowServer::runTests)
+            execute(test, selection.destinations, request, SargaWorkflowServer::runTests, pane)
         }
     }
 
@@ -327,20 +308,25 @@ internal class IntellijTesting(
         destinations: List<RunDestination>,
         request: Any,
         send: SargaWorkflowServer.(JsonElement) -> CompletableFuture<JsonObject>,
+        pane: IntellijTestRunView? = null,
     ) {
         val partial = AtomicReference<TestRunResult?>()
         try {
             val result =
                 requests.run<TestRunResult>("Run Sarga Test", request, {
-                    it.snapshot?.let { value -> partial.set(decode(value)) }
+                    val snapshot = it.snapshot?.let { value -> decode<TestRunResult>(value) }
+                    if (snapshot != null) partial.set(snapshot)
+                    pane?.report(it, snapshot)
                 }, send)
-            show(test, destinations, result)
-        } catch (problem: Exception) {
+            if (pane != null) pane.report(result = result) else show(test, destinations, result)
+            partial.set(null)
+        } finally {
             withContext(NonCancellable) {
                 val last = partial.get()
-                if (last != null && !project.isDisposed) show(test, destinations, last)
+                if (last != null && !project.isDisposed) {
+                    if (pane != null) pane.report(result = last) else show(test, destinations, last)
+                }
             }
-            throw problem
         }
     }
 
@@ -449,3 +435,30 @@ internal class IntellijTesting(
         fun supports(action: String): Boolean = action in actions
     }
 }
+
+private fun cellLabel(cell: TestCaseResult): String =
+    listOfNotNull(
+        cell.test.suite,
+        cell.test.id,
+        cell.destination.id,
+        cell.native?.roleId,
+        cell.status,
+    ).joinToString(" · ")
+
+internal fun describeTestCell(cell: TestCaseResult): String =
+    buildList {
+        add(cellLabel(cell))
+        cell.native?.let {
+            add("Cell · ${it.cellId} · ${it.selectionRevision}")
+            it.matrixReceipt?.let { ref -> add("Matrix · ${ref.receiptId} · ${ref.identity}") }
+            it.assertions.orEmpty().forEach { assertion ->
+                val status = if (assertion.passed) "Passed" else "Failed"
+                add("$status · ${assertion.id} · ${assertion.message.orEmpty()}")
+            }
+            it.logs.orEmpty().forEach { log -> add("Log · $log") }
+        }
+        cell.duration?.let { add("Duration · $it") }
+        cell.build?.let { add("Build · ${it.receiptId} · ${it.identity}") }
+        cell.diagnostics.orEmpty().forEach { add(it.description()) }
+        cell.evidence.orEmpty().forEach { add("${it.format} · ${it.receiptId ?: it.identity} · ${it.uri}") }
+    }.joinToString("\n")
