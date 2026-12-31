@@ -129,6 +129,18 @@ internal class IntellijRunDebugViews(private val project: Project) {
     ) {
         check(!choice.requiresGradlePreparation) { "Prepare the selected Sarga target before continuing." }
         choice.diagnostic?.let { error(it.description()) }
+        val savedGame = action == IntellijExecutionAction.RUN_SAVED_BUILD && choice.evidence?.ref != null
+        if (action == IntellijExecutionAction.RUN_GAME || savedGame) {
+            val target = checkNotNull(choice.target) { "Select the target that owns this Sarga action." }
+            val validate = suspend { requireCurrentSource(action, scope, choice, anchor) }
+            val destinationId = choice.destination?.id ?: configuredDestination(target)
+            val view =
+                IntellijGameRunLaunch(project, target, choice, execution, validate, ::stop) { session ->
+                    recordSession(null, session)
+                }
+            view.open(destinationId.takeUnless(String::isBlank))
+            return
+        }
         when (action.kind) {
             IntellijExecutionAction.Kind.PROGRESS -> showProgress(choice)
             IntellijExecutionAction.Kind.CANCEL -> {
@@ -483,17 +495,21 @@ internal class IntellijRunDebugViews(private val project: Project) {
 
     /** Applies a decoded SDK snapshot to the console and the active-role inventory. */
     internal fun recordSession(
-        console: ConsoleView,
+        console: ConsoleView?,
         session: RunSession,
     ) {
         for (role in session.roles) {
             trackInventoryRun(role, session.phase == OperationPhase.RUNNING)
             if (runs.put(role.id to role.role, role) != role) {
-                console.print("Process started · ${runLabel(role)}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
-                console.printHyperlink("View Run Results · ${role.role}", HyperlinkInfo { requests.action { results(role) } })
-                console.print("\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+                console?.print("Process started · ${runLabel(role)}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+                console?.printHyperlink(
+                    "View Run Results · ${role.role}",
+                    HyperlinkInfo { requests.action { results(role) } },
+                )
+                console?.print("\n", ConsoleViewContentType.SYSTEM_OUTPUT)
             }
         }
+        if (console == null) return
         session.installReceiptId?.takeIf(installations::add)?.let { id ->
             val install = session.installation
             val evidence = listOfNotNull(id, install?.applicationId, install?.nativeDeviceId, install?.destinationId)

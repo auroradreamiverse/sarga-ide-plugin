@@ -4,9 +4,12 @@ import * as vscode from "vscode";
 import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import { OperationPhase } from "../src/SargaProtocol";
 import type {
-    ActionGrant, ArtefactRef, BuildAction, BuildRunRequest, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
+    ActionGrant, ArtefactRef, BuildAction, BuildRunRequest, LaunchRequest, OperationProgress, RunDestination, RunRef, RunSession, TargetRef,
 } from "../src/SargaProtocol";
 import { VsCodeRunDebugViews } from "../src/VsCodeRunDebugViews";
+import { runDestinationKey } from "../src/ContextualLaunchSelection";
+import { until } from "./local/EditorPrompts";
+import { webviewTabs } from "./local/EditorWebviews";
 import { acceptDefaultQuickPickItem, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
 
 export async function verifyDestinationBuild(context: vscode.ExtensionContext, root: vscode.Uri, portFile: string) {
@@ -38,6 +41,8 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         target, uri: vscode.Uri.joinPath(root, "Course.zip").toString(), identity: "course-build-digest",
         receiptId: "course-package", format: "sarga.artifact.uri",
     };
+    const saved: ArtefactRef = { ...build, launch: { entries: [":course-play"], roles: ["client"],
+        variant: action.variant, profile: action.profile } };
     const run: RunRef = { id: "course-client-run", build, role: "client", processId: "7302",
         nativeBinding: { buildFingerprint: build.identity, destinationId: destination.id, roleId: "client", worldId: "/Game/Course" },
         entryId: ":course-play", destinationId: destination.id };
@@ -53,6 +58,9 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
     let discovered = 0;
     let builds = 0;
     let restarts = 0;
+    let savedRuns = 0;
+    let receiptReads = 0;
+    let usingSavedBuild = false;
     let standaloneRuns = 0;
     let destinationsAvailable = true;
     let contextual = false;
@@ -63,9 +71,13 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         async read<T>(method: string, input: unknown): Promise<T> {
             switch (method) {
                 case "sarga/run/destinationOptions":
-                    assert.deepEqual(input, { target, build: undefined, role: contextual ? "client" : undefined,
+                    assert.deepEqual(input, { target, build: usingSavedBuild ? saved : undefined, role: contextual ? "client" : undefined,
                         entry: contextual ? ":course-play" : undefined });
                     return (destinationsAvailable ? [standalone, blocked, destination] : []) as T;
+                case "sarga/artefacts/open":
+                    assert.deepEqual(input, saved);
+                    receiptReads++;
+                    return { ref: saved, metadata: { availability: "current" } } as T;
                 case "sarga/build/destinationActions":
                     assert.deepEqual(input, { target, destinationId: destination.id });
                     discovered++;
@@ -81,6 +93,15 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
             }
         },
         async run<T>(method: string, input: unknown, _title: string, observe?: (update: OperationProgress<T>) => void): Promise<T> {
+            if (method === "sarga/run/existing") {
+                const launch = input as LaunchRequest;
+                assert.deepEqual(launch.build, saved);
+                assert.equal(launch.destinationId, destination.id);
+                assert.equal(launch.entry, ":course-play");
+                assert.deepEqual(launch.roles, ["client"]);
+                savedRuns++;
+                return { ...installed, roles: [{ ...run, build: saved }] } as T;
+            }
             if (method === "sarga/run/rerun") {
                 restarts++;
                 const request = input as { selection: RunRef; grant: ActionGrant };
@@ -258,17 +279,56 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
             buildAction: { ...action, inputRevision: "unbound-input", selectionFingerprint: "unbound-source-action" },
             requiresGradlePreparation: false,
         };
-        const pinned = game({
+        const invocation = {
             selection: { workspace: target.workspace, subject: { target } },
             scope: { workspace: target.workspace }, candidate: choice,
             action: { id: "game.run", label: "Run Game", candidates: [choice] },
-        });
-        await acceptDefaultQuickPickItem(portFile, "Sarga run destination", destination.id);
+        };
+        await game(invocation);
+        const runView = webviewTabs().find(panel => panel.label === "Sarga Run");
+        assert.ok(runView);
+        assert.match(String(runView.evaluate('document.querySelector("select[data-choice=destination] option:checked").textContent')),
+            /desktop-packaged/u);
+        assert.match(String(runView.evaluate('document.querySelector("select[data-choice=build] option:checked").textContent')),
+            /unreal-package-course/u);
+        runView.evaluate('document.querySelector("button[data-action=run]").click()');
         await chooseQuickPickItem(portFile, "Sarga build input · project", "course-project");
         await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
         await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
-        await pinned;
+        await until(() => builds === 3 ? true : undefined, "destination-bound contextual Run");
         assert.equal(builds, 3, "The contextual route should use the destination-scoped revision and its pinned entry.");
+        await context.workspaceState.update(runDestinationKey(target), "retired-profile");
+        await game(invocation);
+        const unavailable = webviewTabs().find(panel => panel !== runView && panel.label === "Sarga Run");
+        assert.ok(unavailable);
+        assert.match(String(unavailable.evaluate('document.querySelector("[role=status]").textContent')),
+            /retired-profile is unavailable/u);
+        assert.equal(unavailable.evaluate('document.querySelector("button[data-action=run]").disabled'), true);
+        unavailable.evaluate(`(() => {
+            const picker = document.querySelector("select[data-choice=destination]");
+            picker.value = Array.from(picker.options).find(option => option.textContent.startsWith("desktop-packaged")).value;
+            picker.dispatchEvent(new Event("change", { bubbles: true }));
+        })()`);
+        await until(() => unavailable.evaluate('!document.querySelector("button[data-action=run]").disabled')
+            ? true : undefined, "eligible replacement destination");
+        await context.workspaceState.update(runDestinationKey(target), undefined);
+        usingSavedBuild = true;
+        const savedAction = execution.contextualHandlers().find(([id]) => id === "run.saved-build")?.[1];
+        assert.ok(savedAction);
+        const savedChoice = { ...choice, buildAction: undefined, evidence: { ref: saved } };
+        await savedAction({ ...invocation, candidate: savedChoice,
+            action: { id: "run.saved-build", label: "Run Saved Build", candidates: [savedChoice] } });
+        const savedView = webviewTabs().find(panel => panel.label === "Sarga Run" &&
+            panel.evaluate('document.querySelector("h1").textContent') === "Run Saved Build");
+        assert.ok(savedView);
+        assert.equal(savedView.evaluate('!!document.querySelector("select[data-choice=build]")'), false);
+        assert.match(String(savedView.evaluate('document.body.textContent')), /Receipt · course-package/u);
+        savedView.evaluate('document.querySelector("button[data-action=run]").click()');
+        await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
+        await until(() => savedRuns === 1 ? true : undefined, "launch exact saved receipt");
+        assert.equal(receiptReads, 2);
+        assert.equal(builds, 3);
+        usingSavedBuild = false;
         contextual = false;
 
         destinationsAvailable = false;

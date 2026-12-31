@@ -17,6 +17,7 @@ import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { openGameBuildView } from "./VsCodeGameBuildView";
+import { showGameRunView } from "./VsCodeGameRunView";
 import { cacheApproval, cacheSummary, openBuildItemReviewView } from "./VsCodeBuildItemReviewView";
 import type { BuildResultActions } from "./VsCodeRunProgress";
 import { diagnosticMessage } from "./WorkflowRequests";
@@ -114,10 +115,12 @@ export class VsCodeRunDebugViews {
         return [
             ["build.target", build], ["build.owning-target", build], ["game.build", build],
             ["game.destination", this.contextual(choice => this.chooseDestinationContext(choice))],
-            ["game.run", buildAndRun], ["source.build-run-entry", buildAndRun],
+            ["game.run", this.contextual((choice, invocation) => this.gameRun(choice, invocation))],
+            ["source.build-run-entry", buildAndRun],
             ["source.run-declared-operation", buildAndRun],
             ["game.debug", debug], ["source.debug-entry", debug],
-            ["run.saved-build", saved], ["source.run-saved-build", saved], ["source.run-entry", saved],
+            ["run.saved-build", this.contextual((choice, invocation) => this.savedGameRun(choice, invocation))],
+            ["source.run-saved-build", saved], ["source.run-entry", saved],
             ["run.inspect", this.contextual(choice => this.inspection.showContext(this.runFrom(choice), choice.workflow?.runtime))],
             ["run.results", this.contextual(choice => this.inspection.showResults(
                 this.runFrom(choice), choice.workflow?.runResults, openResult))],
@@ -126,7 +129,7 @@ export class VsCodeRunDebugViews {
             ["run.attach", this.contextual(choice => this.attachRun(this.runFrom(choice)))],
             ["run.detach", this.contextual(choice => this.detachRun(this.runFrom(choice)))],
             ["run.stop", this.contextual(choice => this.stopRun(this.runFrom(choice)))],
-            ["run.restart", this.contextual(choice => this.rerunSelected(this.runFrom(choice)))],
+            ["run.restart", this.contextual(async choice => { await this.rerunSelected(this.runFrom(choice)); })],
             ["run.logs", this.contextual(choice => this.showLogs(choice))],
             ["operation.logs", this.contextual(choice => this.showLogs(choice))],
             ["operation.progress", this.contextual(choice => this.showOperation(choice))],
@@ -186,6 +189,81 @@ export class VsCodeRunDebugViews {
         this.onRunsChanged(target);
     }
 
+    private async gameRun(choice: ContextualActionCandidate, invocation: ContextualActionInvocation): Promise<void> {
+        const target = choice.target;
+        if (!target) throw new Error("Select the target that owns this Sarga game.");
+        const inputs = await this.launchInputs(undefined, choice.buildAction, choice);
+        if (!inputs) return;
+        return showGameRunView(this.views, {
+            label: `${target.module} · ${target.target}`, inputs, configured: this.configuredDestination(target, choice),
+            destinations: () => this.requests.read("sarga/run/destinationOptions", {
+                target, role: inputs.role, entry: inputs.entry, build: undefined,
+            }),
+            builds: async destination => (await this.buildCatalogue(target, destination))
+                .filter(action => {
+                    const engine = choice.buildAction?.native?.engine;
+                    return matchesLaunchBuild(action, destination, inputs) && (!engine || action.native?.engine === engine);
+                }),
+            start: (destination, action, args, observe) => {
+                if (!action) throw new Error("Review a destination-bound build for this entry.");
+                return this.launchEntry({ invocation, target, inputs, destination, action }, false, args, undefined, observe);
+            },
+            ...this.gameRunControls(),
+        });
+    }
+
+    private async savedGameRun(choice: ContextualActionCandidate, invocation: ContextualActionInvocation): Promise<void> {
+        const target = choice.target;
+        const saved = choice.evidence?.ref;
+        if (!target) throw new Error("Select the target that owns this Sarga build.");
+        if (!saved) return this.launchSaved(target, invocation);
+        await this.requireSavedGameBuild(target, choice, saved);
+        const inputs = await this.launchInputs(saved, undefined, choice);
+        if (!inputs) return;
+        return showGameRunView(this.views, {
+            label: choice.label, inputs, variant: saved.launch?.variant, saved,
+            configured: this.configuredDestination(target, choice),
+            destinations: () => this.requests.read("sarga/run/destinationOptions", {
+                target, role: inputs.role, entry: inputs.entry, build: saved,
+            }),
+            builds: async () => [],
+            start: async (destination, _, args, observe) => {
+                await this.requireSavedGameBuild(target, choice, saved);
+                const selection = await this.launchRequest(target, destination, inputs, saved, undefined, args);
+                if (!selection) return undefined;
+                await this.requireCurrentSource(invocation);
+                const session = await this.requests.run<RunSession>("sarga/run/existing", selection,
+                    "Running saved Sarga build", update => { this.observe(update); observe(update); });
+                this.record(session);
+                return session;
+            },
+            ...this.gameRunControls(),
+        });
+    }
+
+    private configuredDestination(target: TargetRef, choice: ContextualActionCandidate): string | undefined {
+        return choice.destination?.id ?? this.context.workspaceState.get<string>(runDestinationKey(target));
+    }
+
+    private async requireSavedGameBuild(target: TargetRef, choice: ContextualActionCandidate, ref: ArtefactRef): Promise<void> {
+        const opened = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        const availability = opened.metadata.availability;
+        if ((availability && availability !== "current") || !isDeepStrictEqual(opened.ref, ref) ||
+            !matchesSavedLaunch(ref, target, choice)) {
+            throw new Error("The selected saved receipt does not match the reviewed Sarga build, entry and role.");
+        }
+    }
+
+    private gameRunControls() {
+        return {
+            cancel: async (id: string) => {
+                if (vscode.workspace.isTrusted) await this.requests.read<void>("sarga/operations/cancel", { id });
+            },
+            stop: (run: RunRef) => this.stopRun(run),
+            rerun: (run: RunRef, observe: (event: OperationProgress<RunSession>) => void) => this.rerunSelected(run, observe),
+        };
+    }
+
     private async launchContext(choice: ContextualActionCandidate, invocation: ContextualActionInvocation,
         mode: "build" | "saved" | "debug"): Promise<void> {
         if (mode === "saved") {
@@ -216,7 +294,7 @@ export class VsCodeRunDebugViews {
     }
 
     async launchEntry(prepared: PreparedEntryLaunch, debug: boolean, launchArguments: readonly string[] = [],
-        debugStartup?: DebugStartup): Promise<void> {
+        debugStartup?: DebugStartup, observe?: (event: OperationProgress<RunSession>) => void): Promise<RunSession | void> {
         const { invocation, target, action, inputs, destination } = prepared;
         if (launchArguments.length && !destination.acceptsArguments) {
             throw new Error("The selected SDK destination cannot accept launch arguments.");
@@ -243,8 +321,9 @@ export class VsCodeRunDebugViews {
         }
         await this.requireCurrentSource(invocation);
         const session = await this.requests.run<RunSession>("sarga/run/buildAndRun", { build, launch },
-            "Building and running Sarga", update => this.observe(update));
+            "Building and running Sarga", update => { this.observe(update); observe?.(update); });
         this.record(session);
+        return session;
     }
 
     private async requireCurrentSource(invocation: ContextualActionInvocation): Promise<void> {
@@ -660,15 +739,16 @@ export class VsCodeRunDebugViews {
         if (run) await this.rerunSelected(run);
     }
 
-    private async rerunSelected(run: RunRef): Promise<void> {
+    private async rerunSelected(run: RunRef, observe?: (event: OperationProgress<RunSession>) => void): Promise<RunSession | undefined> {
         const target = run.build.target;
         if (!target) throw new Error("Select a Sarga run with a current target.");
         const grant = await reviewGrant(target.workspace, "run", target.graphFingerprint,
             "Rerun the recorded Sarga build?", `${run.build.identity} · ${runLabel(run)} · ${runLocation(run)}`);
         if (!grant) return;
         const session = await this.requests.run<RunSession>("sarga/run/rerun", { selection: run, grant }, "Rerunning Sarga",
-            update => this.observe(update));
+            update => { this.observe(update); observe?.(update); });
         this.record(session);
+        return session;
     }
 
     private async debug(run: RunRef, target: TargetRef, grant: ActionGrant, source?: SourceSpan): Promise<void> {

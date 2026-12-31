@@ -315,7 +315,7 @@ internal fun packagedDesktopFirst(options: List<RunDestination>): List<RunDestin
     return listOf(packaged) + options.filterNot { it === packaged }
 }
 
-private fun BuildAction.canLaunch(
+internal fun BuildAction.canLaunch(
     destination: RunDestination,
     inputs: IntellijRunSelection.LaunchInputs,
     reviewed: BuildAction?,
@@ -333,12 +333,23 @@ private fun BuildAction.canLaunch(
     return launchable && sameAction && inputs.role in roles
 }
 
-private fun ArtefactRef.matchesLaunch(
+internal fun ArtefactRef.matchesLaunch(
     target: TargetRef,
     candidate: IntellijActionCandidate,
 ): Boolean {
-    if (this.target != target) return false
-    val metadata = launch ?: return candidate.entryId == null && receiptId == null && format in setOf("jar", "splan")
-    return (candidate.entryId == null || candidate.entryId in metadata.entries) &&
-        (candidate.role == null || candidate.role in metadata.roles)
+    val metadata = launch
+    return when {
+        this.target != target -> {
+            false
+        }
+
+        metadata == null -> {
+            candidate.entryId == null && receiptId == null && format in setOf("jar", "splan")
+        }
+
+        else -> {
+            (candidate.entryId == null || candidate.entryId in metadata.entries) &&
+                (candidate.role == null || candidate.role in metadata.roles)
+        }
+    }
 }
