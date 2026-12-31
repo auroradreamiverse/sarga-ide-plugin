@@ -311,10 +311,12 @@ export class VsCodeRunDebugViews {
             if (!grant) return;
             await this.requireCurrentSource(invocation);
             const selection = { build, launch, debugGrant: grant };
+            const source = invocation.candidate?.sourceEntry?.declaration ??
+                invocation.candidate?.nativeEntryLocation ?? invocation.scope.source;
             if (startup.action === "debug.launch") {
-                await this.startConfigurationStop(selection, inputs.role, invocation.scope.source);
+                await this.startConfigurationStop(selection, inputs.role, source);
             } else {
-                await this.attachAfterStartup(selection, inputs.role, invocation.scope.source);
+                await this.attachAfterStartup(selection, inputs.role, source);
             }
             return;
         }
@@ -779,12 +781,13 @@ export class VsCodeRunDebugViews {
         source?: SourceSpan,
     ): Promise<void> {
         const token = randomUUID();
-        this.approvals.set(token, { target, selection, request, source });
+        const pinned = source?.contentDigest ? source : undefined;
+        this.approvals.set(token, { target, selection, request, source: pinned });
         try {
             const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(target.workspace.root));
             const started = await vscode.debug.startDebugging(folder, {
                 type: "sarga", name, request,
-                sarga: selection, sargaApproval: token, sargaSource: source,
+                sarga: selection, sargaApproval: token, sargaSource: pinned,
             });
             if (!started) throw new Error("The Sarga debug session could not start.");
         } finally {

@@ -3,11 +3,13 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -257,17 +259,14 @@ internal class SargaDebugProcess(
 
     private fun queueBreakpoints(url: String) {
         val server = dap ?: return
-        if (!configured) return
         val active = if (session.areBreakpointsMuted()) emptyList() else breakpoints[url].orEmpty().toList()
-        val path =
-            VirtualFileManager
-                .getInstance()
-                .findFileByUrl(url)
-                ?.localPathOrNull()
-                ?.toUri()
-                ?.toString() ?: return
+        val file = VirtualFileManager.getInstance().findFileByUrl(url)?.takeIf { it.isInLocalFileSystem }
+        val path = file?.localPathOrNull()?.toUri()?.toString()
+        if (!configured || file == null || path == null) return
+        val documents = FileDocumentManager.getInstance()
         val args = SetBreakpointsArguments().apply {
             source = Source().apply { this.path = path }
+            sourceModified = documents.getCachedDocument(file)?.let(documents::isDocumentUnsaved) ?: false
             breakpoints = active.map { selected ->
                 SourceBreakpoint().apply {
                     line = selected.line + 1
@@ -322,24 +321,38 @@ internal class SargaDebugProcess(
             project: Project,
             target: TargetRef,
             selection: DebugRequest,
+            source: SourceSpan? = null,
         ) {
             val run = selection.run
             val role = run.nativeBinding?.roleId ?: run.role
             val name = "Sarga ${target.target} · $role · process ${run.processId}"
-            open(project, target, run, name, ownsRun = false) { it.attach(mapOf("sarga" to selection)) }
+            open(project, target, run, name, ownsRun = false) { it.attach(debugArguments(selection, source)) }
         }
 
         suspend fun launch(
             project: Project,
             target: TargetRef,
             request: DebugSessionAdoption,
+            source: SourceSpan? = null,
         ) {
             val run = request.snapshot.run
-            val selection = mapOf("sarga" to request)
+            val selection = debugArguments(request, source)
             open(project, target, run, "Sarga ${target.target} · ${run.role}", ownsRun = true) { it.launch(selection) }
         }
 
-        suspend fun detach(project: Project, run: RunRef): Boolean =
+        private fun debugArguments(
+            selection: Any,
+            source: SourceSpan?,
+        ): Map<String, Any> =
+            buildMap {
+                put("sarga", selection)
+                source?.takeIf { it.contentDigest != null }?.let { put("sargaSource", it) }
+            }
+
+        suspend fun detach(
+            project: Project,
+            run: RunRef,
+        ): Boolean =
             withContext(Dispatchers.EDT) {
                 XDebuggerManager.getInstance(project).debugSessions.any {
                     (it.debugProcess as? SargaDebugProcess)?.detachIfRunning(run) == true

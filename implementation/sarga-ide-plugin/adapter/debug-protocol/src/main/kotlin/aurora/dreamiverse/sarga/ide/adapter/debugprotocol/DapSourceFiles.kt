@@ -24,6 +24,17 @@ internal class DapSourceFiles(root: URI, initialize: InitializeRequestArguments)
         DapSavedSource(file.toUri(), Files.readAllBytes(file), lineBase, columnBase)
     }.getOrNull()
 
+    fun changedSinceReview(
+        file: DapSavedSource,
+        reviewed: SourceSpan?,
+    ): Boolean =
+        reviewed != null && sameSavedSource(reviewed.uri, file.uri) && reviewed.contentDigest != file.fingerprint
+
+    private fun sameSavedSource(
+        first: URI,
+        second: URI,
+    ): Boolean = first == second || runCatching { Path.of(first).toRealPath() == Path.of(second) }.getOrDefault(false)
+
     fun coordinates(span: SourceSpan): DapSourceCoordinates? =
         runCatching {
             if (span.uri.scheme != "file") return null

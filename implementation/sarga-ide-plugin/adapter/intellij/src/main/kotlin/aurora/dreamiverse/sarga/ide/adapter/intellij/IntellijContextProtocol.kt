@@ -122,6 +122,8 @@ internal data class IntellijActionCandidate(
     private fun selectionIdentity() = copy(diagnostic = null, workflow = workflow?.selectionIdentity())
 }
 
+internal fun IntellijActionCandidate.reviewedSource(): SourceSpan? = sourceEntry?.declaration ?: nativeEntryLocation
+
 internal data class IntellijEvidenceChoice(
     val ref: ArtefactRef,
     val shotId: String?,

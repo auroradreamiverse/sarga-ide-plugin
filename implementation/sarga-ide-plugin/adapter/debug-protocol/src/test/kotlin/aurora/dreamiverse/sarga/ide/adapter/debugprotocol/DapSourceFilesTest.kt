@@ -70,6 +70,73 @@ class DapSourceFilesTest {
     }
 
     @Test
+    fun `keeps the authored gutter line when the provider supplies only a native binding`() {
+        val source = Files.writeString(root.resolve("Beacon.sarga"), "moveBeacon()")
+        val native = Files.writeString(root.resolve("Beacon.cpp"), "void moveBeacon() {}")
+        val adapter = DapBreakpoints(DapSourceFiles(root.toUri(), InitializeRequestArguments()))
+        val request =
+            SetBreakpointsArguments().apply {
+                this.source = Source().apply { path = source.toString() }
+                lines = intArrayOf(1)
+            }
+        val point = SourceSpan(native.toUri(), null, Range(0, 0))
+
+        val binding =
+            adapter
+                .apply(request, setOf("breakpoints.replace")) {
+                    listOf(BreakpointBinding(it.breakpoints.single(), "bound", point, null))
+                }.single()
+
+        assertTrue(binding.isVerified)
+        assertEquals(source.toString(), binding.source.path)
+        assertEquals(1, binding.line)
+        assertTrue(binding.message.contains("Authored source mapping is unavailable"))
+    }
+
+    @Test
+    fun `keeps a breakpoint unverified when a save races the SDK binding reply`() {
+        val source = Files.writeString(root.resolve("Beacon.sarga"), "moveBeacon()")
+        val adapter = DapBreakpoints(DapSourceFiles(root.toUri(), InitializeRequestArguments()))
+        val request =
+            SetBreakpointsArguments().apply {
+                this.source = Source().apply { path = source.toString() }
+                lines = intArrayOf(1)
+            }
+        val binding =
+            adapter
+                .apply(request, setOf("breakpoints.replace")) {
+                    Files.writeString(source, "resetBeacon()")
+                    val original = it.breakpoints.single()
+                    listOf(BreakpointBinding(original, "bound", original.location, null))
+                }.single()
+
+        assertFalse(binding.isVerified)
+        assertTrue(binding.message.contains("changed while the SDK was binding"))
+    }
+
+    @Test
+    fun `rejects a saved source that changed after selecting the reviewed build`() {
+        val source = Files.writeString(root.resolve("Beacon.sarga"), "moveBeacon()").toRealPath()
+        val files = DapSourceFiles(root.toUri(), InitializeRequestArguments())
+        val wireSource = Source().apply { path = source.toString() }
+        val pin = checkNotNull(files.breakpointSource(wireSource)?.span(1, null))
+        val adapter = DapBreakpoints(files, pin)
+        val request =
+            SetBreakpointsArguments().apply {
+                this.source = wireSource
+                lines = intArrayOf(1)
+            }
+        Files.writeString(source, "resetBeacon()")
+        val binding =
+            adapter
+                .apply(request, setOf("breakpoints.replace")) {
+                    error("Changed source must reach a fresh Debug review before binding.")
+                }.single()
+        assertFalse(binding.isVerified)
+        assertTrue(binding.message.contains("changed after Debug review"))
+    }
+
+    @Test
     fun `keeps an edited source unverified until the saved build can be checked`() {
         val source = Files.writeString(root.resolve("Play.sarga"), "run()")
         val adapter = DapBreakpoints(DapSourceFiles(root.toUri(), InitializeRequestArguments()))
@@ -196,7 +263,7 @@ class DapSourceFilesTest {
         assertEquals(2, bound.column)
         assertEquals(2, bound.endLine)
         assertEquals(15, bound.endColumn)
-        assertEquals("Waiting for a native binding.", response[4].message)
+        assertEquals("The SDK binding has no current source mapping.", response[4].message)
         assertEquals("Replay input is still loading.", response[5].message)
     }
 

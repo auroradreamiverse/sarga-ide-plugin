@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.debug.CancelArguments
 import org.eclipse.lsp4j.debug.Capabilities
@@ -83,6 +84,7 @@ internal class SargaDebugServer(
     @Volatile
     private var client: IDebugProtocolClient = DisconnectedEditor
     private var sourceFiles: DapSourceFiles? = null
+    private var reviewedSource: SourceSpan? = null
     private var progress = false
     private var invalidation = false
     private var variableTypes = false
@@ -129,7 +131,7 @@ internal class SargaDebugServer(
                 return CompletableFuture.failedFuture(badRequest(failure.message.orEmpty()))
             }
         val owner = if (existing == null) RunOwnership.ADAPTER else RunOwnership.EDITOR
-        return start("Launch Sarga game", owner) {
+        return start("Launch Sarga game", owner, args) {
             if (existing != null) {
                 adoption.adopt(existing)
             } else {
@@ -140,11 +142,12 @@ internal class SargaDebugServer(
     }
 
     override fun attach(args: Map<String, Any>): CompletableFuture<Void?> =
-        start("Attach to Sarga run", RunOwnership.ATTACHED) { execution.attach(selection.attach(args)) }
+        start("Attach to Sarga run", RunOwnership.ATTACHED, args) { execution.attach(selection.attach(args)) }
 
     private fun start(
         title: String,
         owner: RunOwnership,
+        arguments: Map<String, Any>,
         start: () -> Operation<DebugSnapshot>,
     ): CompletableFuture<Void?> {
         val attempt = synchronized(lock) {
@@ -157,6 +160,7 @@ internal class SargaDebugServer(
             try {
                 val op = synchronized(lock) {
                     attempt.checkActive(closed)
+                    reviewedSource = selection.reviewedSource(arguments)
                     start().also { attempt.operation = it }
                 }
                 if (progress) client.progressStart(progressStarted(op.id, title, attempt.requestId))
@@ -260,9 +264,10 @@ internal class SargaDebugServer(
             val current = snapshot
             val allowed = current?.capabilities?.supported().orEmpty()
             SetBreakpointsResponse().apply {
-                breakpoints = DapBreakpoints(files).apply(args, allowed) { update ->
-                    command(checkNotNull(current), "breakpoints.replace", breakpoints = update).bindings
-                }
+                breakpoints =
+                    DapBreakpoints(files, reviewedSource).apply(args, allowed) { update ->
+                        command(checkNotNull(current), "breakpoints.replace", breakpoints = update).bindings
+                    }
             }
         }
     }

@@ -13,6 +13,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.filters.HyperlinkInfo
 import com.intellij.execution.ui.ConsoleView
@@ -141,7 +142,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 if (action == IntellijExecutionAction.DEBUG_GAME) {
                     { request ->
                         val mode = requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label)
-                        if (mode != null) debugEntry(request, mode, validate)
+                        if (mode != null) debugEntry(request, mode, choice.nativeEntryLocation, validate)
                     }
                 } else {
                     null
@@ -193,8 +194,9 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 val debug = action.kind == IntellijExecutionAction.Kind.DEBUG
                 val selection = runInputs.contextualBuildAndLaunch(target, choice, destinationId, debug) ?: return
                 if (debug) {
-                    val mode = requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label) ?: return
-                    debugEntry(selection, mode, validate)
+                    val mode =
+                        requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label) ?: return
+                    debugEntry(selection, mode, choice.reviewedSource(), validate)
                 } else {
                     validate()
                     run("Build and run ${target.target}", target, selection, SargaWorkflowServer::buildAndRun)
@@ -283,6 +285,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
     suspend fun debugEntry(
         selection: BuildRunRequest,
         mode: DebugStartup,
+        source: SourceSpan? = null,
         validate: suspend () -> Unit,
     ): Boolean {
         val target = selection.launch.target
@@ -306,10 +309,12 @@ internal class IntellijRunDebugViews(private val project: Project) {
             val run = snapshot.run
             runs[run.id to run.role] = run
             trackInventoryRun(run, true)
-            startReviewedDebugger(run) { SargaDebugProcess.launch(project, target, DebugSessionAdoption(snapshot, grant)) }
+            startReviewedDebugger(
+                run,
+            ) { SargaDebugProcess.launch(project, target, DebugSessionAdoption(snapshot, grant), source) }
         } else {
             val run = startRunForDebugger(reviewed, role)
-            startReviewedDebugger(run) { attachDebugger(target, run, grant) }
+            startReviewedDebugger(run) { attachDebugger(target, run, grant, source) }
         }
         return true
     }
@@ -373,9 +378,10 @@ internal class IntellijRunDebugViews(private val project: Project) {
         target: TargetRef,
         run: RunRef,
         grant: ActionGrant,
+        source: SourceSpan? = null,
     ) {
         val request = DebugRequest(run, run.nativeBinding?.worldId, run.build.identity, grant)
-        SargaDebugProcess.start(project, target, request)
+        SargaDebugProcess.start(project, target, request, source)
     }
 
     private suspend fun startRunForDebugger(
