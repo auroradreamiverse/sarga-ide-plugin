@@ -13,12 +13,12 @@ import type { ActionContextResult, ActionContextSelection, ContextualAction, Con
 import type { ContextualActionInvocation } from "../src/VsCodeContextualActions";
 import type { MediaView, StoryboardView } from "../src/CreativeProtocol";
 import { OperationPhase } from "../src/SargaProtocol";
-import type { ActionGrant, ArtefactRef, BuildAction, BuildRequest, BuildRunRequest, LaunchRequest, OperationProgress, ProjectChange, ProjectSnapshot, RunDestination, RunRef, RunSession, TargetModel, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
+import type { ActionGrant, ArtefactRef, BuildAction, BuildOutput, BuildRequest, BuildRunRequest, LaunchRequest, OperationProgress, ProjectChange, ProjectSnapshot, RunDestination, RunRef, RunSession, TargetModel, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
 import type { SavedRunConfiguration } from "../src/RunEntrySelections";
 import type { PreparedEntryLaunch } from "../src/VsCodeRunDebugViews";
 import { acceptPrompt, assertDialog, assertInputValidation, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox, until } from "./local/EditorPrompts";
 import { registerEditorHost } from "./local/registerEditorHost";
-import { assertWebview } from "./local/EditorWebviews";
+import { assertWebview, webviewTabs } from "./local/EditorWebviews";
 
 // The native editor API is the only substituted host. The scenarios exercise the production
 // adapter classes, actual local files, message framing, the packaged DAP and emitted webview code.
@@ -95,6 +95,78 @@ test("opens the exact standalone Presentation board through the project tree", (
 });
 test("pins destination-bound native builds and launches the exact primary receipt", () => verifyDestinationBuild(context, root, local));
 test("forwards run, role, Stop and reviewed attach to the native adapter", () => verifyRunDebugHandoff(context, root, local));
+// The installed SDK has no scoped native package action for the Beacon Run fixture.
+test("reviews the exact SDK package in Build and requires fresh approval after a stale selection", async () => {
+    const owner = target("course");
+    const client: BuildAction = {
+        id: "unreal-package-course", variant: "development", roles: ["client"], platform: "Mac",
+        architecture: "arm64", profile: "desktop", toolchain: "unreal", inputRevision: "old-review",
+        stages: ["cook", "stage", "package"], prerequisites: [], selectionFingerprint: "old-selection",
+        native: { engine: "unreal", engineBaseline: "unreal-5.8.4", role: "client",
+            toolchainRevision: "desktop-12", entryIds: [":course-play"], inputIds: [] },
+    };
+    const android: BuildAction = { ...client, platform: "Android", profile: "mobile", selectionFingerprint: "mobile-selection",
+        prerequisites: [{ severity: "error", code: "UNREAL_ANDROID_TOOLCHAIN_REQUIRED", message: "Register the Android toolchain." }] };
+    const fresh: BuildAction = { ...client, inputRevision: "current-review", selectionFingerprint: "current-selection" };
+    const packageReceipt: ArtefactRef = { target: owner, uri: root.toString() + "build/Course",
+        format: "unreal.game.archive", receiptId: "course-package", identity: "e".repeat(64) };
+    const submitted: BuildRequest[] = [];
+    let loads = 0;
+    const views = new ReadOnlyViews();
+    const log = editor.window.createOutputChannel() as unknown as vscode.LogOutputChannel;
+    const main = new VsCodeRunDebugViews(context, {
+        command: () => { throw new Error("No global command should be registered by the build view."); },
+        async read<T>(method: string, input: unknown): Promise<T> {
+            if (method === "sarga/build/actions") {
+                assert.deepEqual(input, owner);
+                return (++loads === 1 ? [client, android] : [fresh, android]) as T;
+            }
+            assert.equal(method, "sarga/build/validate");
+            const request = input as BuildRequest;
+            assert.equal(request.grant.selectionFingerprint, request.declaredAction?.selectionFingerprint);
+            if (request.declaredAction?.inputRevision === client.inputRevision) {
+                throw new Error("sdk.build-selection-stale: The SDK inputs changed.");
+            }
+            assert.deepEqual(request.declaredAction, fresh);
+            return [] as T;
+        },
+        async run<T>(method: string, input: unknown): Promise<T> {
+            assert.equal(method, "sarga/build/start");
+            const request = input as BuildRequest;
+            assert.deepEqual(request.declaredAction, fresh);
+            submitted.push(request);
+            const output: BuildOutput = { request, primary: { ...packageReceipt }, produced: [packageReceipt], reused: false };
+            return output as T;
+        },
+    }, { activeTarget: async () => undefined }, log, views);
+    const selectPlatform = (platform: string) => `(() => {
+        const select = Array.from(document.querySelectorAll("label")).find(label => label.textContent.startsWith("Platform")).querySelector("select");
+        select.value = Array.from(select.options).find(option => option.textContent === ${JSON.stringify(platform)}).value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`;
+    try {
+        await main.gameBuild(owner, "Course", ":course-play");
+        const form = webviewTabs().find(panel => panel.label === "Sarga Run");
+        assert.ok(form);
+        form.evaluate(selectPlatform("Android"));
+        assert.equal(form.evaluate('document.querySelector("button[data-action=build]").disabled'), true);
+        assert.match(String(form.evaluate('document.querySelector("[role=status]").textContent')), /Register the Android toolchain/u);
+        form.evaluate(selectPlatform("Mac"));
+        form.evaluate('document.querySelector("button[data-action=build]").click()');
+        await chooseDialogButton(local, "Build the selected SDK action?", "Approve");
+        await assertWebview(local, "Sarga Run", 'document.body.textContent.includes("current-review")');
+        assert.equal(submitted.length, 0);
+        form.evaluate('document.querySelector("button[data-action=build]").click()');
+        await chooseDialogButton(local, "Build the selected SDK action?", "Approve");
+        await assertWebview(local, "Sarga Run", 'document.body.textContent.includes("course-package") && document.body.textContent.includes("Primary")');
+        assert.equal(submitted.length, 1);
+        assert.equal(submitted[0].role, "client");
+        assert.equal(submitted[0].platform, "Mac");
+    } finally {
+        views.dispose();
+        log.dispose();
+    }
+});
 test("keeps Test Explorer outcomes and retained retries on the reviewed cell", () => verifyNativeTestController(root, local));
 test("checks contextual test admission, retry rejection and saved comparison", () => verifyTestAdmission(root, local));
 test("reviews the exact package receipt and preserves delivery diagnostics", () => verifyDeliveryReviews(context, root, local));

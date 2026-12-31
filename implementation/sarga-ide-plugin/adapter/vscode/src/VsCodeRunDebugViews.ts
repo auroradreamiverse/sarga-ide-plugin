@@ -14,6 +14,8 @@ import {
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { ReadOnlyViews } from "./ReadOnlyViews";
+import { openGameBuildView } from "./VsCodeGameBuildView";
+import { diagnosticMessage } from "./WorkflowRequests";
 import { sameTreeTarget } from "./VsCodeProjectTree";
 import { VsCodeRuntimeInspection } from "./VsCodeRuntimeInspection";
 import { matchesLaunchBuild, matchesSavedLaunch, runDestinationKey, selectRole } from "./ContextualLaunchSelection";
@@ -314,6 +316,20 @@ export class VsCodeRunDebugViews {
         await this.views.open("Sarga Run", [details, "", ...result.produced.map(output => output.uri)].join("\n"));
     }
 
+    async gameBuild(target: TargetRef, label: string, entry?: string): Promise<void> {
+        const catalogue = async () => (await this.buildCatalogue(target))
+            .filter(action => !entry || action.native?.entryIds.includes(entry));
+        openGameBuildView(this.views, label, await catalogue(), catalogue, async action => {
+            const role = action.roles[0];
+            if (!role) throw new Error("The selected build has no SDK role.");
+            const request = await this.reviewDeclaredBuild(target, action, role);
+            if (!request) return undefined;
+            const diagnostics = await this.requests.read<readonly Diagnostic[]>("sarga/build/validate", request);
+            if (diagnostics.some(issue => issue.severity === "error")) throw new Error(diagnosticMessage(diagnostics));
+            return this.executeBuild(request, false);
+        });
+    }
+
     async buildContext(choice: ContextualActionCandidate): Promise<void> {
         const { target, buildAction, requiresGradlePreparation, diagnostic } = choice;
         if (diagnostic) throw new Error(diagnostic.message);
@@ -332,8 +348,8 @@ export class VsCodeRunDebugViews {
         if (request) await this.executeBuild(request);
     }
 
-    private async executeBuild(request: BuildRequest): Promise<BuildOutput> {
-        this.output.show(true);
+    private async executeBuild(request: BuildRequest, showOutput = true): Promise<BuildOutput> {
+        if (showOutput) this.output.show(true);
         const published = new Set<string>();
         const publish = (outputs: readonly ArtefactRef[]) => {
             for (const ref of outputs) {

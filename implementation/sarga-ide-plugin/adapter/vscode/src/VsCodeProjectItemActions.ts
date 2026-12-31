@@ -14,7 +14,7 @@ import type { VsCodeTargetDetails } from "./VsCodeTargetDetails";
 export class VsCodeProjectItemActions {
     constructor(private readonly tree: VsCodeProjectTree, private readonly contextual: VsCodeContextualActions,
         private readonly views: ReadOnlyViews, private readonly targets: VsCodeTargetDetails,
-        private readonly creative: VsCodeCreativeViews, private readonly execution: Pick<VsCodeRunDebugViews, "buildItem">) {}
+        private readonly creative: VsCodeCreativeViews, private readonly execution: Pick<VsCodeRunDebugViews, "buildItem" | "gameBuild">) {}
 
     async open(item: ProjectTreeItem, action: ProjectItemCommand): Promise<void> {
         const workspace = this.tree.itemWorkspace(item);
@@ -43,6 +43,11 @@ export class VsCodeProjectItemActions {
             return;
         }
         if (!target) throw new Error("The selected build item has no exact owning target.");
+        if (action === "build" && (gameEntry || item.gameTarget)) {
+            const label = `${target.gameTarget?.target.targetId ?? target.ref.target}${gameEntry ? ` › ${gameEntry.id}` : ""}`;
+            await this.execution.gameBuild(target.ref, label, gameEntry?.id);
+            return;
+        }
         if (action === "build" && buildItem) {
             const measurements = this.tree.buildMeasurements(buildItem, workspace);
             await this.execution.buildItem({ target: target.ref, itemId: buildItem.id, measurements });

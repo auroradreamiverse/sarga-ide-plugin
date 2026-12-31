@@ -94,21 +94,33 @@ internal class IntellijRunDebugViews(private val project: Project) {
         buildOutput(selection)
     }
 
-    suspend fun buildOutput(selection: BuildRequest): BuildOutput {
-        val output = views.console("Build ${selection.target.target}")
+    suspend fun buildOutput(
+        selection: BuildRequest,
+        showConsole: Boolean = true,
+    ): BuildOutput {
+        val console = if (showConsole) views.console("Build ${selection.target.target}") else null
         val published = ConcurrentHashMap.newKeySet<ArtefactRef>()
         val result =
             execution.run<BuildOutput>(
                 "Building Sarga target",
                 selection.target,
                 selection,
-                { render(output, it.copy(outputs = it.outputs.filter(published::add))) },
+                { progress ->
+                    if (console != null) {
+                        val update = progress.copy(outputs = progress.outputs.filter(published::add))
+                        render(console, update)
+                    }
+                },
                 SargaWorkflowServer::build,
             )
-        result.produced.filter(published::add).forEach { views.receipt(output, it) }
-        val product = if (result.primary?.launch == null) "Build output without a launch entry" else "Launchable build"
-        val state = if (result.reused) "reused" else "completed"
-        output.print("$product · $state · ${selection.role} · ${selection.action}\n", ConsoleViewContentType.SYSTEM_OUTPUT)
+        if (console != null) {
+            result.produced.filter(published::add).forEach { receipt -> views.receipt(console, receipt) }
+            val product =
+                if (result.primary?.launch == null) "Build output without a launch entry" else "Launchable build"
+            val state = if (result.reused) "reused" else "completed"
+            val message = "$product · $state · ${selection.role} · ${selection.action}\n"
+            console.print(message, ConsoleViewContentType.SYSTEM_OUTPUT)
+        }
         return result
     }
 

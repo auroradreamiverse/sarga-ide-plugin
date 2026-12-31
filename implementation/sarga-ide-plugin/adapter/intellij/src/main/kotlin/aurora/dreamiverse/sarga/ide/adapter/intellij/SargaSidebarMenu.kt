@@ -343,6 +343,10 @@ private class IntellijSidebarActions(
         entry: IntellijInventorySelection.GameEntry?,
         action: SidebarAction,
     ) {
+        if (action == SidebarAction.BUILD) {
+            openGameBuildView(project, target.ref, target.gameTarget?.target?.targetId ?: target.ref.target, entry?.id)
+            return
+        }
         if (entry != null && action == SidebarAction.ARTEFACTS) {
             val receipts = readScopedArtefacts(requests, ArtefactQuery(target.ref, null, null, null))
             project.service<IntellijScopedResults>().present(
@@ -358,12 +362,11 @@ private class IntellijSidebarActions(
         }
         val actionId =
             when (action) {
-                SidebarAction.BUILD -> "game.build"
                 SidebarAction.RUN_GAME -> "game.run"
                 SidebarAction.DEBUG_GAME -> "game.debug"
                 SidebarAction.ARTEFACTS -> "game.results"
                 SidebarAction.TESTS -> "test.run"
-                else -> return
+                else -> error("The selected game action has no SDK workflow.")
             }
         val checkEntry: ((IntellijActionCandidate) -> Boolean)? =
             entry?.takeUnless { action == SidebarAction.ARTEFACTS }?.let {

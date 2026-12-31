@@ -1,6 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
@@ -21,14 +24,23 @@ import com.intellij.execution.RunManager
 import com.intellij.execution.filters.TextConsoleBuilderFactory
 import com.intellij.execution.ui.ConsoleView
 import com.intellij.execution.ui.RunContentDescriptor
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
+import com.intellij.ui.components.JBTextArea
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import javax.swing.JButton
 
 internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
     private val controls get() = project.service<IntellijNativeEntries>()
@@ -60,6 +72,91 @@ internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
             "native-build-r9",
             native,
         )
+
+    fun testPackageBuildRenewsAStaleApprovalAndKeepsThePrimaryReceipt() =
+        withEntry { fixture ->
+            // The current SDK does not advertise an executable package for this headless fixture.
+            val target = fixture.target
+            val fresh =
+                action.copy(
+                    inputRevision = "course-new-inputs",
+                    selectionFingerprint = "course-new-fingerprint",
+                )
+            val stale =
+                Diagnostic("sdk.build-selection-stale", "error", "The package inputs changed.", null, null, null)
+            nativeRead("buildActions", listOf(action)) { assertEquals(target, decode<TargetRef>(it)) }
+            nativeExchange("validateBuild") {
+                assertEquals(action, decode<BuildRequest>(it).declaredAction)
+                CompletableFuture.completedFuture(SargaReply<List<Diagnostic>>(null, listOf(stale)))
+            }
+            nativeRead("buildActions", listOf(fresh)) { assertEquals(target, decode<TargetRef>(it)) }
+            nativeRead("validateBuild", emptyList<Diagnostic>()) {
+                val request = decode<BuildRequest>(it)
+                assertEquals(fresh, request.declaredAction)
+                assertEquals(request.approvalFingerprint, request.grant.selectionFingerprint)
+            }
+            packageReceipt(target, fresh)
+            val editors = FileEditorManager.getInstance(project)
+            interact { openGameBuildView(project, target, "Course", ":course-play") }
+            val file = editors.selectedFiles.filterIsInstance<SargaEditorFile>().single { it.name == "Sarga Run" }
+            val form = file.view
+            val button = UIUtil.findComponentsOfType(form, JButton::class.java).single { it.text == "Build" }
+            try {
+                withReview({ note ->
+                    assertTrue(note.contains(action.inputRevision))
+                    Messages.YES
+                }) {
+                    button.doClick()
+                    awaitPackageDetails(form, "Review the current SDK selection")
+                }
+                withReview({ note ->
+                    assertTrue(note.contains(fresh.inputRevision))
+                    Messages.YES
+                }) {
+                    button.doClick()
+                    awaitPackageDetails(form, "Primary · unreal.game.archive · current-course-package")
+                }
+            } finally {
+                editors.closeFile(file)
+            }
+        }
+
+    private fun packageReceipt(
+        target: TargetRef,
+        fresh: BuildAction,
+    ) {
+        nativeExchange("build") {
+            val request = decode<WorkflowInput<BuildRequest>>(it).input
+            assertEquals(fresh, request.declaredAction)
+            val receipt =
+                ArtefactRef(
+                    target.workspace.root.resolve("build/Course"),
+                    "unreal.game.archive",
+                    "e".repeat(64),
+                    target,
+                    "native-course-build",
+                    null,
+                    receiptId = "current-course-package",
+                )
+            CompletableFuture.completedFuture(
+                reply(BuildOutput(request, receipt, listOf(receipt), false, emptyList())),
+            )
+        }
+    }
+
+    private fun awaitPackageDetails(
+        form: javax.swing.JComponent,
+        expected: String,
+    ) = interact {
+        withTimeout(12_000) {
+            while (!withContext(Dispatchers.EDT) {
+                    UIUtil.findComponentsOfType(form, JBTextArea::class.java).any { expected in it.text }
+                }
+            ) {
+                delay(25)
+            }
+        }
+    }
 
     fun testSuccessfulSavedEntryPersistsReviewsAndLaunchesTheExactSelection() =
         withEntry { fixture ->
