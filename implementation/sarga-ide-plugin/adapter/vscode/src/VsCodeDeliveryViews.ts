@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
-import { DeliveryPackageManifest, DeliveryPlan, DeliveryReceipt } from "./CreativeProtocol";
-import { ReadOnlyViews } from "./ReadOnlyViews";
+import { type ArtefactView, type DeliveryChannel, DeliveryPackageManifest, DeliveryPlan, DeliveryReceipt } from "./CreativeProtocol";
+import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
 import { ArtefactRef, TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 
@@ -19,11 +20,19 @@ export class VsCodeDeliveryViews {
         }
     }
 
-    async reviewSelection(selection?: DeliveryPlan["request"]): Promise<void> {
+    async reviewSelection(selection?: DeliveryPlan["request"], expected?: DeliveryChannel): Promise<void> {
         if (!selection?.outputs.length) throw new Error("Select the exact saved package and delivery destination.");
         const plan = await this.requests.read<DeliveryPlan>("sarga/delivery/prepare", selection);
+        if (!isDeepStrictEqual(plan.request, selection) || plan.channel.id !== selection.channelId ||
+            (expected && (expected.kind !== plan.channel.kind || expected.destination !== plan.channel.destination ||
+                expected.requirementsRevision !== plan.channel.requirementsRevision ||
+                expected.capabilities.revision !== plan.channel.capabilities.revision))) {
+            throw new Error("Sarga returned a different delivery selection. Review the current channel.");
+        }
         const detail = [
-            plan.channel.destination ?? plan.channel.label,
+            plan.channel.label, plan.channel.destination,
+            ...new Set(plan.request.outputs.flatMap(ref => ref.launch
+                ? [ref.launch.platform && `Platform · ${ref.launch.platform}`, `Build variant · ${ref.launch.variant}`] : [])),
             plan.native && `Action · ${plan.native.actionId} · Build variant · ${plan.native.variantId}`,
             ...plan.request.outputs.map(ref => {
                 const artifact = plan.native?.packages.find(item => item.receiptId === ref.receiptId);
@@ -32,12 +41,41 @@ export class VsCodeDeliveryViews {
             }),
             ...(plan.native?.packageManifests ?? []).map(manifestDetails),
         ].filter(Boolean).join("\n");
-        await this.views.open("Sarga delivery review", [detail, ...plan.diagnostics.map(item => item.message)].join("\n"));
+        const description = [detail, ...plan.diagnostics.map(item => item.message)].join("\n");
+        if (plan.channel.kind === "local-review" && !plan.diagnostics.some(item => item.severity === "error")) {
+            this.showManualHandoff(plan, description);
+            return;
+        }
+        await this.views.open("Sarga delivery review", description);
         if (!plan.channel.capabilities.available.includes("submit") || plan.diagnostics.some(item => item.severity === "error")) return;
         const grant = await reviewGrant(selection.target.workspace, "delivery.submit", plan.approvalFingerprint, "Submit the reviewed outputs?", detail);
         if (!grant) return;
         const receipt = await this.requests.run<DeliveryReceipt>("sarga/delivery/submit", { selection: plan, grant }, "Submitting reviewed outputs");
         await Promise.all([this.remember(receipt), this.show(receipt)]);
+    }
+
+    private showManualHandoff(plan: DeliveryPlan, detail: string): void {
+        const files = plan.request.outputs;
+        const buttons = files.map((ref, index) => {
+            const label = ref.format === "sarga-delivery-manifest" ? "Reveal Manifest" : "Reveal Package";
+            return `<button data-action="reveal:${index}">${label}</button>`;
+        }).join("");
+        this.views.presentationPanel("Sarga delivery review",
+            `<h1>Ready for manual handoff</h1><pre>${escapeHtml(detail)}</pre>${buttons}`, [], true, event => {
+                if (!/^reveal:\d+$/u.test(event)) return;
+                const ref = files[Number(event.slice("reveal:".length))];
+                if (ref) void this.reveal(ref).catch((failure: unknown) =>
+                    vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure)));
+            });
+    }
+
+    private async reveal(ref: ArtefactRef): Promise<void> {
+        const current = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        const uri = vscode.Uri.parse(current.ref.uri);
+        if (!isDeepStrictEqual(current.ref, ref) || uri.scheme !== "file" || uri.authority) {
+            throw new Error("Sarga returned a different saved package or manifest.");
+        }
+        await vscode.commands.executeCommand("revealFileInOS", uri);
     }
 
     hasStatus(ref: ArtefactRef): boolean {

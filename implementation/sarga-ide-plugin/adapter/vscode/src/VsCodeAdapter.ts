@@ -99,7 +99,8 @@ export class VsCodeAdapter {
                 workspace: ref.target?.workspace, subject: { evidence: { result: ref } },
             }), selection => this.contextual.openSelection(selection)),
             ...source.handlers(),
-            ["results.delivery", invocation => this.delivery.reviewSelection(invocation.candidate?.evidence?.delivery)],
+            ["results.delivery", invocation => this.delivery.reviewSelection(
+                invocation.candidate?.evidence?.delivery, invocation.candidate?.evidence?.deliveryChannel)],
             ["results.open", inspectSaved],
             ["results.inspect", inspectSaved],
         ]);
@@ -117,12 +118,16 @@ export class VsCodeAdapter {
                 const exact = choice.evidence?.ref;
                 return !!exact && exact.receiptId === ref.receiptId && exact.identity === ref.identity && exact.uri === ref.uri;
             };
+            if (action === "results.delivery-status") {
+                await this.delivery.statusForPackage(ref);
+                return [];
+            }
             if (action) {
                 await this.contextual.openSelection(selection, action, candidate => same(candidate) && !candidate.diagnostic);
                 return [];
             }
             const context = await requests.read<ActionContextResult>("sarga/actions/context", selection);
-            return (Object.keys(labels) as Array<keyof typeof labels>).flatMap(id => {
+            const offered: Awaited<ReturnType<BuildResultActions>> = (Object.keys(labels) as Array<keyof typeof labels>).flatMap(id => {
                 const offer = context.actions.find(choice => choice.id === id);
                 if (!offer) return [];
                 const candidates = offer.candidates.filter(same);
@@ -131,6 +136,8 @@ export class VsCodeAdapter {
                 if (!candidates.length && !problem) return [];
                 return [{ id, title: labels[id], problem: problem?.message }];
             });
+            return this.delivery.hasStatus(ref)
+                ? [...offered, { id: "results.delivery-status", title: "Delivery Status" }] : offered;
         };
     }
 

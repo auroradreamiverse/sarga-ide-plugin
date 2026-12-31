@@ -428,6 +428,7 @@ export interface DeliveryChannel {
     readonly actions: readonly string[];
     readonly prerequisites: readonly Diagnostic[];
     readonly variantId?: string;
+    readonly requirementsRevision?: string;
 }
 
 export interface DeliveryPlan {

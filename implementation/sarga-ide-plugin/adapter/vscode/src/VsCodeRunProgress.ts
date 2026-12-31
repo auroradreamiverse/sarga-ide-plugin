@@ -5,7 +5,7 @@ import { OperationPhase, type ArtefactRef, type BuildOutput, type Diagnostic, ty
 const phaseLabels = ["Queued", "Running", "Reused", "Skipped", "Failed", "Cancelled", "Completed"];
 const savedActions = [
     "results.open", "results.preview", "results.open-blender", "results.open-unreal", "run.saved-build", "results.delivery",
-    "asset.import", "asset.reimport",
+    "asset.import", "asset.reimport", "results.delivery-status",
 ] as const;
 export type SavedAction = typeof savedActions[number];
 export function isRunProgressAction(event: string): boolean {

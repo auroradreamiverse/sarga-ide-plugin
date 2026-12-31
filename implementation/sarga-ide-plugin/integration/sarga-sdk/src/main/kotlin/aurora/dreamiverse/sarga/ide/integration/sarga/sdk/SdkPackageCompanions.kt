@@ -79,7 +79,7 @@ internal class SdkPackageCompanions(
     }
 
     private companion object {
-        val contentFormats = setOf("unreal-cooked-file", "unreal-symbols")
+        val contentFormats = setOf("unreal-cooked-file", "unreal-symbols", DELIVERY_MANIFEST_FORMAT)
         const val BUILD_LOG = "unreal-build-log"
     }
 }

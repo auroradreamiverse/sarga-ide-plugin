@@ -27,11 +27,16 @@ internal class IntellijDelivery(
     suspend fun contextual(evidence: IntellijEvidenceChoice) {
         val selection = checkNotNull(evidence.delivery) { "Select the exact package and delivery destination." }
         val channel = checkNotNull(evidence.deliveryChannel) { "Select a compatible SDK channel." }
+        val manual = channel.kind == "local-review"
+        val files =
+            selection.outputs.firstOrNull() == evidence.ref &&
+                selection.outputs.drop(1).all {
+                    manual && it.target == selection.target && it.format == "sarga-delivery-manifest"
+                }
+        val compatible = manual || (selection.actionId in channel.actions && evidence.ref.format in channel.formats)
         check(
-            selection.outputs == listOf(evidence.ref) && selection.target == evidence.ref.target &&
-                selection.target == channel.target && selection.channelId == channel.id &&
-                selection.actionId in channel.actions && evidence.ref.format in channel.formats &&
-                evidence.ref.receiptId != null,
+            files && selection.target == evidence.ref.target && selection.target == channel.target &&
+                selection.channelId == channel.id && compatible && evidence.ref.receiptId != null,
         ) { "The saved package or delivery choice changed. Open the current Results action." }
         review(selection, channel)
     }
@@ -44,19 +49,27 @@ internal class IntellijDelivery(
         val planned = plan.channel
         check(
             plan.request == selection && planned.id == channel.id && planned.target == channel.target &&
-                planned.destination == channel.destination &&
+                planned.destination == channel.destination && planned.kind == channel.kind &&
+                planned.capabilities.revision == channel.capabilities.revision &&
                 (channel.requirementsRevision == null || planned.requirementsRevision == channel.requirementsRevision),
         ) { "Sarga returned a different delivery selection. Review the current channel." }
         val details = deliveryDetails(plan)
-        views.show("Delivery Review", (listOf(details) + plan.diagnostics.map { it.description() }).joinToString("\n"))
-        if ("submit" in plan.channel.capabilities.available && plan.diagnostics.none { it.severity == "error" }) {
-            submitDelivery(plan, details)
+        val description = (listOf(details) + plan.diagnostics.map { it.description() }).joinToString("\n")
+        val verified = plan.diagnostics.none { it.severity == "error" }
+        if (verified && plan.channel.kind == "local-review") {
+            showManualHandoff(requests, views, plan, description)
+        } else {
+            views.show("Delivery Review", description)
+            if (verified && "submit" in plan.channel.capabilities.available) submitDelivery(plan, details)
         }
     }
 
     private fun deliveryDetails(plan: DeliveryPlan): String =
         buildList {
-            add(plan.channel.destination?.toString() ?: plan.channel.label)
+            add(plan.channel.label)
+            plan.channel.destination?.let { add(it.toString()) }
+            val platforms = plan.request.outputs.mapNotNull { it.launch?.platform }
+            platforms.distinct().forEach { add("Platform · $it") }
             plan.native?.let { add("Action · ${it.actionId} · Build variant · ${it.variantId}") }
             plan.request.outputs.forEachIndexed { index, ref ->
                 val packageName =
@@ -191,3 +204,22 @@ internal data class DeliveryStatusSelection(
     val target: TargetRef,
     val receipt: DeliveryReceipt,
 )
+
+private suspend fun showManualHandoff(
+    requests: IntellijRequests,
+    views: IntellijEvidenceViews,
+    plan: DeliveryPlan,
+    description: String,
+) {
+    val actions = linkedMapOf<String, suspend () -> Unit>()
+    for (ref in plan.request.outputs) {
+        val label = if (ref.format == "sarga-delivery-manifest") "Reveal Manifest" else "Reveal Package"
+        val name = if (label in actions) "$label · ${ref.receiptId}" else label
+        actions[name] = {
+            val opened = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
+            check(opened.ref == ref) { "Sarga returned a different saved package or manifest." }
+            views.reveal(opened.ref.uri)
+        }
+    }
+    views.show("Delivery Review", "Ready for manual handoff\n$description", actions)
+}

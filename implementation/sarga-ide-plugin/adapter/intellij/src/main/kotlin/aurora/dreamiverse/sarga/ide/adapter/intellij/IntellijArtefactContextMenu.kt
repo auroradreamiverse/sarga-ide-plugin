@@ -45,6 +45,14 @@ internal fun showArtefactContextMenu(
                         }
                     }
                 }
+            val delivery = project.service<IntellijDelivery>()
+            if (delivery.hasStatus(ref)) {
+                menu.add(
+                    JMenuItem("Delivery Status").apply {
+                        addActionListener { requests.action { delivery.statusForPackage(ref) } }
+                    },
+                )
+            }
             if (component.isShowing && menu.componentCount > 0) menu.show(component, point.x, point.y)
         }
     }

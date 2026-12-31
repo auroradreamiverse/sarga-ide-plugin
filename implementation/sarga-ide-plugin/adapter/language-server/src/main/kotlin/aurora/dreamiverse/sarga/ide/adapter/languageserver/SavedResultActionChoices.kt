@@ -163,7 +163,7 @@ internal class SavedResultActionChoices {
     ): ContextualAction? {
         val ref = view.ref
         val target = checkNotNull(ref.target)
-        val variant = view.metadata["variantId"]
+        val variant = view.metadata["variantId"] ?: ref.launch?.variant
         if (variant == null || ref.receiptId == null || ref.uri.scheme != "file") return null
         return when (val result = delivery.channels(target)) {
             is Result.Failure -> {
@@ -173,15 +173,28 @@ internal class SavedResultActionChoices {
             }
 
             is Result.Success -> {
-                val choices =
-                    result.value
-                        .filter { channel ->
-                            channel.target == target && ref.format in channel.formats &&
-                                (channel.variantId == null || channel.variantId == variant)
-                        }.flatMap { channel -> deliveryChoices(view, channel, candidate) }
+                val matching = deliveryChannels(result.value, view, variant)
+                val choices = matching.flatMap { channel -> deliveryChoices(view, channel, candidate) }
                 if (choices.isEmpty()) null else action("results.delivery", "Review Delivery", choices)
             }
         }
+    }
+
+    private fun deliveryChannels(
+        channels: List<DeliveryChannel>,
+        view: ArtefactView,
+        variant: String,
+    ): List<DeliveryChannel> {
+        val ref = view.ref
+        val matching =
+            channels.filter { channel ->
+                channel.target == ref.target && ref.format in channel.formats &&
+                    (channel.variantId == null || channel.variantId == variant)
+            }
+        val packageFormat = matching.isNotEmpty() || ref.launch != null
+        val local = channels.singleOrNull { it.target == ref.target && it.kind == "local-review" }
+        val manual = local.takeIf { packageFormat && view.metadata["directory"] != "true" }
+        return matching + listOfNotNull(manual)
     }
 
     private fun deliveryChoices(
@@ -193,13 +206,24 @@ internal class SavedResultActionChoices {
         val issue =
             channel.prerequisites.firstOrNull { it.severity == "error" }
                 ?: when {
-                    view.metadata["availability"] != "current" -> noSelection("a current saved package")
-                    channel.actions.isEmpty() -> noSelection("a delivery action admitted by this channel")
-                    else -> null
+                    view.metadata["availability"] != "current" -> {
+                        noSelection("a current saved package")
+                    }
+
+                    channel.actions.isEmpty() && channel.kind != "local-review" -> {
+                        noSelection("a delivery action admitted by this channel")
+                    }
+
+                    else -> {
+                        null
+                    }
                 }
         val actions = channel.actions.ifEmpty { listOf(null) }
         return actions.map { selected ->
-            val review = DeliveryRequest(channel.target, channel.id, listOf(view.ref), selected)
+            val companions =
+                view.entries.filter { it.format == "sarga-delivery-manifest" && it.target == channel.target }
+            val files = if (channel.kind == "local-review") listOf(view.ref) + companions else listOf(view.ref)
+            val review = DeliveryRequest(channel.target, channel.id, files.distinct(), selected)
             candidate.copy(
                 label = listOfNotNull(channel.label, selected).joinToString(" · "),
                 diagnostic = issue,

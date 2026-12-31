@@ -7,6 +7,7 @@ import type { ArtefactRef, TargetRef } from "../src/SargaProtocol";
 import { VsCodeDeliveryViews } from "../src/VsCodeDeliveryViews";
 import { sdkReviews } from "./SdkReviewFixture";
 import { chooseDialogButton } from "./WorkbenchSelection";
+import { assertWebview } from "./local/EditorWebviews";
 
 export async function verifyDeliveryReviews(context: vscode.ExtensionContext, root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
@@ -42,7 +43,7 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         id: "course-qa-receipt", idempotencyKey: "course-patch-review", providerReceiptId: "provider-qa-id", destination: "Course QA",
     } };
     const current: DeliveryReceipt = { ...submitted, status: "published", receipt: patch };
-    const readOnly: DeliveryChannel = { ...channel, id: "local-package-review", label: "Local package review",
+    const readOnly: DeliveryChannel = { ...channel, id: "local-package-review", label: "Local package review", kind: "local-review",
         destination: undefined, formats: [], actions: [], variantId: undefined,
         capabilities: { ...channel.capabilities, available: [] } };
     const reviewOnly: DeliveryPlan = {
@@ -89,7 +90,10 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         await assert.rejects(delivery.statusForPackage(patch), /different delivery receipt/u);
 
         await delivery.reviewSelection(reviewOnly.request);
-        assertEvidence("Only a local package review is available.", readOnly.label);
+        await assertWebview(portFile, "Sarga delivery review",
+            'document.body.textContent.includes("Ready for manual handoff") && ' +
+            'document.body.textContent.includes("Only a local package review is available.") && ' +
+            'document.querySelector("button")?.textContent === "Reveal Package"');
 
         const cancelApproval = delivery.reviewSelection(plan.request);
         await assertManifest();
