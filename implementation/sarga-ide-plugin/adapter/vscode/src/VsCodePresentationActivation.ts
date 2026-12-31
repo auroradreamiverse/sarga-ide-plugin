@@ -6,7 +6,6 @@ import { hasPresentationStoryboards, PresentationProvisioning } from "./Presenta
 /** Connects local storyboard discovery and trusted workspace activation to the bundled installer. */
 export class VsCodePresentationActivation {
     private readonly assets: string;
-    private openedGallery = false;
 
     constructor(context: vscode.ExtensionContext) {
         this.assets = context.asAbsolutePath("presentation");
@@ -24,40 +23,33 @@ export class VsCodePresentationActivation {
         await new PresentationProvisioning(join(installation, basename(this.assets))).ensure(path);
     }
 
-    bind(open: (root: vscode.Uri) => Promise<void>, report: (error: unknown) => void): vscode.Disposable[] {
-        const discover = () => { void this.openFirst(open).catch(report); };
-        discover();
+    bind(report: (error: unknown) => void): vscode.Disposable[] {
+        const provision = () => { void this.provisionOpenFolders(report); };
         return [
-            vscode.workspace.onDidGrantWorkspaceTrust(discover),
-            vscode.workspace.onDidChangeWorkspaceFolders(discover),
+            vscode.workspace.onDidGrantWorkspaceTrust(provision),
+            vscode.workspace.onDidChangeWorkspaceFolders(provision),
         ];
     }
 
-    private async openFirst(open: (root: vscode.Uri) => Promise<void>): Promise<void> {
-        if (this.openedGallery || !vscode.workspace.isTrusted || process.platform !== "darwin" || process.arch !== "arm64") return;
+    async provisionOpenFolders(report: (error: unknown) => void): Promise<void> {
+        if (!vscode.workspace.isTrusted || process.platform !== "darwin" || process.arch !== "arm64") return;
         try {
             await access(join(this.assets, "trust.json"));
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-            throw error;
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
+            return;
         }
         for (const { uri } of vscode.workspace.workspaceFolders ?? []) {
             if (uri.scheme !== "file" || uri.authority) continue;
-            const canonical = await realpath(uri.fsPath);
-            const projects = await hasPresentationStoryboards(canonical) ? [canonical] : (await vscode.workspace.findFiles(
-                new vscode.RelativePattern(uri, "**/src/main/storyboards/library.yaml"), "**/{node_modules,.git,build}/**",
-            )).map(file => dirname(dirname(dirname(dirname(file.fsPath))))).sort();
-            for (const path of new Set(projects)) {
-                if (!await hasPresentationStoryboards(path)) continue;
-                if (this.openedGallery) return;
-                this.openedGallery = true;
-                try {
-                    await open(vscode.Uri.file(path));
-                    return;
-                } catch (error) {
-                    this.openedGallery = false;
-                    throw error;
-                }
+            try {
+                const canonical = await realpath(uri.fsPath);
+                const roots = await hasPresentationStoryboards(canonical) ? [canonical] : (await vscode.workspace.findFiles(
+                    new vscode.RelativePattern(vscode.Uri.file(canonical), "**/src/main/storyboards/library.yaml"),
+                    "**/{node_modules,.git,build}/**",
+                )).map(file => dirname(dirname(dirname(dirname(file.fsPath)))));
+                for (const root of new Set(roots)) await this.ensure(vscode.Uri.file(root).toString()).catch(report);
+            } catch (error) {
+                report(error);
             }
         }
     }

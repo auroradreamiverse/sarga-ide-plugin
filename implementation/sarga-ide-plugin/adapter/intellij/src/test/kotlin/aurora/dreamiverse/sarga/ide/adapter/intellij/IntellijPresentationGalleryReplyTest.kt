@@ -537,7 +537,7 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
         }
 
     fun testGalleryOpensTheExactEntrySelectedByTheContextMenu() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             val entry = exact.copy(entryId = "street")
             val reply = board.copy(presentationBoard = entry, presentationTiming = null)
             val editorial = mapOf("presentationBoard" to entry)
@@ -550,21 +550,11 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
 
             interact { project.service<IntellijStoryboards>().contextual("storyboard.open-board", scope, candidate) }
 
-            assertEquals("Arrival", window.contentManager.selectedContent?.displayName)
-            assertEquals("Market Street", (tree(window).lastSelectedPathComponent as DefaultMutableTreeNode).toString())
-        }
-
-    fun testProjectStoryboardActionUsesPresentationWithoutRequestingAnSdkTarget() =
-        withEvidenceWindow {
-            val scoped =
-                PresentationWorkspaceSnapshot(workspace, board.board.uri, exact.sourceDigest, null, emptyList())
-            nativeReply(
-                "openPresentationProject",
-                scoped,
-            ) { assertEquals(OpenProject(workspace.root), decode<OpenProject>(it)) }
-            page(listOf(board))
-            interact { project.service<IntellijStoryboards>().gallery(null) }
-            assertGalleryCount(1)
+            awaitCondition {
+                editorContentOrNull("Storyboard Player")?.let { player ->
+                    find<JBLabel>(player).any { it.text == "Market Street" }
+                } == true
+            }
         }
 
     fun testContextualPresentationGalleryUsesItsOwnWorkspaceInsteadOfTheFallbackProject() =

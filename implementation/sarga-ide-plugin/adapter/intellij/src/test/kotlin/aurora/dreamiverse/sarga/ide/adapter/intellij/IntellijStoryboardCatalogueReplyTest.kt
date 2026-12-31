@@ -17,13 +17,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.service
-import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.ToolWindow
-import com.intellij.testFramework.LightVirtualFile
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.UIUtil
 import java.net.URI
-import java.nio.file.Files
 import javax.swing.tree.DefaultMutableTreeNode
 
 internal class IntellijStoryboardCatalogueReplyTest : IntellijNativeReplyTestCase() {
@@ -353,32 +350,6 @@ internal class IntellijStoryboardCatalogueReplyTest : IntellijNativeReplyTestCas
                 assertSame(previous, window.contentManager.selectedContent)
             }
         }
-
-    fun testAuthoredStoryboardFileActionRecognizesOnlyLocalSavedFilesInStoryboardDirectories() {
-        val root = Files.createTempDirectory("sarga-storyboard-source-kinds-").toRealPath()
-        try {
-            val authored = Files.createDirectories(root.resolve("StoryBoards").resolve("Episode1"))
-            val ordinary = Files.createDirectory(root.resolve("StoryboardsArchive"))
-            val candidates =
-                listOf(
-                    authored.resolve("Arrival.SARGA") to true,
-                    authored.resolve("Departure.JSON") to true,
-                    authored.resolve("Preview.MP4") to false,
-                    ordinary.resolve("Arrival.sarga") to false,
-                    root.resolve("Arrival.sarga") to false,
-                )
-            for ((path, expected) in candidates) {
-                val file = checkNotNull(VfsUtil.findFile(Files.writeString(path, "Arrival"), true))
-                assertEquals(path.toString(), expected, IntellijStoryboards.supportsSource(file))
-            }
-            val directory =
-                checkNotNull(VfsUtil.findFile(Files.createDirectory(authored.resolve("Folder.sarga")), true))
-            assertFalse(IntellijStoryboards.supportsSource(directory))
-            assertFalse(IntellijStoryboards.supportsSource(LightVirtualFile("Arrival.sarga")))
-        } finally {
-            root.toFile().deleteRecursively()
-        }
-    }
 
     fun testSelectedShotTimelineRechecksTheCapturedBoardRevisionBeforeShowingAPlayer() =
         withEvidenceWindow { window ->

@@ -44,7 +44,6 @@
       "sarga": [{ "id": "sarga.projects", "name": "Projects", "type": "webview" }]
     },
     "commands": [
-      { "command": "sarga.openStoryboardSource", "title": "Open This Storyboard", "category": "Sarga" },
       { "command": "sarga.projectItem.open", "title": "Open", "icon": "$(go-to-file)", "enablement": "!sargaBlocked.open" },
       { "command": "sarga.projectItem.source", "title": "Open Source", "icon": "$(file-code)", "enablement": "!sargaBlocked.source" },
       { "command": "sarga.projectItem.build", "title": "Build", "icon": "$(tools)", "enablement": "!sargaBlocked.build" },
@@ -62,8 +61,7 @@
       { "command": "sarga.runSavedConfiguration", "title": "Run Saved Configuration", "category": "Sarga" },
       { "command": "sarga.attachRuntime", "title": "Attach to Runtime", "category": "Sarga" },
       { "command": "sarga.stopRun", "title": "Stop Run", "category": "Sarga" },
-      { "command": "sarga.rerun", "title": "Rerun", "category": "Sarga" },
-      { "command": "sarga.openStoryboard", "title": "Open Storyboard", "category": "Sarga" }
+      { "command": "sarga.rerun", "title": "Rerun", "category": "Sarga" }
     ],
     "breakpoints": [
       { "language": "sarga" },
@@ -110,12 +108,6 @@
         { "command": "sarga.projectItem.debugGame", "when": "webviewId == sarga.projects && sargaItem.debugGame", "group": "sarga@7" },
         { "command": "sarga.projectItem.artefacts", "when": "webviewId == sarga.projects && sargaItem.artefacts", "group": "sarga@8" },
         { "command": "sarga.projectItem.tests", "when": "webviewId == sarga.projects && sargaItem.tests", "group": "sarga@9" }
-      ],
-      "explorer/context": [
-        { "command": "sarga.openStoryboardSource", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|json)$/i && resourcePath =~ /\\bstoryboards\\b/i", "group": "sarga@3" }
-      ],
-      "editor/context": [
-        { "command": "sarga.openStoryboardSource", "when": "resourceScheme == file && resourceExtname =~ /^\\.(sarga|json)$/i && resourcePath =~ /\\bstoryboards\\b/i", "group": "sarga@3" }
       ]
     },
     "languages": [

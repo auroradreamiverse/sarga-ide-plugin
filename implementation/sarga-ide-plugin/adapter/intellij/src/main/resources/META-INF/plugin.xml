@@ -32,6 +32,5 @@
         <action id="Sarga.Attach" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Attach to Sarga Run"/>
         <action id="Sarga.Stop" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Stop Sarga Run"/>
         <action id="Sarga.Rerun" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="Rerun Sarga Role"/>
-        <action id="Sarga.Storyboard" class="aurora.dreamiverse.sarga.ide.adapter.intellij.SargaWorkflowAction" text="View Storyboards"/>
     </actions>
 </idea-plugin>

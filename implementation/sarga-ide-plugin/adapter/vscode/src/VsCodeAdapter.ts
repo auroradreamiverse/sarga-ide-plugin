@@ -59,7 +59,7 @@ export class VsCodeAdapter {
             (workspace, module) => this.tree.revealCreatedModule(workspace.root, module));
         this.presentation = new VsCodePresentationActivation(context);
         this.delivery = new VsCodeDeliveryViews(requests, this.views, context.workspaceState);
-        this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri,
+        this.creative = new VsCodeCreativeViews(requests, this.views, context.extensionUri,
             root => this.presentation.ensure(root), this.delivery, resultActions);
         this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views);
         const preparation = new VsCodeActionPreparation(requests);
@@ -73,15 +73,16 @@ export class VsCodeAdapter {
         const itemActions = new VsCodeProjectItemActions(this.tree, this.contextual, this.views, this.targetDetails, this.creative, this.execution);
         this.tree.bind(this.context.extensionUri, (workspace, label) => this.newModule.open(workspace, label),
             (item, action) => itemActions.open(item, action));
-        await this.source.start();
-        this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
-            ...this.creative.bind(selection => this.contextual.openSelection(selection)),
-            this.contextual);
-        this.bindings.push(...this.presentation.bind(root => this.creative.openWorkspaceStoryboards(root), (error) => {
+        const report = (error: unknown) => {
             const message = error instanceof Error ? error.message : String(error);
             this.output.error(message);
             void vscode.window.showErrorMessage(message);
-        }));
+        };
+        this.bindings.push(...this.presentation.bind(report));
+        await this.presentation.provisionOpenFolders(report);
+        await this.source.start();
+        this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
+            this.contextual);
     }
 
     private contextualHandlers(source: VsCodeSourceActions): ReadonlyMap<string, ContextualActionHandler> {

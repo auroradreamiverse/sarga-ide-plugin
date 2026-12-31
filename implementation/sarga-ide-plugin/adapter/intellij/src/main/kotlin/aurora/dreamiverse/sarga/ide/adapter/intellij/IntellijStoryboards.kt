@@ -2,13 +2,9 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardGroup
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -16,15 +12,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VirtualFile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import java.net.URI
-import java.nio.file.Files
-import java.nio.file.Path
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
 
 @Service(Service.Level.PROJECT)
 internal class IntellijStoryboards(
@@ -48,7 +37,7 @@ internal class IntellijStoryboards(
         }
         if (action == "storyboard.open-board") {
             val board = checkNotNull(choice?.workflow?.presentationBoard) { "Select the exact Presentation board." }
-            presentation.open(board)
+            presentation.openPlayer(board)
             return
         }
         if (action == "storyboard.gallery") {
@@ -67,31 +56,6 @@ internal class IntellijStoryboards(
                 IntellijStoryboardPlayback(requests, views).open(board, selected, action == "storyboard.saved-media")
             }
         }
-    }
-
-    suspend fun gallery(file: VirtualFile?) {
-        if (openPresentation(file, run = false)) return
-        val workspace = project.service<IntellijProjectActions>().currentProject(file).workspace
-        gallery(workspace)
-    }
-
-    suspend fun openPresentation(file: VirtualFile?, run: Boolean): Boolean {
-        val standalone = presentation.workspace(file) ?: return false
-        presentation.gallery(standalone.workspace, run = run, file = file)
-        return true
-    }
-
-    suspend fun authored(file: VirtualFile) {
-        check(!hasUnsavedChanges(file)) { "Save the storyboard source before opening its board." }
-        val path = checkNotNull(file.localPathOrNull()) { "Select a saved local storyboard source." }
-        val standalone = presentation.workspace(file)
-        if (standalone != null) {
-            presentation.gallery(standalone.workspace, source = path.toRealPath().toUri(), file = file)
-            return
-        }
-        val workspace = project.service<IntellijProjectActions>().currentProject(file).workspace
-        val digest = withContext(Dispatchers.IO) { runSourceDigest(Files.readString(path)) }
-        gallery(workspace, source = path.toUri(), sourceDigest = digest)
     }
 
     suspend fun gallery(
@@ -327,12 +291,6 @@ internal class IntellijStoryboards(
     companion object {
         fun supports(action: String): Boolean = action in actions
 
-        fun supportsSource(file: VirtualFile): Boolean {
-            val path = file.localPathOrNull() ?: return false
-            return !file.isDirectory && file.extension?.lowercase() in sourceExtensions &&
-                path.parent?.any { it.toString().equals("storyboards", ignoreCase = true) } == true
-        }
-
         private val actions =
             setOf(
                 "storyboard.gallery",
@@ -342,7 +300,6 @@ internal class IntellijStoryboards(
                 "storyboard.timeline",
                 "storyboard.saved-media",
             )
-        private val sourceExtensions = setOf("sarga", "json", "yaml", "yml")
     }
 }
 

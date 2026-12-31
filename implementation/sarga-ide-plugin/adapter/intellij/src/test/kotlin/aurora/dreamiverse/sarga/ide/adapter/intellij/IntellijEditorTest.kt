@@ -52,7 +52,6 @@ class IntellijEditorTest : BasePlatformTestCase() {
         val menu = ActionManager.getInstance()
         for (id in listOf(
             "Sarga.SidebarActions",
-            "Sarga.Storyboard",
         )) {
             assertNotNull(id, menu.getAction(id))
         }

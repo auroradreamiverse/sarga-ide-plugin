@@ -8,11 +8,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQu
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import com.google.gson.JsonParser
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
-import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.vfs.VfsUtil
@@ -191,68 +188,6 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
         }
     }
 
-    fun testGalleryWithSavedLocalSourceOpensItsExactBoardDirectly() {
-        val (snapshot, board) = liveArrival()
-        val source = checkNotNull(board.sdkIdentity?.source)
-        VfsRootAccess.allowRootAccess(testRootDisposable, Path.of(snapshot.workspace.root).toString())
-        val file = checkNotNull(VfsUtil.findFile(Path.of(source), true))
-        project.service<IntellijAdapter>().projectChanged(ProjectChange(snapshot.workspace.root, snapshot, false))
-        UIUtil.dispatchAllInvocationEvents()
-        withWindow { window ->
-            interact { storyboards.authored(file) }
-            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
-            assertTrue(details(window).text.contains(board.revision))
-            assertTrue(details(window).text.contains(source.toASCIIString()))
-        }
-    }
-
-    fun testUnsavedStoryboardSourceIsRejectedBeforeProjectDiscovery() {
-        val directory = Files.createTempDirectory("sarga-intellij-storyboard-source-").toRealPath()
-        val source = directory.resolve("Route.sarga")
-        val authored = "val arrival = \"Course introduction\"\n"
-        Files.writeString(source, authored)
-        try {
-            val file = checkNotNull(VfsUtil.findFile(source, true))
-            val documents = FileDocumentManager.getInstance()
-            val document = checkNotNull(documents.getDocument(file))
-            WriteCommandAction.runWriteCommandAction(project) { document.insertString(0, "// unsaved edit\n") }
-            try {
-                storyboardFailure("Save the storyboard source before opening its board.") { storyboards.authored(file) }
-                assertEquals(authored, Files.readString(source))
-            } finally {
-                WriteCommandAction.runWriteCommandAction(project) { document.setText(authored) }
-            }
-        } finally {
-            directory.toFile().deleteRecursively()
-        }
-    }
-
-    fun testStoryboardSourceActionOnlyAcceptsAuthoredFilesInTheStoryboardDirectory() {
-        val directory = Files.createTempDirectory("sarga-intellij-storyboard-context-").toRealPath()
-        try {
-            val folder = Files.createDirectories(directory.resolve("Storyboards"))
-            val declaration =
-                Files.writeString(
-                    folder.resolve("Arrival.SARGA"),
-                    """val arrival = "Course introduction"""",
-                )
-            val document = Files.writeString(folder.resolve("Arrival.json"), """{"title":"Arrival"}""")
-            val image = Files.writeString(folder.resolve("Cover.txt"), "preview")
-            val outside =
-                Files.writeString(
-                    directory.resolve("Arrival.sarga"),
-                    """val arrival = "Course introduction"""",
-                )
-            val paths = mapOf(declaration to true, document to true, image to false, outside to false, folder to false)
-            for ((path, expected) in paths) {
-                val file = checkNotNull(VfsUtil.findFile(path, true))
-                assertEquals(path.fileName.toString(), expected, IntellijStoryboards.supportsSource(file))
-            }
-        } finally {
-            directory.toFile().deleteRecursively()
-        }
-    }
-
     fun testOpeningALinkedPanelImageUsesItsExactShotAndLocalMedia() {
         val (_, board) = liveArrival()
         val shot = board.shots.single { it.id == "arrival-pickup" }
@@ -315,23 +250,6 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
             )
             assertFalse(selected.actions.containsKey("Open Selected Shot"))
             assertTrue(details(window).text.contains(board.revision))
-        }
-    }
-
-    fun testProjectGalleryFromTheAuthoredFileUsesTheOwningWorkspace() {
-        val (snapshot, board) = liveArrival()
-        val source = Path.of(checkNotNull(board.sdkIdentity?.source))
-        VfsRootAccess.allowRootAccess(testRootDisposable, Path.of(snapshot.workspace.root).toString())
-        val file = checkNotNull(VfsUtil.findFile(source, true))
-        project.service<IntellijAdapter>().projectChanged(ProjectChange(snapshot.workspace.root, snapshot, false))
-        UIUtil.dispatchAllInvocationEvents()
-
-        withWindow { window ->
-            interact { storyboards.gallery(file) }
-            val selected = selectedItem(tree(window))
-            assertEquals("Sarga Storyboards", window.contentManager.selectedContent?.displayName)
-            assertTrue(selected.label.contains(board.title))
-            assertTrue(details(window).text.contains(snapshot.workspace.root.toASCIIString()))
         }
     }
 

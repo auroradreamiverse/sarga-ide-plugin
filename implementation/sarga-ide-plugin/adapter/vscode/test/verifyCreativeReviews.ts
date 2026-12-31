@@ -1,5 +1,5 @@
-import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
+import { strict as assert } from "node:assert";
 import { setTimeout as delay } from "node:timers/promises";
 import * as vscode from "vscode";
 import type {
@@ -27,11 +27,11 @@ export async function verifyCreativeReviews(root: vscode.Uri, portFile: string, 
     await verifyPipeline(target, portFile, mesh, content);
     await verifyPipelineDefinition(target, portFile);
     await verifyAsset(target, portFile, mesh, content);
-    await verifyStoryboard(target, portFile);
+    await verifyStoryboard(target);
     await verifyStoryboardPlayback(target, portFile, extension);
     await verifyStoryboardSavedVariants(target, portFile, extension);
     await verifyMedia(target, portFile);
-    await verifyCancelledTargetSelection(target);
+
 }
 
 async function verifyStoryboardSavedVariants(target: TargetRef, port: string, extension: vscode.Uri) {
@@ -365,29 +365,6 @@ async function verifyPipelineDefinition(target: TargetRef, portFile: string): Pr
     }
 }
 
-async function verifyCancelledTargetSelection(target: TargetRef) {
-    const discovery = {
-        method: "sarga/project/openPresentation",
-        input: { root: vscode.workspace.workspaceFolders?.[0]?.uri.toString() },
-        result: undefined,
-        failure: new Error("PRESENTATION_PROJECT_UNAVAILABLE: no Presentation project"),
-    };
-    const sdk = sdkReviews(target, [discovery]);
-    const views = new ReadOnlyViews();
-    const bindings = new VsCodeCreativeViews({
-        activeTarget: async () => undefined, workspaceFor: async () => undefined,
-    }, sdk.requests, views).bind();
-    const existing = vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => tab.label);
-    try {
-        await vscode.commands.executeCommand("sarga.openStoryboard");
-        sdk.verify();
-        assert.deepEqual(vscode.window.tabGroups.all.flatMap(group => group.tabs).map(tab => tab.label), existing);
-    } finally {
-        for (const binding of bindings) binding.dispose();
-        views.dispose();
-    }
-}
-
 async function verifyArtefactProjection(target: TargetRef, portFile: string, content: ArtefactRef) {
     const archive = receipt(target, "course.splan", "sarga-plan-archive", "course-plan");
     const source = vscode.Uri.joinPath(vscode.Uri.parse(target.workspace.root), "Beacon.sarga").toString();
@@ -695,66 +672,26 @@ async function verifyAsset(target: TargetRef, portFile: string, mesh: ArtefactRe
     }
 }
 
-async function verifyStoryboard(target: TargetRef, portFile: string) {
+async function verifyStoryboard(target: TargetRef) {
     const ref = receipt(target, "arrival.json", "sdk-storyboard", "arrival-board");
     const shot = { id: "arrival", title: "Arrival shot", annotations: ["Establish the beacon"], cues: [], media: [],
         resolvedRange: { start: 4, endExclusive: 12 }, resolvedCues: [{ cueId: "entrance", trackId: "action", tick: 8 }] };
     const board: StoryboardView = { board: ref, title: "Arrival", revision: "arrival-1", shots: [shot], diagnostics: [], outputs: [],
         groups: [{ id: "sequence", title: "Arrival sequence", entries: [shot.id], description: "Establish the course entrance." }],
         timing: { clock: { ticksPerSecond: 24, originTick: 0 } } };
-    const showcase = { ...board, board: { ...ref, target: { ...target, module: ":art" }, receiptId: "lighting-board" }, title: "Beacon lighting" };
-    const galleryPage = { method: "sarga/storyboards/project", input: { workspace: target.workspace, cursor: undefined },
-        result: { ...page([showcase], "course-gallery-next"), targetDiagnostics: [] } };
     const openBoard = { method: "sarga/storyboards/open", input: ref, result: board };
-    const noPresentation = {
-        method: "sarga/project/openPresentation",
-        input: { root: target.workspace.root },
-        result: undefined,
-        failure: new Error("PRESENTATION_PROJECT_UNAVAILABLE: no Presentation project"),
-    };
-    await withReviews(target, [
-        galleryPage,
-        { ...galleryPage, input: { workspace: target.workspace, cursor: "course-gallery-next" },
-            result: { ...page([board]), targetDiagnostics: [] } },
-        openBoard,
-        openBoard,
-    ], async creative => {
-        let picked: ActionContextSelection | undefined;
-        const handlers = new Map(creative.contextualHandlers(async () => {}, async selection => { picked = selection; }));
-        const gallery = handlers.get("storyboard.gallery")!({
-            selection: { subject: { resource: target.workspace.root } }, scope: { workspace: target.workspace },
-            action: { id: "storyboard.gallery", label: "View Storyboards", candidates: [] },
-        });
-        await chooseQuickPickItem(portFile, "Sarga project storyboards", board.title);
-        await chooseQuickPickItem(portFile, "Storyboard actions", shot.title);
-        await gallery;
-        await expectTab("Sarga storyboards");
-        assert.deepEqual(picked, { workspace: target.workspace, subject: { evidence: { storyboard: { board: ref, shotId: shot.id } } } });
-
+    await withReviews(target, [openBoard], async creative => {
+        const handlers = new Map(creative.contextualHandlers(async () => {}));
+        assert.equal(handlers.has("storyboard.gallery"), false);
         await handlers.get("storyboard.open-shot")!({
-            selection: picked!, scope: { workspace: target.workspace },
+            selection: { subject: { evidence: { storyboard: { board: ref, shotId: shot.id } } } },
+            scope: { workspace: target.workspace },
             action: { id: "storyboard.open-shot", label: "Open Selected Shot", candidates: [] },
             candidate: { label: shot.title, requiresGradlePreparation: false, target, evidence: { ref, shotId: shot.id } },
         });
         await expectTab(shot.title);
     });
-    const source = vscode.Uri.joinPath(vscode.Uri.parse(target.workspace.root), "arrival-board-source.json");
-    const bytes = Buffer.from(JSON.stringify({ title: "Arrival", groups: board.groups, shots: board.shots }));
-    await vscode.workspace.fs.writeFile(source, bytes);
-    try {
-        const authored = { ...board, sdkIdentity: { id: "arrival-board", kind: "cinematic", subject: "Course",
-            source: source.toString(), sourceDigest: createHash("sha256").update(bytes).digest("hex") } };
-        await withReviews(target, [
-            noPresentation,
-            { ...galleryPage, result: { ...page([showcase, authored]), targetDiagnostics: [] } },
-            { ...openBoard, result: authored },
-        ], async () => {
-            await vscode.commands.executeCommand("sarga.openStoryboardSource", source);
-            await expectTab(board.title);
-        });
-    } finally {
-        await vscode.workspace.fs.delete(source);
-    }
+
 }
 
 async function verifyMedia(target: TargetRef, portFile: string) {
@@ -821,10 +758,7 @@ async function withReviews(target: TargetRef, replies: readonly ReviewReply[], s
     extension?: vscode.Uri) {
     const sdk = sdkReviews(target, replies);
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({
-        activeTarget: async () => target, workspaceFor: async () => target.workspace,
-    }, sdk.requests, views, extension);
-    const bindings = creative.bind();
+    const creative = new VsCodeCreativeViews(sdk.requests, views, extension);
     try {
         await scenario(creative);
         sdk.verify();
@@ -832,7 +766,6 @@ async function withReviews(target: TargetRef, replies: readonly ReviewReply[], s
         const details = failure instanceof Error ? failure.stack ?? failure.message : String(failure);
         throw new Error(`${details}\nNext expected SDK request: ${sdk.next()}`);
     } finally {
-        for (const binding of bindings) binding.dispose();
         views.dispose();
     }
 }

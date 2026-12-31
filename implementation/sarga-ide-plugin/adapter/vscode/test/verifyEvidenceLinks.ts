@@ -82,9 +82,7 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
             result: { before: receipt, after: prior, differences: { digest: "beacon-material-v2 → beacon-material-v1" }, diagnostics: [] } },
     ]);
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({
-        activeTarget: async () => target, workspaceFor: async () => target.workspace,
-    }, sdk.requests, views);
+    const creative = new VsCodeCreativeViews(sdk.requests, views);
     const openedReceipts: ArtefactRef[] = [];
     const handlers = new Map(creative.contextualHandlers(async ref => { openedReceipts.push(ref); }));
     const invoke = (id: string, candidate?: ContextualActionInvocation["candidate"]) => handlers.get(id)!({
@@ -164,8 +162,7 @@ async function verifySourceProvenance(root: vscode.Uri, port: string, target: Ta
         { ...open, result: { ...record, ref: { ...record.ref, uri: "file://untrusted-host/share/beacon.blend" } } },
     ]);
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({ activeTarget: async () => target, workspaceFor: async () => workspace },
-        sdk.requests, views);
+    const creative = new VsCodeCreativeViews(sdk.requests, views);
     const published: ArtefactRef[] = [];
     const handlers = new Map(creative.contextualHandlers(async ref => { published.push(ref); }));
     const candidate = { label: "Bake Beacon", target, requiresGradlePreparation: false };
@@ -235,7 +232,7 @@ async function verifyComparisonKinds(root: vscode.Uri, port: string, target: Tar
             result: { before: ref, after: prior, differences: { Result: `${kind} comparison displayed` }, diagnostics: [] } },
     ]));
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({ activeTarget: async () => target, workspaceFor: async () => target.workspace }, sdk.requests, views);
+    const creative = new VsCodeCreativeViews(sdk.requests, views);
     try {
         for (const { kind, ref, prior } of scenarios) {
             const comparison = creative.inspectSaved(ref);

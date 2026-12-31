@@ -2,8 +2,8 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { Emitter } from "vscode-jsonrpc/node";
 import type * as vscode from "vscode";
-import { URI, Utils } from "vscode-uri";
-import { commands, workspace } from "./local/EditorApi";
+import { Utils } from "vscode-uri";
+import { commands } from "./local/EditorApi";
 import type { PresentationBoardRef, PresentationPlaybackSnapshot, PresentationReceiptRef,
     PresentationWorkspaceSnapshot, StoryboardView } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
@@ -389,7 +389,7 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
             default: assert.fail(method);
         }
     });
-    const manifest = JSON.parse(await readFile("package.json", "utf8")) as { activationEvents: string[] };
+    const manifest = JSON.parse(await readFile("package.json", "utf8")) as { activationEvents: string[]; contributes: { commands: { command: string }[] } };
     assert.ok(manifest.activationEvents.includes("workspaceContains:**/gradle/presentation.lock.json"));
     assert.ok(manifest.activationEvents.includes("workspaceContains:**/src/main/storyboards/library.yaml"));
     const presentation: PresentationWorkspaceSnapshot = { workspace: fixture.workspace, problems: [] };
@@ -399,13 +399,12 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     const requests = { ...fixture.requests, command: commands.registerCommand };
     const inventory = new ProjectTreeInventory(requests);
     const projects = new VsCodeProjectActions(source, requests);
-    const views = new VsCodeCreativeViews(projects, requests, fixture.views);
+    const views = new VsCodeCreativeViews(requests, fixture.views);
     const tree = new VsCodeProjectTree(source, inventory, {
         storyboards: (workspace, token, showPage) => views.workspaceStoryboards(workspace, token, showPage),
         openBoard: ref => views.openProjectBoard(ref),
     });
     const handlers = new Map(views.contextualHandlers(async () => assert.fail("unexpected native view")));
-    const bindings = views.bind();
     tree.bind();
     try {
         changes.fire(owner);
@@ -453,10 +452,7 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         assert.deepEqual((await tree.getChildren(emptyGallery)).map(item => item.label), ["No storyboards in this project."]);
         changes.fire(owner);
 
-        const openSource = commands.executeCommand("sarga.openStoryboardSource", URI.parse(fixture.board.board.uri));
-        await chooseQuickPickItem(port, fixture.board.title, "Sarga SDK receipt");
-        await openSource;
-        assert.ok(workspace.textDocuments.some(document => document.getText().includes("frame: 8")));
+        assert.ok(!manifest.contributes.commands.some(command => ["sarga.openStoryboard", "sarga.openStoryboardSource"].includes(command.command)));
 
         const openBoard = handlers.get("storyboard.open-board")!;
         const missing = { selection: { subject: { resource: root.toString() } }, scope: { workspace: fixture.workspace },
@@ -464,10 +460,9 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         assert.throws(() => openBoard(missing), /Select the exact Presentation board/u);
         const byBoard = openBoard({ ...missing, candidate: { label: fixture.board.title, requiresGradlePreparation: false,
             workflow: { presentationBoard: fixture.exact, artefacts: [], logUris: [] } } });
-        await dismissQuickInput(port, fixture.board.title);
         await byBoard;
+        await assertWebview(port, "Storyboard Player", '!!document.querySelector("iframe")');
     } finally {
-        bindings.forEach(binding => binding.dispose());
         tree.dispose();
         changes.dispose();
         fixture.views.dispose();

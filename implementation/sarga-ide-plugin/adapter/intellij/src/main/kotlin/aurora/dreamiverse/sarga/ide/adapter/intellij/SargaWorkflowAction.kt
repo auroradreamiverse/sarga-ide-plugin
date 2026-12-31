@@ -4,7 +4,6 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 
@@ -18,7 +17,6 @@ internal class SargaWorkflowAction : AnAction() {
     override fun actionPerformed(event: AnActionEvent) {
         val project = event.project ?: return
         val action = ActionManager.getInstance().getId(this)
-        val file = event.getData(CommonDataKeys.VIRTUAL_FILE)
         val requests = project.service<IntellijRequests>()
         requests.action {
             val run by lazy { project.service<IntellijRunDebugViews>() }
@@ -26,7 +24,6 @@ internal class SargaWorkflowAction : AnAction() {
                 "Sarga.Attach" -> run.attach()
                 "Sarga.Stop" -> run.stop()
                 "Sarga.Rerun" -> run.rerun()
-                "Sarga.Storyboard" -> project.service<IntellijStoryboards>().gallery(file)
             }
         }
     }

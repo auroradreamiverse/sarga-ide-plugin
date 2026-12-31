@@ -206,17 +206,8 @@ test("provisions from a relocated editor installation and rejects untrusted or n
     await assert.rejects(activation.ensure(root.toString()), /Trust this workspace/u);
     await assert.rejects(lstat(f.active), { code: "ENOENT" });
     editor.workspace.isTrusted = true;
-    let bindings: vscode.Disposable[] = [];
-    try {
-        await new Promise<void>((resolve, reject) => {
-            bindings = activation.bind(async uri => {
-                assert.equal(uri.fsPath, root.fsPath);
-                await activation.ensure(uri.toString());
-                assert.deepEqual(await readLocalJson(f.active), f.pin);
-                resolve();
-            }, reject);
-        });
-    } finally {
-        for (const binding of bindings) binding.dispose();
-    }
+    const errors: unknown[] = [];
+    await activation.provisionOpenFolders(error => errors.push(error));
+    assert.deepEqual(errors, []);
+    assert.deepEqual(await readLocalJson(f.active), f.pin);
 });

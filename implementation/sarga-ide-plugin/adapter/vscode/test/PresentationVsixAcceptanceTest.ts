@@ -57,7 +57,6 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
         root => activation.ensure(root));
     const native = async () => assert.fail("The authored gallery requested a native result.");
     const target = async () => assert.fail("The authored gallery requested an SDK target.");
-    let bindings: vscode.Disposable[] = [];
     try {
         const initializeAt = performance.now();
         await rpc.sendRequest("initialize", { capabilities: {}, ...(tenali ? {
@@ -66,18 +65,19 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
         const initializeMilliseconds = Math.round(performance.now() - initializeAt);
         if (tenali) assert.ok(initializeMilliseconds < 10_000, `LSP initialization took ${initializeMilliseconds} ms`);
         await rpc.sendNotification("initialized", {});
-        const activated = tenali ? gallery.openWorkspace(workspace as unknown as vscode.Uri) : new Promise<void>((resolve, reject) => {
-            bindings = activation.bind(async root => {
-                const snapshot = await gallery.workspace(root.toString());
-                assert.ok(snapshot);
-                await gallery.browse(snapshot.workspace, false, undefined, native, target);
-                resolve();
-            }, reject);
-        });
+        const activated = async () => {
+            const errors: unknown[] = [];
+            await activation.provisionOpenFolders(error => errors.push(error));
+            if (errors.length) throw errors[0];
+            const snapshot = await gallery.workspace(workspace.toString());
+            assert.ok(snapshot);
+            await gallery.browse(snapshot.workspace, false, undefined, native, target);
+        };
+        const provisioned = activated();
         if (scenario === "mismatch" || scenario === "tamper") {
             const code = scenario === "mismatch" ? "PRESENTATION_PIN_NOT_INSTALLED" : "PRESENTATION_BUNDLE_INVALID";
             let failure = "";
-            await assert.rejects(activated, (error: Error) => {
+            await assert.rejects(provisioned, (error: Error) => {
                 failure = error.message;
                 return failure.startsWith(code) && (scenario !== "mismatch" || failure.includes("f".repeat(64)));
             });
@@ -85,7 +85,7 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
             return { scenario, failure };
         }
 
-        await activated;
+        await provisioned;
         const expected = tenali ? 510 : 2;
         await assertWebview("headless", "Storyboard Player", `document.querySelector('[role="status"]').textContent === "${expected} boards"`);
         const manifest = JSON.parse(await readFile(join(profile.extension, "package.json"), "utf8"));
@@ -201,7 +201,6 @@ export async function verifyPresentationInstallation(profile: InstalledProfile, 
         }
         return { scenario, active, receiptInode: receipt.ino, launcherInode: launcher.ino, boards: proof };
     } finally {
-        for (const binding of bindings) binding.dispose();
         views.dispose();
         await Promise.race([rpc.sendRequest("shutdown").catch(() => undefined), delay(3000)]);
         await rpc.sendNotification("exit").catch(() => undefined);

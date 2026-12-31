@@ -1,12 +1,9 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
@@ -16,15 +13,11 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonObject
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
-import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
-import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
@@ -41,59 +34,12 @@ import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 
 internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() {
-    fun testRegisteredWorkflowActionsCannotRunWithoutAnIntelliJProject() {
-        val actions =
-            listOf("Sarga.Storyboard")
-        for (id in actions) {
-            val command = checkNotNull(ActionManager.getInstance().getAction(id))
-            val noProject =
-                AnActionEvent.createFromDataContext(
-                    ActionPlaces.PROJECT_VIEW_POPUP,
-                    null,
-                    DataContext.EMPTY_CONTEXT,
-                )
-            command.update(noProject)
-            assertFalse(id, noProject.presentation.isEnabled)
-            assertEquals(id, ActionUpdateThread.BGT, command.actionUpdateThread)
-            command.actionPerformed(noProject)
-        }
+    fun testProjectBindsStoryboardsOnlyThroughTheSidebar() {
+        val actions = ActionManager.getInstance()
+        assertNull(actions.getAction("Sarga.Storyboard"))
+        assertNull(actions.getAction("Sarga.Results"))
+        assertNotNull(actions.getAction("Sarga.SidebarActions"))
     }
-
-    fun testOwnedProjectActionsRemainAvailableForReviewAfterTheGraphChanges() =
-        withProject(needsImport = true) { fixture ->
-            for (id in listOf("Sarga.Results")) {
-                val command = checkNotNull(ActionManager.getInstance().getAction(id))
-                val event = fixture.event()
-                command.update(event)
-                assertTrue(id, event.presentation.isEnabled)
-            }
-        }
-
-    fun testWorkflowUpdateWithAProjectAndNoFileKeepsProjectWideActionsEnabled() {
-        val data = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).build()
-        for (id in listOf("Sarga.Storyboard")) {
-            val event = AnActionEvent.createFromDataContext(ActionPlaces.PROJECT_VIEW_POPUP, null, data)
-            checkNotNull(ActionManager.getInstance().getAction(id)).update(event)
-            assertTrue(id, event.presentation.isEnabled)
-        }
-    }
-
-    fun testRegisteredStoryboardOpensTheProjectGalleryWithoutSelectingTheActiveTarget() =
-        withProject { fixture ->
-            withEvidenceWindow { window ->
-                nativeReply(
-                    "projectStoryboards",
-                    IntellijProjectViewPage<StoryboardView>(emptyList(), null, "boards", emptyList()),
-                ) {
-                    assertEquals(
-                        IntellijProjectViewQuery(fixture.target.workspace),
-                        decode<IntellijProjectViewQuery>(it),
-                    )
-                }
-                fixture.fire("Sarga.Storyboard")
-                awaitTab(window, "Sarga Storyboards")
-            }
-        }
 
     fun testContextualStoryboardGalleryKeepsTheExplicitOwnerBeforeAnyBoardIsOpened() =
         withProject { fixture ->
