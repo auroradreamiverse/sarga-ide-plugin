@@ -29,13 +29,17 @@ import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import javax.swing.BoxLayout
 import javax.swing.JButton
+import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
+
+private enum class AuthoredAction { BUILD, RUN, DEBUG }
 
 internal suspend fun openAuthoredRunReview(
     project: Project,
     query: BuildItemReviewQuery,
     stageMenu: ((String, BuildItemReview) -> JPopupMenu?)? = null,
+    actions: IntellijAuthoredRunActions? = null,
     run: suspend (BuildItemReview, (SargaProgress) -> Unit) -> Unit,
 ) {
     val requests = project.service<IntellijRequests>()
@@ -49,6 +53,7 @@ internal suspend fun openAuthoredRunReview(
                 choices,
                 IntellijRunProgressView(project, interactiveLogs = true),
                 stageMenu,
+                actions,
             ) { current, scope, observe ->
                 if (current.publicRun) {
                     startAuthoredRun(requests, current, scope, observe)
@@ -91,6 +96,7 @@ private class IntellijAuthoredRunReview(
     initialChoices: List<BuildMeasurementSet>,
     private val progress: IntellijRunProgressView,
     stageMenu: ((String, BuildItemReview) -> JPopupMenu?)?,
+    private val actions: IntellijAuthoredRunActions?,
     private val run: suspend (BuildItemReview, Uri?, (SargaProgress) -> Unit) -> AuthoredRunOutcome?,
 ) : JPanel(BorderLayout()),
     Disposable {
@@ -107,6 +113,8 @@ private class IntellijAuthoredRunReview(
     private val summary = JBTextArea().apply { isEditable = false }
     private val fields = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
     private val runButton = JButton("Run")
+    private val more = JButton("▾")
+    private val debugButton = JButton("Debug")
     private val observeButton = JButton("Observe Run")
     private val subjectLabel = JBLabel()
 
@@ -119,6 +127,8 @@ private class IntellijAuthoredRunReview(
                     JPanel().apply {
                         add(observeButton)
                         add(runButton)
+                        add(more)
+                        add(debugButton)
                     },
                     BorderLayout.EAST,
                 )
@@ -139,10 +149,29 @@ private class IntellijAuthoredRunReview(
             if (current == null) attach() else current.cancel()
         }
         runButton.addActionListener {
-            if (review.diagnostics.isEmpty()) update(review.query, executing = true)
+            if (review.diagnostics.isEmpty()) update(review.query, AuthoredAction.RUN)
         }
+        more.accessibleContext.accessibleName = "Run actions"
+        more.toolTipText = "Run actions"
+        more.addActionListener { actionMenu().show(more, 0, more.height) }
+        debugButton.addActionListener { update(review.query, AuthoredAction.DEBUG) }
         render()
     }
+
+    private fun actionMenu(): JPopupMenu =
+        JPopupMenu().apply {
+            for (action in AuthoredAction.entries) {
+                val label = action.name.lowercase().replaceFirstChar(Char::uppercase)
+                add(
+                    JMenuItem(label).apply {
+                        toolTipText =
+                            if (action == AuthoredAction.DEBUG) actions?.debugProblem?.invoke(review) else null
+                        isEnabled = toolTipText == null
+                        addActionListener { update(review.query, action) }
+                    },
+                )
+            }
+        }
 
     override fun dispose() {
         job?.cancel()
@@ -155,10 +184,7 @@ private class IntellijAuthoredRunReview(
         val placement = review.placement
         subjectLabel.text = placement?.let { "${it.pipeline.selector} › ${it.stage.id}" } ?: review.item.selector
         val observing = observer != null
-        runButton.isEnabled = !observing && !running && review.diagnostics.isEmpty()
-        observeButton.isVisible = placement != null || review.item.kind == BuildHierarchyKind.PIPELINE
-        observeButton.isEnabled = !running
-        observeButton.text = if (observing) "Detach" else "Observe Run"
+        renderControls(running, observing)
         fields.removeAll()
         if (review.measurements.isNotEmpty()) fields.add(JBLabel("Measurement inputs"))
         review.measurements.zip(choices).forEachIndexed { index, (binding, set) ->
@@ -168,7 +194,7 @@ private class IntellijAuthoredRunReview(
             options.addActionListener {
                 val selected = set.variants.getOrNull(options.selectedIndex)?.binding ?: return@addActionListener
                 val inputs = review.measurements.toMutableList().apply { set(index, selected) }
-                update(review.query.copy(measurements = inputs), executing = false)
+                update(review.query.copy(measurements = inputs))
             }
             fields.add(moduleField("${binding.query.itemSelector} · ${set.title}", options))
             fields.add(JBLabel("${binding.variant} · ${binding.digest.digest}"))
@@ -185,6 +211,21 @@ private class IntellijAuthoredRunReview(
         summary.text = runSummary()
         revalidate()
         repaint()
+    }
+
+    private fun renderControls(
+        running: Boolean,
+        observing: Boolean,
+    ) {
+        runButton.isEnabled = !observing && !running && review.diagnostics.isEmpty()
+        more.isVisible = actions != null
+        more.isEnabled = runButton.isEnabled
+        debugButton.isVisible = actions?.showDebug == true
+        debugButton.toolTipText = actions?.debugProblem?.invoke(review)
+        debugButton.isEnabled = runButton.isEnabled && debugButton.toolTipText == null
+        observeButton.isVisible = review.placement != null || review.item.kind == BuildHierarchyKind.PIPELINE
+        observeButton.isEnabled = !running
+        observeButton.text = if (observing) "Detach" else "Observe Run"
     }
 
     private fun runSummary(): String =
@@ -213,6 +254,7 @@ private class IntellijAuthoredRunReview(
                     )
                 }
             }
+            if (actions?.showDebug == true) actions.debugProblem(review)?.let(::add)
             if (message.isNotBlank()) add(message)
         }.joinToString("\n")
 
@@ -259,9 +301,9 @@ private class IntellijAuthoredRunReview(
 
     private fun update(
         query: BuildItemReviewQuery,
-        executing: Boolean,
+        action: AuthoredAction? = null,
     ) {
-        if (job?.isActive == true) return
+        if (job?.isActive == true || observer != null) return
         message = ""
         render(running = true)
         job =
@@ -278,21 +320,11 @@ private class IntellijAuthoredRunReview(
                             review = current
                             choices = available
                             cold = cold && current.refreshScope != null
-                            if (executing) message = "The authored inputs changed. Review the current selection."
+                            if (action != null) message = "The authored inputs changed. Review the current selection."
                         }
                     }
-                    if (executing && !changed && current.diagnostics.isEmpty()) {
-                        val scope = withContext(Dispatchers.EDT) { current.refreshScope.takeIf { cold } }
-                        val observe =
-                            withContext(Dispatchers.EDT) {
-                                observationVisible = false
-                                progress.begin(current.placement != null)
-                            }
-                        val output = run(current, scope, observe)
-                        withContext(Dispatchers.EDT) {
-                            result = output
-                            if (output != null) progress.completeOutputs(listOf(output.log))
-                        }
+                    if (!changed && current.diagnostics.isEmpty()) {
+                        performAction(action, current)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -302,6 +334,44 @@ private class IntellijAuthoredRunReview(
                     withContext(Dispatchers.EDT) { render() }
                 }
             }
+    }
+
+    private suspend fun performAction(
+        action: AuthoredAction?,
+        current: BuildItemReview,
+    ) {
+        when (action) {
+            AuthoredAction.BUILD -> {
+                actions?.build?.invoke(current)
+            }
+
+            AuthoredAction.DEBUG -> {
+                actions?.debugProblem?.invoke(current)?.let { error(it) }
+                actions?.debug?.invoke(current)
+            }
+
+            AuthoredAction.RUN -> {
+                executeRun(current)
+            }
+
+            null -> {
+                Unit
+            }
+        }
+    }
+
+    private suspend fun executeRun(current: BuildItemReview) {
+        val scope = withContext(Dispatchers.EDT) { current.refreshScope.takeIf { cold } }
+        val observe =
+            withContext(Dispatchers.EDT) {
+                observationVisible = false
+                progress.begin(current.placement != null)
+            }
+        val output = run(current, scope, observe)
+        withContext(Dispatchers.EDT) {
+            result = output
+            if (output != null) progress.completeOutputs(listOf(output.log))
+        }
     }
 }
 

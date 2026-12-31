@@ -107,7 +107,6 @@ internal class ExecutionActionChoices(
                     ),
                 )
                 add(action("source.build-run-entry", "Build and Run This Entry", choices(entries, builds, "run.plan")))
-                add(action("source.debug-entry", "Debug This Entry", choices(entries, builds, "debug.launch")))
                 add(
                     action(
                         "source.run-saved-build",
@@ -115,6 +114,10 @@ internal class ExecutionActionChoices(
                         choices(entries, builds, "receipts.list", requiresBuild = false),
                     ),
                 )
+            }
+            val debugEntries = choices.filter { (_, entry) -> entry.planEntry || entry.operationSource }
+            if (debugEntries.isNotEmpty()) {
+                add(action("source.debug-entry", "Debug This Entry", choices(debugEntries, builds, "debug.launch")))
             }
             addAll(nativeSourceActions(targets, source))
             if (operations.isNotEmpty()) {

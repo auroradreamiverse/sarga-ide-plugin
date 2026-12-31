@@ -3,7 +3,7 @@ import type { OperationProgress } from "./SargaProtocol";
 import * as vscode from "vscode";
 import { BuildHierarchyKind, type BuildItemReview } from "./BuildHierarchyProtocol";
 import type { ContextualActionCandidate, PipelineSelection } from "./ActionContextProtocol";
-import type { ProjectItemCommand } from "./ProjectItemMenu";
+import { projectItemProblem, type ProjectItemCommand } from "./ProjectItemMenu";
 import type { NativeGameEntry } from "./ProjectTreeInventory";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
 import type { TargetModel } from "./SargaProtocol";
@@ -22,7 +22,7 @@ export class VsCodeProjectItemActions {
         const workspace = this.tree.itemWorkspace(item);
         if (!workspace) return;
         const { buildItem, gameEntry, measurement } = item.selection;
-        const target = action === "build" || action === "run" ? this.tree.itemBuildTarget(item) : this.tree.itemTarget(item);
+        const target = action === "build" || action === "run" || action === "debug" ? this.tree.itemBuildTarget(item) : this.tree.itemTarget(item);
         if (action === "open") {
             if ((buildItem || item.contextValue === "sarga.storyboard") && item.command) await vscode.commands.executeCommand(item.command.command, ...item.command.arguments ?? []);
             else if (gameEntry && target) this.showGameEntry(target, gameEntry);
@@ -55,12 +55,19 @@ export class VsCodeProjectItemActions {
             await this.execution.buildItem({ target: target.ref, itemId: buildItem.id, measurements });
             return;
         }
-        if (action === "run" && buildItem) {
+        if ((action === "run" || action === "debug") && buildItem) {
             const placement = item.selection.pipelineStage;
             const measurements = item.runMeasurements ?? this.tree.buildMeasurements(buildItem, workspace);
             const runScope = placement ? { pipelineId: placement.pipeline.id, stageId: placement.stage.id } : {};
             await this.execution.runItem({ target: target.ref, itemId: buildItem.id, measurements, runScope },
-                (review, observe) => this.launchAuthored(review, observe), this.tree.runStageContexts(item));
+                (review, observe) => this.launchAuthored(review, observe), this.tree.runStageContexts(item), {
+                    build: review => this.execution.buildItem({
+                        target: review.query.target, itemId: review.item.id, measurements: review.measurements,
+                    }),
+                    debugProblem: review => projectItemProblem(item, "debug", target, review.measurements),
+                    debug: review => this.debugAuthored(review),
+                    showDebug: action === "debug",
+                });
             return;
         }
         const binding = measurement?.binding;
@@ -97,10 +104,20 @@ export class VsCodeProjectItemActions {
             return;
         }
         const source = await this.tree.itemSource(item, false);
-        const resource = source.uri;
-        const actionId = action === "artefacts" ? "results.source" : "source.debug-entry";
-        await this.contextual.openSelection({ workspace, subject: { resource } }, actionId,
-            action === "artefacts" ? undefined : candidate => candidate.sourceEntry?.selector === buildItem.selector);
+        if (action === "artefacts") {
+            await this.contextual.openSelection({ workspace, subject: { resource: source.uri } }, "results.source");
+        }
+    }
+
+    private async debugAuthored(review: BuildItemReview): Promise<void> {
+        const { item, source, query: { target } } = review;
+        if (!source.contentDigest) throw new Error("Sarga did not verify the authored source revision.");
+        await this.contextual.openSelection({ workspace: target.workspace, subject: { resource: source.uri } },
+            "source.debug-entry", candidate => candidate.sourceEntry?.selector === item.selector &&
+                candidate.sourceEntry.declaration.uri === source.uri &&
+                candidate.sourceEntry.declaration.contentDigest === source.contentDigest &&
+                candidate.target?.graphFingerprint === target.graphFingerprint &&
+                candidate.target.target === target.target && candidate.target.module === target.module);
     }
 
     private async launchAuthored(review: BuildItemReview, observe: (event: OperationProgress<PipelineRun>) => void): Promise<void> {

@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -28,16 +29,27 @@ internal class IntellijGameRunLaunch(
     private val builds get() = IntellijBuildChoices(requests)
     private val selection get() = IntellijRunSelection(requests)
 
-    suspend fun open(configured: String?) {
+    suspend fun open(
+        configured: String?,
+        debug: (suspend (BuildRunRequest) -> Unit)? = null,
+    ) {
         val saved = candidate.evidence?.ref
         if (saved != null) reopen(saved)
         val inputs = selection.launchInputs(saved, candidate.role, candidate.buildAction, candidate.entryId) ?: return
-        val review = IntellijGameRunSelection("${target.module} · ${target.target}", inputs, saved, configured)
-        openGameRunView(project, review, GameActions(review))
+        val review =
+            IntellijGameRunSelection(
+                "${target.module} · ${target.target}",
+                inputs,
+                saved,
+                configured,
+                debug != null,
+            )
+        openGameRunView(project, review, GameActions(review, debug))
     }
 
     private inner class GameActions(
         private val subject: IntellijGameRunSelection,
+        private val debug: (suspend (BuildRunRequest) -> Unit)?,
     ) : IntellijGameRunActions {
         override suspend fun destinations(): List<RunDestination> =
             requests.read {
@@ -70,7 +82,12 @@ internal class IntellijGameRunLaunch(
                 val prepared = IntellijPreparedEntry(target, checkNotNull(build), destination, subject.inputs)
                 selection.reviewEntry(prepared, arguments)?.let {
                     validate()
-                    execute("Run Game", it, observe, SargaWorkflowServer::buildAndRun)
+                    if (debug == null) {
+                        execute("Run Game", it, observe, SargaWorkflowServer::buildAndRun)
+                    } else {
+                        debug.invoke(it)
+                        null
+                    }
                 }
             } else {
                 reopen(ref)

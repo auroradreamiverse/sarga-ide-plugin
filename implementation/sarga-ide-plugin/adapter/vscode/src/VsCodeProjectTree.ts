@@ -125,11 +125,16 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                 const node = token && this.runStage(token);
                 if (!node) return undefined;
                 node.runMeasurements = review.measurements.filter(binding => binding.query.itemSelector === node.selection.buildItem?.selector);
-                const actions = this.itemActions(node).filter(action =>
-                    ["build", "run", "debug"].includes(action) && !this.itemActionProblem(node, action));
+                const actions = this.itemActions(node).filter(action => ["build", "run", "debug"].includes(action));
                 if (!actions.length) return undefined;
+                const unavailable = actions.flatMap(action => {
+                    const reason = this.itemActionProblem(node, action);
+                    return reason ? [[`sargaBlocked.${action}`, true]] : [];
+                });
                 return { sargaRunStage: token, preventDefaultContextMenuItems: true,
-                    ...Object.fromEntries(actions.map(action => [`sargaItem.${action}`, true])) };
+                    sargaDebugReason: this.itemActionProblem(node, "debug"),
+                    ...Object.fromEntries(actions.map(action => [`sargaItem.${action}`, true])),
+                    ...Object.fromEntries(unavailable) };
             },
             dispose: () => { for (const id of tokens.values()) this.runStages.delete(id); },
         };

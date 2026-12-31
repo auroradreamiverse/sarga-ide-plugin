@@ -44,6 +44,19 @@ internal class IntellijGameRunViewTest : IntellijSdkPlatformTestCase() {
         assertEquals(1, choices.submitted.get())
     }
 
+    fun testDebugGameReviewUsesTheSameExactEntryRoleAndDesktopBuild() {
+        val choices = GameActions()
+        val view = open(choices, null, debug = true)
+        val button = UIUtil.findComponentsOfType(view, JButton::class.java).single { it.text == "Debug Game" }
+        val fields = UIUtil.findComponentsOfType(view, JBLabel::class.java).map { it.text }
+        assertTrue(fields.containsAll(listOf("Entry · :beacon-play", "Role · client")))
+        assertTrue(destinationPicker(view).selectedItem.toString().contains("desktop-packaged"))
+        assertTrue(button.isEnabled)
+        assertEquals(0, choices.submitted.get())
+        button.doClick()
+        waitFor { choices.submitted.get() == 1 }
+    }
+
     fun testExplainsUnavailablePreferenceAndAllowsACompatibleReplacement() {
         val choices = GameActions()
         val view = open(choices, "retired-profile")
@@ -133,6 +146,7 @@ internal class IntellijGameRunViewTest : IntellijSdkPlatformTestCase() {
     private fun open(
         choices: GameActions,
         configured: String?,
+        debug: Boolean = false,
     ): JComponent {
         interact {
             openGameRunView(
@@ -142,6 +156,7 @@ internal class IntellijGameRunViewTest : IntellijSdkPlatformTestCase() {
                     IntellijRunSelection.LaunchInputs("client", ":beacon-play"),
                     null,
                     configured,
+                    debug,
                 ),
                 choices,
             )

@@ -108,6 +108,37 @@ test("exposes Run through scoped project actions after removing the legacy launc
 });
 
 test("pins destination-bound native builds and launches the exact primary receipt", () => verifyDestinationBuild(context, root, local));
+test("keeps unavailable Debug beside the reviewed Band Run and prevents launch", async () => {
+    const { showAuthoredRunReview } = require("../src/VsCodeAuthoredRunView") as typeof import("../src/VsCodeAuthoredRunView");
+    const { BuildHierarchyKind } = require("../src/BuildHierarchyProtocol") as typeof import("../src/BuildHierarchyProtocol");
+    type Review = import("../src/BuildHierarchyProtocol").BuildItemReview;
+    const owner = target("band");
+    const query = { target: owner, itemId: "band", measurements: [], runScope: {} };
+    const source = { uri: root.toString() + "Band.sarga", revision: 1, range: { start: 0, end: 4 }, contentDigest: "b".repeat(64) };
+    const review: Review = { query, item: { id: "band", selector: ":band", kind: BuildHierarchyKind.Component,
+        outputs: [], uses: [], usedBy: [] }, source, measurements: [], fingerprint: "exact-band", diagnostics: [], publicRun: true };
+    const views = new ReadOnlyViews();
+    try {
+        await showAuthoredRunReview(views, query, async selected => {
+            assert.deepEqual(selected, query);
+            return review;
+        }, async () => { throw new Error("No measurements queried."); }, async () => { throw new Error("Run must be reviewed."); },
+        undefined, undefined, undefined, {
+            showDebug: true,
+            build: async () => { throw new Error("No build requested."); },
+            debug: async () => { throw new Error("This provider cannot debug the Band component."); },
+            debugProblem: () => "The Blender provider does not offer interactive stepping for Band.",
+        });
+        const panel = webviewTabs().find(view => view.label === "Sarga Run");
+        assert.ok(panel);
+        assert.equal(panel.evaluate('document.querySelector("[data-action=debug]").disabled'), true);
+        assert.match(String(panel.evaluate('document.querySelector("[role=status]").textContent')), /Blender provider/u);
+        assert.match(String(panel.evaluate('document.querySelector("article").textContent')), /Band\.sarga/u);
+    } finally {
+        views.dispose();
+    }
+});
+
 test("projects exact shared Run stages and clears a removed stage selection", async () => {
     const { VsCodeRunProgress } = require("../src/VsCodeRunProgress") as typeof import("../src/VsCodeRunProgress");
     const panel = new VsCodeRunProgress(undefined, "Run");

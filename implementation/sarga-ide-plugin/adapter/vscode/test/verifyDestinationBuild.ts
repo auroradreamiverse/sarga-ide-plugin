@@ -162,6 +162,16 @@ export async function verifyDestinationBuild(context: vscode.ExtensionContext, r
         await until(() => unavailable.evaluate('!document.querySelector("button[data-action=run]").disabled')
             ? true : undefined, "eligible replacement destination");
         await context.workspaceState.update(runDestinationKey(target), undefined);
+        const debugGame = execution.contextualHandlers().find(([id]) => id === "game.debug")?.[1];
+        assert.ok(debugGame);
+        await debugGame({ ...invocation, action: { ...invocation.action, id: "game.debug", label: "Debug Game" } });
+        const debugView = webviewTabs().find(panel => panel.label === "Sarga Run" &&
+            panel.evaluate('document.querySelector("h1").textContent') === "Debug Game");
+        assert.ok(debugView);
+        assert.match(String(debugView.evaluate('document.querySelector("select[data-choice=destination] option:checked").textContent')),
+            /desktop-packaged/u);
+        assert.match(String(debugView.evaluate('document.body.textContent')), /Entry · :course-play[\s\S]*Role · client[\s\S]*Engine · unreal/u);
+        assert.equal(builds, 1, "Opening Debug must wait for review before building.");
         usingSavedBuild = true;
         const savedAction = execution.contextualHandlers().find(([id]) => id === "run.saved-build")?.[1];
         assert.ok(savedAction);

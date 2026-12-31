@@ -24,6 +24,13 @@ export interface AuthoredStageMenu {
     readonly dispose: () => void;
 }
 
+export interface AuthoredRunActions {
+    readonly build: (review: BuildItemReview) => Promise<void>;
+    readonly debug: (review: BuildItemReview) => Promise<void>;
+    readonly debugProblem: (review: BuildItemReview) => string | undefined;
+    readonly showDebug?: boolean;
+}
+
 export type RunObserver = (
     review: BuildItemReview, previous: SharedRunGraph | undefined, receive: (snapshot: SharedRunGraph) => void,
     token: vscode.CancellationToken,
@@ -34,11 +41,12 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
     measurements: (binding: BuildItemReview["measurements"][number]) => Promise<BuildMeasurementSet>,
     run: (review: BuildItemReview, scope: string | undefined, observe: AuthoredRunUpdates) => Promise<AuthoredRunOutcome | void>,
     resultActions?: BuildResultActions,
-    stageMenu?: AuthoredStageMenu, observeRun?: RunObserver): Promise<void> {
+    stageMenu?: AuthoredStageMenu, observeRun?: RunObserver, actions?: AuthoredRunActions): Promise<void> {
     let review = await load(query);
     let choices = await Promise.all(review.measurements.map(measurements));
     let message = "";
     let cold = false;
+    let showOptions = actions?.showDebug ?? false;
     let result: AuthoredRunOutcome | void;
     const progress = new VsCodeRunProgress(resultActions, "Run", stage => stageMenu?.context(stage, review));
     let busy = false;
@@ -94,13 +102,25 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
     }
 
     async function select(event: string): Promise<void> {
+        if (event === "run-options") {
+            showOptions = !showOptions;
+            update();
+            return;
+        }
         if (event === "cache:warm" || (event === "cache:cold" && review.refreshScope)) {
             cold = event === "cache:cold";
             update();
             return;
         }
         const measurement = /^input:(\d+):(\d+)$/u.exec(event);
-        if (!measurement && event !== "run") return;
+        const invoke = event === "debug" ? actions?.debug : event === "build" ? actions?.build : undefined;
+        if (!measurement && event !== "run" && !invoke) return;
+        const problem = event === "debug" ? actions?.debugProblem(review) : undefined;
+        if (problem) {
+            message = problem;
+            update();
+            return;
+        }
         busy = true;
         message = "";
         update();
@@ -119,6 +139,8 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
                     review = current;
                     cold = cold && !!review.refreshScope;
                     message = "The authored inputs changed. Review the current selection.";
+                } else if (!closed && invoke) {
+                    await invoke(current);
                 } else if (!closed) {
                     observationVisible = false;
                     progress.reset();
@@ -157,7 +179,15 @@ export async function showAuthoredRunReview(views: ReadOnlyViews, query: BuildIt
         const cacheDetail = cold ? cacheSummary(review.refreshScope) : review.refreshScope
             ? cacheSummary() : "This SDK route supports Warm execution.";
         const results = result && [cacheSummary(result.refreshScope), ...result.outputPaths];
-        const problems = [...review.diagnostics.map(item => item.message), message].filter(Boolean);
+        const debugProblem = actions?.debugProblem(review);
+        const problems = [...review.diagnostics.map(item => item.message), message, showOptions && debugProblem].filter((line): line is string => typeof line === "string" && line.length > 0);
+        const disabled = busy || !!observer || !!review.diagnostics.length;
+        const more = actions ? `<button data-action="run-options" aria-label="Run actions" aria-expanded="${showOptions}">▾</button>
+${showOptions ? `<div aria-label="Run actions">
+<button data-action="build"${disabled ? " disabled" : ""}>Build</button>
+<button data-action="run"${disabled ? " disabled" : ""}>Run</button>
+<button data-action="debug" title="${escapeHtml(debugProblem ?? "Debug the reviewed selection")}"${disabled || debugProblem ? " disabled" : ""}>Debug</button>
+</div>` : ""}` : "";
         return `<style>
 header{display:flex;align-items:center;justify-content:space-between}
 article{overflow-wrap:anywhere;padding-block:1rem}
@@ -167,7 +197,7 @@ border:1px solid var(--vscode-dropdown-border)}button:disabled{opacity:.55}[role
 </style><header><div><small>${escapeHtml(buildItemLabels[review.item.kind] + " · " + identity)}</small><h1>Run</h1></div>
 <div>${canObserve() ? observer ? '<button data-action="detach-run">Detach</button>'
     : '<button data-action="observe-run">Observe Run</button>' : ""}
-<button data-action="run"${busy || observer || review.diagnostics.length ? " disabled" : ""}>Run</button></div></header>
+<button data-action="run"${disabled ? " disabled" : ""}>Run</button>${more}</div></header>
 <label>Cache<select data-cache${busy || !review.refreshScope ? " disabled" : ""}>
 <option value="warm"${cold ? "" : " selected"}>${warmCache}</option>
 <option value="cold"${cold ? " selected" : ""}${review.refreshScope ? "" : " disabled"}>Cold · Refresh</option>

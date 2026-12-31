@@ -129,7 +129,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
         check(!choice.requiresGradlePreparation) { "Prepare the selected Sarga target before continuing." }
         choice.diagnostic?.let { error(it.description()) }
         val savedGame = action == IntellijExecutionAction.RUN_SAVED_BUILD && choice.evidence?.ref != null
-        if (action == IntellijExecutionAction.RUN_GAME || savedGame) {
+        if (action in setOf(IntellijExecutionAction.RUN_GAME, IntellijExecutionAction.DEBUG_GAME) || savedGame) {
             val target = checkNotNull(choice.target) { "Select the target that owns this Sarga action." }
             val validate = suspend { requireCurrentSource(action, scope, choice, anchor) }
             val destinationId = choice.destination?.id ?: configuredDestination(target)
@@ -137,7 +137,16 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 IntellijGameRunLaunch(project, target, choice, execution, validate, ::stop) { session ->
                     recordSession(null, session)
                 }
-            view.open(destinationId.takeUnless(String::isBlank))
+            val debug: (suspend (BuildRunRequest) -> Unit)? =
+                if (action == IntellijExecutionAction.DEBUG_GAME) {
+                    { request ->
+                        val mode = requests.choose("Sarga Debugger Startup", DebugStartup.entries, DebugStartup::label)
+                        if (mode != null) debugEntry(request, mode, validate)
+                    }
+                } else {
+                    null
+                }
+            view.open(destinationId.takeUnless(String::isBlank), debug)
             return
         }
         when (action.kind) {

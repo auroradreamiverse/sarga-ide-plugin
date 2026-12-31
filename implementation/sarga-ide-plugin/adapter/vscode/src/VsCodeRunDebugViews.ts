@@ -5,7 +5,7 @@ import * as vscode from "vscode";
 import type { ActionContextResult, ContextualActionCandidate, SourceSpan } from "./ActionContextProtocol";
 import type { ContextualActionHandler, ContextualActionInvocation } from "./VsCodeContextualActions";
 import type { BuildMeasurementSet } from "./BuildMeasurementProtocol";
-import { showAuthoredRunReview, type AuthoredRunOutcome, type AuthoredStageMenu } from "./VsCodeAuthoredRunView";
+import { showAuthoredRunReview, type AuthoredRunOutcome, type AuthoredStageMenu, type AuthoredRunActions } from "./VsCodeAuthoredRunView";
 import { buildItemLabels, type BuildItemReview, type BuildItemReviewQuery } from "./BuildHierarchyProtocol";
 import { readSavedArtefacts } from "./SavedArtefacts";
 import type { ArtefactView } from "./CreativeProtocol";
@@ -117,7 +117,7 @@ export class VsCodeRunDebugViews {
             ["game.run", this.contextual((choice, invocation) => this.gameRun(choice, invocation))],
             ["source.build-run-entry", buildAndRun],
             ["source.run-declared-operation", buildAndRun],
-            ["game.debug", debug], ["source.debug-entry", debug],
+            ["game.debug", this.contextual((choice, invocation) => this.gameRun(choice, invocation, true))], ["source.debug-entry", debug],
             ["run.saved-build", this.contextual((choice, invocation) => this.savedGameRun(choice, invocation))],
             ["source.run-saved-build", saved], ["source.run-entry", saved],
             ["run.inspect", this.contextual(choice => this.inspection.showContext(this.runFrom(choice), choice.workflow?.runtime))],
@@ -188,13 +188,13 @@ export class VsCodeRunDebugViews {
         this.onRunsChanged(target);
     }
 
-    private async gameRun(choice: ContextualActionCandidate, invocation: ContextualActionInvocation): Promise<void> {
+    private async gameRun(choice: ContextualActionCandidate, invocation: ContextualActionInvocation, debug = false): Promise<void> {
         const target = choice.target;
         if (!target) throw new Error("Select the target that owns this Sarga game.");
         const inputs = await this.launchInputs(undefined, choice.buildAction, choice);
         if (!inputs) return;
         return showGameRunView(this.views, {
-            label: `${target.module} · ${target.target}`, inputs, configured: this.configuredDestination(target, choice),
+            label: `${target.module} · ${target.target}`, inputs, configured: this.configuredDestination(target, choice), debug,
             destinations: () => this.requests.read("sarga/run/destinationOptions", {
                 target, role: inputs.role, entry: inputs.entry, build: undefined,
             }),
@@ -205,7 +205,7 @@ export class VsCodeRunDebugViews {
                 }),
             start: (destination, action, args, observe) => {
                 if (!action) throw new Error("Review a destination-bound build for this entry.");
-                return this.launchEntry({ invocation, target, inputs, destination, action }, false, args, undefined, observe);
+                return this.launchEntry({ invocation, target, inputs, destination, action }, debug, args, undefined, observe);
             },
             ...this.gameRunControls(),
         }, this.buildResults);
@@ -390,7 +390,7 @@ export class VsCodeRunDebugViews {
 
     async runItem(query: BuildItemReviewQuery,
         invoke: (review: BuildItemReview, observe: (event: OperationProgress<PipelineRun>) => void) => Promise<void>,
-        menu?: AuthoredStageMenu): Promise<void> {
+        menu?: AuthoredStageMenu, actions?: AuthoredRunActions): Promise<void> {
         try {
             await showAuthoredRunReview(this.views, query,
             selected => this.requests.read<BuildItemReview>("sarga/run/reviewItem", selected),
@@ -398,7 +398,7 @@ export class VsCodeRunDebugViews {
             (review, scope, observe) => review.publicRun
                 ? this.startAuthoredRun(review, scope, observe.authored) : invoke(review, observe.pipeline),
             this.buildResults, menu,
-            (review, previous, receive, token) => this.observePipelineRun(review, previous, receive, token));
+            (review, previous, receive, token) => this.observePipelineRun(review, previous, receive, token), actions);
         } catch (failure) {
             menu?.dispose();
             throw failure;

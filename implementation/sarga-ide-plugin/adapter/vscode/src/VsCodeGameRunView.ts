@@ -10,6 +10,7 @@ type RunOptions = {
     readonly inputs: LaunchInputs;
     readonly variant?: string;
     readonly saved?: ArtefactRef;
+    readonly debug?: boolean;
     readonly configured?: string;
     readonly destinations: () => Promise<readonly RunDestination[]>;
     readonly builds: (destination: RunDestination) => Promise<readonly BuildAction[]>;
@@ -175,13 +176,14 @@ export async function showGameRunView(views: ReadOnlyViews, options: RunOptions,
     function render(): string {
         const details = [options.inputs.entry && `Entry · ${options.inputs.entry}`, `Role · ${options.inputs.role}`,
             (action?.variant ?? options.variant) && `Variant · ${action?.variant ?? options.variant}`,
-            options.saved && `Receipt · ${options.saved.receiptId ?? options.saved.identity}`].filter(isString);
+            options.saved && `Receipt · ${options.saved.receiptId ?? options.saved.identity}`,
+            action?.native && `Engine · ${action.native.engine} · ${action.native.engineBaseline} · ${action.native.toolchainRevision}`].filter(isString);
         const groups = [...new Set(offered.map(item => item.kind))];
         const choices = groups.map(kind => `<optgroup label="${escapeHtml(kind)}">${offered.map((item, index) =>
             item.kind === kind ? option(index, destination === item, `${item.id} · ${item.platform} · ${item.architecture}`) : "").join("")}</optgroup>`);
         const diagnostics = [message, ...destination?.prerequisites.map(item => item.message) ?? [],
             ...action?.prerequisites.map(item => item.message) ?? []].filter(Boolean);
-        const label = options.saved ? "Run Saved Build" : "Run Game";
+        const label = options.debug ? "Debug Game" : options.saved ? "Run Saved Build" : "Run Game";
         return `<style>
 label{display:block;margin:.75rem 0}label select,label textarea{display:block;min-width:16rem;margin-top:.35rem;color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background);border:1px solid var(--vscode-dropdown-border);font:inherit;padding:.45rem}
 header{display:flex;align-items:center;justify-content:space-between}dl{display:grid;grid-template-columns:max-content 1fr;gap:.45rem .8rem}dd{margin:0;overflow-wrap:anywhere}

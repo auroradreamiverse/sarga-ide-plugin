@@ -186,9 +186,11 @@ export class VsCodeRunProgress {
             const name = this.graph?.nodes.find(node => node.id === stage.id)?.label ?? stage.id.split("/").at(-1) ?? stage.id;
             const dependencies = this.graph?.dependencies[stage.id] ?? [];
             const chain = dependencies.length ? `<small class="run-dependencies">← ${escapeHtml(dependencies.join(", "))}</small>` : "";
-            const title = [stage.id, details, stage.elapsed, dependencies.length && `Depends on ${dependencies.join(", ")}`].filter(Boolean).join(" · ");
             const placement = this.graph ? ` style="grid-column:${levels.get(stage.id) ?? 1}"` : "";
             const context = this.observingShared ? undefined : this.stageContext?.(stage.id);
+            const debugReason = context && "sargaDebugReason" in context ? context.sargaDebugReason : undefined;
+            const title = [stage.id, details, stage.elapsed, dependencies.length && `Depends on ${dependencies.join(", ")}`,
+                typeof debugReason === "string" && debugReason].filter(Boolean).join(" · ");
             const menu = context ? ` data-vscode-context="${escapeHtml(JSON.stringify(context))}"` : "";
             return `<button${menu} data-action="step:${index}" aria-pressed="${stage === chosen}" class="run-node${marker}"${placement}
 title="${escapeHtml(title)}"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(details)}</small>${chain}</button>`;

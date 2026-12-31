@@ -118,10 +118,10 @@ private object SidebarEligibility {
         target: TargetModel?,
         action: SidebarAction,
     ): String? {
-        val bindings = node.runMeasurements ?: listOfNotNull(node.measurement?.binding)
-        val override = bindings.any { !isDeclaredMeasurement(it) }
-        if (override && action == SidebarAction.DEBUG) {
-            return "This Sarga action does not admit a measurement override."
+        if (action == SidebarAction.DEBUG ||
+            action == SidebarAction.DEBUG_GAME
+        ) {
+            return debugProblem(node, target, action)
         }
         val authoredBuild = action == SidebarAction.BUILD && node.hierarchy != null
         val fallback = action in setOf(SidebarAction.BUILD, SidebarAction.TESTS) && target?.exposes("gradle") == true
@@ -131,6 +131,42 @@ private object SidebarEligibility {
                 ?.unavailable
                 ?.get(it)
                 ?.message
+        }
+    }
+
+    fun debugProblem(
+        node: IntellijInventoryNode,
+        target: TargetModel?,
+        action: SidebarAction,
+        reviewed: List<BuildMeasurementBinding>? = null,
+    ): String? {
+        val branch = node.hierarchy
+        val bindings = reviewed ?: node.runMeasurements ?: listOfNotNull(node.measurement?.binding)
+        return when {
+            branch?.placement != null -> {
+                "The installed Sarga SDK exposes no debugger launch for this pipeline step."
+            }
+
+            branch?.item?.kind == BuildHierarchyKind.PIPELINE -> {
+                "The installed Sarga SDK exposes no debugger launch for this pipeline."
+            }
+
+            action == SidebarAction.DEBUG && bindings.any { !isDeclaredMeasurement(it) } -> {
+                "This Sarga action does not admit a measurement override."
+            }
+
+            target?.capabilities?.available?.contains("debug.launch") == true -> {
+                null
+            }
+
+            else -> {
+                target
+                    ?.capabilities
+                    ?.unavailable
+                    ?.get("debug.launch")
+                    ?.message
+                    ?: "Sarga does not advertise an interactive debugger for this target."
+            }
         }
     }
 
@@ -173,7 +209,10 @@ private object SidebarEligibility {
             SidebarAction.SOURCE.takeIf { owner },
             SidebarAction.BUILD.takeIf { owner },
             SidebarAction.RUN_GAME.takeIf { launchable && target.exposes("run.plan") },
-            SidebarAction.DEBUG_GAME.takeIf { launchable && target.exposes("debug.launch") },
+            SidebarAction.DEBUG_GAME.takeIf {
+                launchable &&
+                    (target.exposes("run.plan") || target.exposes("debug.launch"))
+            },
             SidebarAction.ARTEFACTS.takeIf { target.exposes("receipts.list") },
             SidebarAction.TESTS.takeIf { owner && target.exposes("tests.discover") },
         )
@@ -188,12 +227,13 @@ private object SidebarEligibility {
         val scopedPipeline = pipeline && itemBuildTarget(node, target) != null
         val source = node.measurement != null || item?.source != null || item?.sourceType != null
         val build = itemBuildTarget(node, target) != null
+        val run = scopedPipeline || target.exposes("run.plan")
         return listOfNotNull(
             SidebarAction.OPEN,
             SidebarAction.SOURCE.takeIf { source },
             SidebarAction.BUILD.takeIf { build },
-            SidebarAction.RUN.takeIf { scopedPipeline || target.exposes("run.plan") },
-            SidebarAction.DEBUG.takeIf { !pipeline && target.exposes("debug.launch") },
+            SidebarAction.RUN.takeIf { run },
+            SidebarAction.DEBUG.takeIf { run || target.exposes("debug.launch") },
             SidebarAction.ARTEFACTS.takeIf { scopedPipeline || target.exposes("receipts.list") },
         )
     }
@@ -234,7 +274,7 @@ private class IntellijSidebarActions(
         val owner = itemTarget(node)
         val target =
             if (action in
-                setOf(SidebarAction.BUILD, SidebarAction.RUN)
+                setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG)
             ) {
                 itemBuildTarget(node, owner)
             } else {
@@ -425,40 +465,56 @@ private class IntellijSidebarActions(
                 node.runMeasurements
                     ?: hierarchy.item.measurementInputs.mapNotNull { hierarchy.measurement(workspace, it).binding }
             IntellijBuildItemFlow(project).open(BuildItemReviewQuery(target.ref, hierarchy.item.id, bindings))
-        } else if (action == SidebarAction.RUN && buildItem != null) {
+        } else if (action in setOf(SidebarAction.RUN, SidebarAction.DEBUG) && buildItem != null) {
             val hierarchy = checkNotNull(node.hierarchy)
-            val bindings = buildItem.measurementInputs.mapNotNull { hierarchy.measurement(workspace, it).binding }
+            val bindings =
+                node.runMeasurements
+                    ?: buildItem.measurementInputs.mapNotNull { hierarchy.measurement(workspace, it).binding }
             val scope = if (stage == null) RunItemScope() else RunItemScope(stage.pipeline.id, stage.stage.id)
             val query = BuildItemReviewQuery(target.ref, buildItem.id, bindings, scope)
-            openAuthoredRunReview(project, query, stageMenu = {
-                id,
-                review,
-                ->
-                stageMenu(node, id, review)
-            }) { review, observe ->
+            openAuthoredRunReview(
+                project,
+                query,
+                stageMenu = { id, review -> stageMenu(node, id, review) },
+                actions =
+                    IntellijAuthoredRunActions(
+                        build = { review ->
+                            IntellijBuildItemFlow(
+                                project,
+                            ).open(BuildItemReviewQuery(review.query.target, review.item.id, review.measurements))
+                        },
+                        debug = { review -> debugAuthored(node, review) },
+                        debugProblem = { review ->
+                            SidebarEligibility.debugProblem(node, target, SidebarAction.DEBUG, review.measurements)
+                        },
+                        showDebug = action == SidebarAction.DEBUG,
+                    ),
+            ) { review, observe ->
                 launchAuthored(node, review, observe)
             }
         } else if (buildItem?.kind == BuildHierarchyKind.PIPELINE) {
             pipeline(node, target, buildItem.selector, action)
-        } else {
-            val subject = IntellijActionSubject(resource = source(node, target, includeMeasurement = false).uri)
+        } else if (action == SidebarAction.ARTEFACTS) {
+            val authored = source(node, target, includeMeasurement = false)
+            val subject = IntellijActionSubject(resource = authored.uri)
             val anchor = IntellijActionAnchor(null, node, workspace, sidebarSubject = subject)
-            when (action) {
-                SidebarAction.ARTEFACTS -> {
-                    menu.invoke(anchor, "results.source")
-                }
+            menu.invoke(anchor, "results.source")
+        }
+    }
 
-                SidebarAction.DEBUG -> {
-                    menu.invoke(anchor, "source.debug-entry") {
-                        it.sourceEntry?.selector ==
-                            buildItem?.selector
-                    }
-                }
-
-                else -> {
-                    return
-                }
-            }
+    private suspend fun debugAuthored(
+        node: IntellijInventoryNode,
+        review: BuildItemReview,
+    ) {
+        val authored = review.source
+        val target = review.query.target
+        check(!authored.contentDigest.isNullOrBlank()) { "Sarga did not verify the authored source revision." }
+        val subject = IntellijActionSubject(resource = authored.uri)
+        val anchor = IntellijActionAnchor(null, node, target.workspace, sidebarSubject = subject)
+        project.service<IntellijMenuContext>().invoke(anchor, "source.debug-entry") { candidate ->
+            val entry = candidate.sourceEntry
+            candidate.target == target && entry != null && entry.selector == review.item.selector &&
+                entry.declaration.uri == authored.uri && entry.declaration.contentDigest == authored.contentDigest
         }
     }
 
@@ -473,14 +529,16 @@ private class IntellijSidebarActions(
         val target = itemTarget(node)
         val offered =
             SidebarEligibility.actionsFor(node, target).filter {
-                it in setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG) &&
-                    SidebarEligibility.problem(node, target, it) == null
+                it in setOf(SidebarAction.BUILD, SidebarAction.RUN, SidebarAction.DEBUG)
             }
         return offered.takeIf { it.isNotEmpty() }?.let { permitted ->
             JPopupMenu().apply {
                 for (action in permitted) {
                     add(
                         JMenuItem(action.title, action.icon).apply {
+                            val problem = SidebarEligibility.problem(node, target, action)
+                            toolTipText = problem
+                            isEnabled = problem == null
                             addActionListener {
                                 requests.action { perform(node, action) }
                             }

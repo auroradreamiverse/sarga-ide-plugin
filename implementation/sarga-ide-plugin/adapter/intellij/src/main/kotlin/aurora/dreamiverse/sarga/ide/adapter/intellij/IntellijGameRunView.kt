@@ -32,6 +32,7 @@ internal data class IntellijGameRunSelection(
     val inputs: IntellijRunSelection.LaunchInputs,
     val saved: ArtefactRef?,
     val configured: String?,
+    val debug: Boolean = false,
 )
 
 internal interface IntellijGameRunActions {
@@ -112,7 +113,14 @@ private class IntellijGameRunView(
     private var job: Job? = null
     private var running = false
     private var message = destinationProblem(selection.configured, destination, destinations)
-    private val runButton = JButton(if (selection.saved == null) "Run Game" else "Run Saved Build")
+    private val runButton =
+        JButton(
+            when {
+                selection.debug -> "Debug Game"
+                selection.saved != null -> "Run Saved Build"
+                else -> "Run Game"
+            },
+        )
     private val header = JPanel(FlowLayout(FlowLayout.LEADING))
     private val fields = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
     private val arguments = JBTextArea(3, 36)
@@ -285,6 +293,11 @@ private class IntellijGameRunView(
         fields.removeAll()
         selection.inputs.entry?.let { fields.add(JBLabel("Entry · $it")) }
         fields.add(JBLabel("Role · ${selection.inputs.role}"))
+        build?.native?.let {
+            fields.add(
+                JBLabel("Engine · ${it.engine} · ${it.engineBaseline} · ${it.toolchainRevision}"),
+            )
+        }
         selection.saved?.let {
             fields.add(JBLabel("Receipt · ${it.receiptId ?: it.identity}"))
             it.launch?.variant?.let { variant -> fields.add(JBLabel("Variant · $variant")) }
