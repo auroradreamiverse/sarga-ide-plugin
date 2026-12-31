@@ -188,6 +188,77 @@ test("reads the bundled project types without opening any SDK workspace", async 
     }
 });
 
+test("opens New Module on the selected project and preserves its declared parent and syntax", async () => {
+    const chosen = join(sandbox, "Beacon Java Game");
+    const parent = join(chosen, "worlds", "course");
+    await mkdir(parent, { recursive: true });
+    const declaration = JSON.stringify({
+        schemaVersion: 1, dialect: "java",
+        projects: [{ projectPath: ":", directory: "" }, { projectPath: ":worlds:course", directory: "worlds/course" }],
+        targets: [],
+    });
+    await writeFile(join(chosen, "sarga.project.json"), declaration);
+    await writeFile(join(chosen, "gradle.properties"), "sarga.dialect=java\n");
+    await writeFile(join(chosen, "sarga.ide.yaml"), "schemaVersion: 1\nprojectType: game\nlayout: game\nlayoutRevision: 1\n");
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    const folder = URI.file(sandbox);
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as Parameters<typeof plugin.activate>[0];
+    editor.resetEditor(folder);
+    useLanguageConnection(connection);
+    const registered = { uri: uri(sandbox), name: "Module fixture" };
+    try {
+        await plugin.activate(context);
+        const sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [registered], removed: [] } });
+        await open(kotlin);
+        await open(chosen);
+        await until(() => sidebar.evaluate(`Array.from(document.querySelector("#projects").options)
+            .some(option => option.value === ${JSON.stringify(uri(chosen))})`) ? true : undefined, "game project choice");
+        sidebar.evaluate(`(() => {
+            const picker = document.querySelector("#projects");
+            picker.value = ${JSON.stringify(uri(chosen))};
+            picker.dispatchEvent(new Event("change", { bubbles: true }));
+        })()`);
+        await until(() => sidebar.evaluate(`!document.querySelector("#new-module").disabled &&
+            document.querySelector("#projects").value === ${JSON.stringify(uri(chosen))}`) ? true : undefined, "game module action");
+        sidebar.evaluate(`document.querySelector("#new-module").click()`);
+        const form = await until(() => webviewTabs().find(panel => panel.label === "New Sarga Module"), "module form");
+        assert.equal(form.evaluate(`document.querySelector("#project-label").textContent`), "Beacon Java Game · Java");
+        assert.equal(form.evaluate(`document.querySelector("#module-dialect").textContent`), "Java · inherited from project");
+        assert.equal(form.evaluate(`Array.from(document.querySelector("#module-parent").options, option => option.value).join(",")`),
+            ":,:worlds:course");
+        assert.equal(form.evaluate(`Array.from(document.querySelector("#module-layout").options)
+            .some(option => option.value === "content-assembly")`), true);
+        form.evaluate(`(() => {
+            const input = document.querySelector("#module-name");
+            const picker = document.querySelector("#module-parent");
+            input.value = "gameplay";
+            input.dispatchEvent(new Event("input"));
+            picker.value = ":worlds:course";
+            picker.dispatchEvent(new Event("change"));
+        })()`);
+        assert.equal(form.evaluate(`document.querySelector("#module-destination").value`), "worlds/course/gameplay");
+        form.evaluate(`document.querySelector("#cancel").click()`);
+        await until(() => !webviewTabs().some(panel => panel.label === "New Sarga Module") ? true : undefined, "module form closes");
+        assert.equal(await readFile(join(chosen, "sarga.project.json"), "utf8"), declaration);
+        await assert.rejects(access(join(parent, "gameplay")), { code: "ENOENT" });
+    } finally {
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(folder);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [], removed: [registered] } });
+    }
+});
+
 test("discovers an independent Presentation workspace and passes its pin diagnostic through the adapter client", async () => {
     const root = join(sandbox, "Standalone Presentation");
     const lockDirectory = join(root, "gradle");

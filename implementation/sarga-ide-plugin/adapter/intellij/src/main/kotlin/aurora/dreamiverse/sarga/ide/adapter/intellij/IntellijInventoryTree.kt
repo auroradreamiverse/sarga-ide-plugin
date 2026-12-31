@@ -10,6 +10,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventorySection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import com.intellij.icons.AllIcons
 import com.intellij.ide.util.treeView.TreeState
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -100,6 +101,17 @@ internal class IntellijInventoryTree(
         ComboBox(projectChoices).apply {
             accessibleContext.accessibleName = "Sarga project"
         }
+    private val newModuleAction =
+        JButton(AllIcons.Actions.NewFolder).apply {
+            isEnabled = false
+            toolTipText = "New Module"
+            accessibleContext.accessibleName = "New Module"
+            addActionListener {
+                val choice = picker.selectedItem as? ProjectChoice ?: return@addActionListener
+                val workspace = projects[choice.root]?.selection()?.project?.workspace ?: return@addActionListener
+                openScaffoldModuleForm(project, workspace, choice.label)
+            }
+        }
     private val boardsAction =
         JButton("View Storyboards").apply {
             isEnabled = false
@@ -137,7 +149,13 @@ internal class IntellijInventoryTree(
                 }
             add(
                 JPanel(BorderLayout()).apply {
-                    add(picker, BorderLayout.NORTH)
+                    add(
+                        JPanel(BorderLayout()).apply {
+                            add(picker, BorderLayout.CENTER)
+                            add(newModuleAction, BorderLayout.EAST)
+                        },
+                        BorderLayout.NORTH,
+                    )
                     add(commands, BorderLayout.SOUTH)
                 },
                 BorderLayout.NORTH,
@@ -291,6 +309,7 @@ internal class IntellijInventoryTree(
             (it as DefaultMutableTreeNode).userObject is OutputSection.Storyboards
         } == true
         artefactsAction.isEnabled = selected?.selection() != null
+        newModuleAction.isEnabled = selected?.selection() != null
         val next = selected ?: emptyRoot
         if (next === model.root) return
         loading.values.forEach { it.cancel() }

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { VsCodeScaffoldModuleForm } from "./VsCodeScaffoldModuleForm";
 import { VsCodeScaffoldProjectForm } from "./VsCodeScaffoldProjectForm";
 import { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
 import { VsCodeSourceActions } from "./VsCodeSourceActions";
@@ -25,6 +26,7 @@ export class VsCodeAdapter {
     readonly projects: VsCodeProjectActions;
     private readonly tree: VsCodeProjectTree;
     private readonly newProject: VsCodeScaffoldProjectForm;
+    private readonly newModule: VsCodeScaffoldModuleForm;
     private readonly execution: VsCodeRunDebugViews;
     private readonly runConfigurations: VsCodeRunConfigurations;
     private readonly creative: VsCodeCreativeViews;
@@ -54,6 +56,7 @@ export class VsCodeAdapter {
             openArtefact: ref => this.creative.inspectProjectArtefact(ref),
         });
         this.newProject = new VsCodeScaffoldProjectForm(requests, context.extensionUri, destination => this.tree.selectWhenDiscovered(destination));
+        this.newModule = new VsCodeScaffoldModuleForm(requests, context.extensionUri);
         this.presentation = new VsCodePresentationActivation(context);
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri,
             root => this.presentation.ensure(root));
@@ -66,8 +69,8 @@ export class VsCodeAdapter {
     }
 
     async activate(): Promise<void> {
-        this.bindings.push(this.tree, this.testing, this.newProject, this.newProject.bind());
-        this.tree.bind(this.context.extensionUri);
+        this.bindings.push(this.tree, this.testing, this.newProject, this.newProject.bind(), this.newModule);
+        this.tree.bind(this.context.extensionUri, (workspace, label) => this.newModule.open(workspace, label));
         await this.source.start();
         this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
             ...this.creative.bind(selection => this.contextual.openSelection(selection)),

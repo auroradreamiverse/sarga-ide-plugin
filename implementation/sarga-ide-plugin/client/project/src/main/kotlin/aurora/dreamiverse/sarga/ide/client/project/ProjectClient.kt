@@ -19,7 +19,7 @@ class ProjectClient(
     private val model: ProjectModelPort,
     scaffold: ScaffoldingPort,
 ) : ProjectClientApi,
-    ProjectScaffoldingClientApi by ProjectCreation(scaffold) {
+    ProjectScaffoldingClientApi by ProjectCreation(model, scaffold) {
     private val preparation = ProjectPreparation(model)
 
     override fun openPresentation(root: Uri) = model.openPresentation(root)

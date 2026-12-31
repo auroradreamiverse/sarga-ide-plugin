@@ -10,4 +10,7 @@ interface ProjectScaffoldingClientApi {
 
     /** Creates the project described by the exact reviewed inputs. */
     fun createProject(approval: ScaffoldProjectApproval): Result<Uri>
+
+    /** Resolves module choices from the selected project and its existing declarations. */
+    fun moduleChoices(workspace: WorkspaceRef): Result<ScaffoldModuleContext>
 }

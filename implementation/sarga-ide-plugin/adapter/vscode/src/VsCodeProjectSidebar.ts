@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { SidebarContext, SidebarEvent, SidebarRow, SidebarUpdate } from "./ProjectSidebarProtocol";
 import { escapeHtml } from "./ReadOnlyViews";
+import type { WorkspaceRef } from "./SargaProtocol";
 import type { ProjectTreeItem, VsCodeProjectTree } from "./VsCodeProjectTree";
 
 export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -15,7 +16,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
     private revision = 0;
     private revealed?: string;
 
-    constructor(private readonly extension: vscode.Uri, private readonly tree: VsCodeProjectTree) {}
+    constructor(private readonly extension: vscode.Uri, private readonly tree: VsCodeProjectTree,
+        private readonly openNewModule?: (workspace: WorkspaceRef, label: string) => Promise<void>) {}
 
     register(): vscode.Disposable {
         const subscriptions = [
@@ -80,7 +82,8 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
         const rows = project ? await this.tree.getChildren(project) : [];
         if (revision !== this.revision) return;
         if (project?.id) this.rows.set(project.id, project);
-        this.post({ type: "project", revision, root, choices: this.tree.choices(), rows: this.describe(rows), project: project?.id });
+        this.post({ type: "project", revision, root, choices: this.tree.choices(), rows: this.describe(rows), project: project?.id,
+            canAddModule: !!this.openNewModule && !!this.tree.activeWorkspace });
         if (this.revealed && this.rows.has(this.revealed)) this.post({ type: "reveal", revision, id: this.revealed });
         this.revealed = undefined;
     }
@@ -96,6 +99,15 @@ export class VsCodeProjectSidebar implements vscode.WebviewViewProvider, vscode.
             await this.publish();
         } else if (event?.type === "select" && event.revision === this.revision) {
             this.tree.select(event.root);
+        } else if (event?.type === "newModule") {
+            const workspace = this.tree.activeWorkspace;
+            if (!workspace || !this.openNewModule || event.revision !== this.revision || event.root !== workspace.root) return;
+            const label = this.tree.choices().find(choice => choice.root === workspace.root)?.label ?? workspace.id;
+            try {
+                await this.openNewModule(workspace, label);
+            } catch (failure) {
+                await vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure));
+            }
         } else if (event?.type === "expand" || event?.type === "open") {
             const item = this.item(event.revision, event.id);
             if (!item) return;
@@ -174,7 +186,14 @@ function sidebarHtml(source: string, script: string, style: string): string {
 <style nonce="${nonce}">
 body { margin: 0; padding: 0; color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
     background: var(--vscode-sideBar-background); font: var(--vscode-font-size) var(--vscode-font-family); }
-header { position: sticky; top: 0; z-index: 1; background: var(--vscode-sideBar-background); padding: 4px 10px 8px; }
+header { position: sticky; top: 0; z-index: 1; background: var(--vscode-sideBar-background); padding: 4px 10px 8px;
+    display: flex; align-items: center; gap: 5px; }
+header select { min-width: 0; }
+#new-module { display: grid; place-items: center; flex: 0 0 24px; height: 24px; padding: 0; border: 0; border-radius: 4px;
+    background: transparent; color: var(--vscode-icon-foreground); cursor: pointer; }
+#new-module:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
+#new-module:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+#new-module:disabled { opacity: .45; cursor: default; }
 select { width: 100%; min-height: 24px; padding: 2px 6px; border-radius: 3px; font: inherit;
     border: 1px solid var(--vscode-dropdown-border, var(--vscode-contrastBorder, transparent));
     color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
@@ -192,7 +211,9 @@ select:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-off
 .tree-row small { margin-inline-start: 4px; color: var(--vscode-descriptionForeground); font-size: inherit; }
 #empty { padding: 0 12px; }
 </style></head><body>
-<header><select id="projects" aria-label="Sarga project" disabled></select></header>
+<header><select id="projects" aria-label="Sarga project" disabled></select>
+<button type="button" id="new-module" title="New Module" aria-label="New Module" disabled>
+<span class="codicon codicon-new-folder" aria-hidden="true"></span></button></header>
 <p id="empty" role="status">No Sarga projects</p>
 <ul id="items" role="tree" aria-label="Project items"></ul>
 <script nonce="${nonce}" src="${escapeHtml(script)}"></script></body></html>`;

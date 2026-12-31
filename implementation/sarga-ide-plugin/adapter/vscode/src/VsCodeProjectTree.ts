@@ -58,8 +58,8 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     constructor(private readonly source: Pick<VsCodeSourceFeatures, "onProjectChanged"> & Partial<Pick<VsCodeSourceFeatures, "onInventoryChanged">>,
         private readonly inventory: ProjectTreeInventory, private readonly outputs: ProjectOutputs) {}
 
-    bind(extensionUri?: vscode.Uri): void {
-        const sidebar = extensionUri && new VsCodeProjectSidebar(extensionUri, this);
+    bind(extensionUri?: vscode.Uri, openNewModule?: (workspace: WorkspaceRef, label: string) => Promise<void>): void {
+        const sidebar = extensionUri && new VsCodeProjectSidebar(extensionUri, this, openNewModule);
         if (sidebar) this.bindings.push(sidebar, sidebar.register());
         const inventory = this.source.onInventoryChanged?.(change => this.inventoryChanged(change));
         if (inventory) this.bindings.push(inventory);
@@ -86,6 +86,10 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     }
 
     get activeRoot(): string | undefined { return this.selectedRoot; }
+
+    get activeWorkspace(): WorkspaceRef | undefined {
+        return this.selectedRoot ? this.projects.get(this.selectedRoot)?.change.project?.workspace : undefined;
+    }
 
     choices(): readonly { root: string; label: string; path: string }[] {
         return [...this.projects].map(([root, { item }]) => ({

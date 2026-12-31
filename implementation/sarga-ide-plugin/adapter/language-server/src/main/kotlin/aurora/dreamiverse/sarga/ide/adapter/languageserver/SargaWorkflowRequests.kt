@@ -108,6 +108,12 @@ internal class SargaWorkflowRequests(
     @JsonRequest("project/types")
     fun projectTypes() = operations.read { clients.project.projectTypes }
 
+    @JsonRequest("project/moduleChoices")
+    fun moduleChoices(workspace: WorkspaceRef) =
+        operations.read {
+            clients.project.moduleChoices(workspace)
+        }
+
     @JsonRequest("project/reviewNew")
     fun reviewNewProject(selection: ScaffoldProjectSelection) =
         operations.read { clients.project.reviewProject(selection) }

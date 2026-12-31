@@ -40,6 +40,7 @@ internal data class ScaffoldModulePlacement(
 
 internal data class ScaffoldModuleDefinition(
     val id: String,
+    val label: String,
     val sourceRoot: String?,
     val resourcesRoot: String?,
     val measurementRoot: String?,

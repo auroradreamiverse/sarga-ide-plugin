@@ -13,6 +13,7 @@ export interface SidebarRow {
 
 export type SidebarEvent =
     | { readonly type: "ready" }
+    | { readonly type: "newModule"; readonly revision: number; readonly root: string }
     | { readonly type: "select"; readonly revision: number; readonly root: string }
     | { readonly type: "expand" | "open"; readonly revision: number; readonly id: string };
 
@@ -30,6 +31,7 @@ export type SidebarUpdate =
         readonly choices: readonly SidebarProjectChoice[];
         readonly rows: readonly SidebarRow[];
         readonly project?: string;
+        readonly canAddModule: boolean;
     }
     | { readonly type: "children"; readonly revision: number; readonly id: string; readonly rows: readonly SidebarRow[] }
     | { readonly type: "choices"; readonly revision: number; readonly choices: readonly SidebarProjectChoice[] }

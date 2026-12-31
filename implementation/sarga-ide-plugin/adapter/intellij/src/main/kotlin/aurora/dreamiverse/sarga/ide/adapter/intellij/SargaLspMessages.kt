@@ -11,6 +11,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorksp
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
@@ -131,6 +132,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/project/types")
     fun projectTypes(): CompletableFuture<SargaReply<ScaffoldProjectCatalogue>>
+
+    @JsonRequest("sarga/project/moduleChoices")
+    fun moduleChoices(workspace: WorkspaceRef): CompletableFuture<SargaReply<ScaffoldModuleContext>>
 
     @JsonRequest("sarga/project/reviewNew")
     fun reviewNewProject(selection: ScaffoldProjectSelection): CompletableFuture<SargaReply<ScaffoldProjectReview>>

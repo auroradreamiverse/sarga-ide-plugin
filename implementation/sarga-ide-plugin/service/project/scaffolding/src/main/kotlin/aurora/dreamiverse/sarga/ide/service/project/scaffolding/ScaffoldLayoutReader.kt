@@ -77,6 +77,7 @@ private class ScaffoldPlacements(
             "pipelinesRoot",
             "engineRoot",
             "targetKind",
+            "label",
             "registerGradleModule",
             "files",
         )
@@ -89,6 +90,7 @@ private class ScaffoldPlacements(
         }
         return ScaffoldModuleDefinition(
             id = scaffoldId(yaml.text("id")),
+            label = yaml.optionalText("label") ?: yaml.text("id").replace('-', ' ').replaceFirstChar(Char::uppercase),
             sourceRoot = sources,
             resourcesRoot = resources,
             measurementRoot = yaml.optionalText("measurementRoot")?.let(::relativeRoot),

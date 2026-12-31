@@ -387,6 +387,14 @@ export interface GameTarget {
     readonly toolProfileRevision: string;
 }
 
+export interface ScaffoldModuleContext {
+    readonly workspace: WorkspaceRef;
+    readonly dialect: SourceDialect;
+    readonly catalogueRevision: string;
+    readonly parents: readonly { readonly id: string; readonly directory: string }[];
+    readonly layouts: readonly { readonly id: string; readonly label: string }[];
+}
+
 export interface ScaffoldProjectCatalogue {
     readonly revision: string;
     readonly projectTypes: readonly ScaffoldProjectType[];

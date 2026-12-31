@@ -7,9 +7,10 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
 
 (() => {
     const projects = document.querySelector<HTMLSelectElement>("#projects");
+    const newModule = document.querySelector<HTMLButtonElement>("#new-module");
     const tree = document.querySelector<HTMLUListElement>("#items");
     const empty = document.querySelector<HTMLParagraphElement>("#empty");
-    if (!projects || !tree || !empty) return;
+    if (!projects || !newModule || !tree || !empty) return;
     const host = acquireVsCodeApi<ProjectSidebarEvent>();
     const branches = new Map<string, { row: HTMLDivElement; group: HTMLUListElement; depth: number }>();
     const expanded = new Map<string, boolean>();
@@ -142,7 +143,13 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
         else if (branches.has(id)) expand(id, row.getAttribute("aria-expanded") !== "true");
     }
 
-    projects.addEventListener("change", () => host.postMessage({ type: "select", revision, root: projects.value }));
+    projects.addEventListener("change", () => {
+        newModule.disabled = true;
+        host.postMessage({ type: "select", revision, root: projects.value });
+    });
+    newModule.addEventListener("click", () => {
+        if (root) host.postMessage({ type: "newModule", revision, root });
+    });
     tree.addEventListener("click", event => {
         const target = event.target as HTMLElement;
         const row = target.closest<HTMLDivElement>('[role="treeitem"]');
@@ -194,6 +201,7 @@ declare function acquireVsCodeApi<T>(): { postMessage(message: T): void };
             revision = update.revision;
             root = update.root;
             updateChoices(update.choices);
+            newModule.disabled = !update.canAddModule;
             context(projects, update.project, !!update.project);
             empty.hidden = !!root;
             clearRows(tree);
