@@ -263,15 +263,24 @@ internal class SdkPipelineCatalogue(
         return hash(pins)
     }
 
-    private fun requiredText(node: JsonNode, key: String): String =
-        requireNotNull(node.path(key).takeIf(JsonNode::isTextual)?.textValue()?.takeIf(String::isNotBlank)) {
-            "The CLI pipeline catalogue row lacks $key."
-        }
-
-    private fun hash(value: String): String =
-        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)))
-
     private companion object {
         const val RUN_DECLARATIONS = "sarga.run.json"
     }
 }
+
+private fun requiredText(
+    node: JsonNode,
+    key: String,
+): String =
+    requireNotNull(
+        node
+            .path(key)
+            .takeIf(JsonNode::isTextual)
+            ?.textValue()
+            ?.takeIf(String::isNotBlank),
+    ) {
+        "The CLI pipeline catalogue row lacks $key."
+    }
+
+private fun hash(value: String): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)))

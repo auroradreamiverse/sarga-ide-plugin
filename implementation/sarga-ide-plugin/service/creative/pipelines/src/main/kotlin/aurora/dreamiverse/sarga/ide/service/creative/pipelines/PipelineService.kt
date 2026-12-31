@@ -122,10 +122,10 @@ class PipelineService(
         grant != null && grant.trusted && grant.action == action && grant.workspace == target.workspace &&
             grant.selectionFingerprint.isNotBlank() && grant.selectionFingerprint == target.graphFingerprint &&
             grant.confirmation.isNotBlank()
-
-    private fun wrongSelection() =
-        pipelineFailure("pipeline.selection", "Choose the exact pipeline and inputs for this target.")
-
-    private fun unapproved() =
-        pipelineFailure("pipeline.unapproved", "Approve the pipeline action for the selected Sarga workspace.")
 }
+
+private fun wrongSelection() =
+    pipelineFailure("pipeline.selection", "Choose the exact pipeline and inputs for this target.")
+
+private fun unapproved() =
+    pipelineFailure("pipeline.unapproved", "Approve the pipeline action for the selected Sarga workspace.")

@@ -110,10 +110,13 @@ internal class SdkIdeSession(
         }
     }
 
-    fun workspaceRequests(dialect: SourceDialect): SdkIdeRequests =
-        requests(dialect, declarationsRevision()?.let { mapOf("graphRevision" to it) }.orEmpty())
-
-    fun sharedRunRequests(dialect: SourceDialect): SdkIdeRequests = requests(dialect, emptyMap())
+    fun workspaceRequests(
+        dialect: SourceDialect,
+        includeGraph: Boolean = true,
+    ): SdkIdeRequests {
+        val graph = if (includeGraph) declarationsRevision() else null
+        return requests(dialect, graph?.let { mapOf("graphRevision" to it) }.orEmpty())
+    }
 
     private fun targetRequests(
         target: TargetRef,

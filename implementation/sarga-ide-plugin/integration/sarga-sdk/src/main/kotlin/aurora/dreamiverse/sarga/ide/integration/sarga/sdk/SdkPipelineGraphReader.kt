@@ -102,75 +102,6 @@ internal class SdkPipelineGraphReader {
         )
     }
 
-    private fun orderedGraph(
-        document: JsonNode,
-        ref: ArtefactRef,
-        revision: String,
-    ): PipelineGraph {
-        val stages = document.path("steps")
-        require(document.path("pipeline").textValue().isNotBlank() && stages.isArray) {
-            "The saved pipeline must declare an ordered steps sequence."
-        }
-        val declared =
-            stages.associateBy { stage ->
-                requireNotNull(stage.path("id").textValue()?.takeIf(String::isNotBlank)) {
-                    "A pipeline step has no authored ID."
-                }
-            }
-        require(declared.size == stages.size()) { "The pipeline declaration contains duplicate node IDs." }
-        val diagnostics = mutableListOf<Diagnostic>()
-        val edges = declared.flatMap { (id, stage) -> orderedHandoffs(id, stage, declared, diagnostics) }
-        val nodes =
-            declared.map { (id, stage) ->
-                val target = orderedTargets.firstNotNullOfOrNull { field -> stage.path(field).textValue() }
-                PipelineNode(
-                    id,
-                    target?.let { "$id ($it)" } ?: id,
-                    emptyMap(),
-                    emptyMap(),
-                    null,
-                    ref.source,
-                    authoredInputs = fields(stage.path("inputs")).map { (name, value) -> authoredPort(name, value) },
-                    authoredOutputs = fields(stage.path("outputs")).map { (name, value) -> authoredPort(name, value) },
-                )
-            }
-        val dependencies =
-            edges.groupBy(PipelineHandoff::toNode) { it.fromNode }.mapValues { (_, producers) ->
-                producers.distinct()
-            }
-        return PipelineGraph(ref, revision, nodes, edges, false, dependencies, diagnostics)
-    }
-
-    private fun authoredPort(
-        name: String,
-        value: JsonNode,
-    ): PipelineAuthoredPort = PipelineAuthoredPort(name, value.path("path").textValue())
-
-    private fun orderedHandoffs(
-        consumer: String,
-        stage: JsonNode,
-        declarations: Map<String, JsonNode>,
-        diagnostics: MutableList<Diagnostic>,
-    ): List<PipelineHandoff> =
-        fields(stage.path("inputs")).mapNotNull { (slot, binding) ->
-            val producer = binding.path("step").textValue()
-            val output = binding.path("output").textValue()
-            if (producer == null && output == null && binding.path("path").isTextual) return@mapNotNull null
-            val upstream = producer?.takeUnless { it == consumer }
-            val outputs = declarations[upstream]?.path("outputs")
-            if (upstream != null && output != null && outputs?.has(output) == true) {
-                PipelineHandoff(upstream, output, consumer, slot, null)
-            } else {
-                diagnostics.add(
-                    sdkDiagnostic(
-                        "pipeline.authored-reference",
-                        "Step '$consumer' input '$slot' references an unresolved producer or output.",
-                    ).copy(severity = "warning"),
-                )
-                null
-            }
-        }
-
     private fun handoffs(bindings: Map<String, List<Pair<String, JsonNode>>>): List<PipelineHandoff> =
         bindings.flatMap { (consumer, inputs) ->
             inputs.flatMap { (slot, binding) ->
@@ -222,8 +153,6 @@ internal class SdkPipelineGraphReader {
                 types.singleOrNull()?.let { slot to it }
             }.toMap()
 
-    private fun fields(node: JsonNode): List<Pair<String, JsonNode>> = node.properties().map { it.key to it.value }
-
     private fun bindingItems(binding: JsonNode): List<JsonNode> =
         if (binding.isArray) binding.toList() else listOf(binding)
 
@@ -239,6 +168,78 @@ internal class SdkPipelineGraphReader {
 
     private companion object {
         const val MAX_BYTES = 8_000_000
-        val orderedTargets = listOf("component", "assembly", "pipeline")
     }
 }
+
+private val orderedTargets = listOf("component", "assembly", "pipeline")
+
+private fun orderedGraph(
+    document: JsonNode,
+    ref: ArtefactRef,
+    revision: String,
+): PipelineGraph {
+    val stages = document.path("steps")
+    require(document.path("pipeline").textValue().isNotBlank() && stages.isArray) {
+        "The saved pipeline must declare an ordered steps sequence."
+    }
+    val declared =
+        stages.associateBy { stage ->
+            requireNotNull(stage.path("id").textValue()?.takeIf(String::isNotBlank)) {
+                "A pipeline step has no authored ID."
+            }
+        }
+    require(declared.size == stages.size()) { "The pipeline declaration contains duplicate node IDs." }
+    val diagnostics = mutableListOf<Diagnostic>()
+    val edges = declared.flatMap { (id, stage) -> orderedHandoffs(id, stage, declared, diagnostics) }
+    val nodes =
+        declared.map { (id, stage) ->
+            val target = orderedTargets.firstNotNullOfOrNull { field -> stage.path(field).textValue() }
+            PipelineNode(
+                id,
+                target?.let { "$id ($it)" } ?: id,
+                emptyMap(),
+                emptyMap(),
+                null,
+                ref.source,
+                authoredInputs = fields(stage.path("inputs")).map { (name, value) -> authoredPort(name, value) },
+                authoredOutputs = fields(stage.path("outputs")).map { (name, value) -> authoredPort(name, value) },
+            )
+        }
+    val dependencies =
+        edges.groupBy(PipelineHandoff::toNode) { it.fromNode }.mapValues { (_, producers) ->
+            producers.distinct()
+        }
+    return PipelineGraph(ref, revision, nodes, edges, false, dependencies, diagnostics)
+}
+
+private fun authoredPort(
+    name: String,
+    value: JsonNode,
+): PipelineAuthoredPort = PipelineAuthoredPort(name, value.path("path").textValue())
+
+private fun orderedHandoffs(
+    consumer: String,
+    stage: JsonNode,
+    declarations: Map<String, JsonNode>,
+    diagnostics: MutableList<Diagnostic>,
+): List<PipelineHandoff> =
+    fields(stage.path("inputs")).mapNotNull { (slot, binding) ->
+        val producer = binding.path("step").textValue()
+        val output = binding.path("output").textValue()
+        if (producer == null && output == null && binding.path("path").isTextual) return@mapNotNull null
+        val upstream = producer?.takeUnless { it == consumer }
+        val outputs = declarations[upstream]?.path("outputs")
+        if (upstream != null && output != null && outputs?.has(output) == true) {
+            PipelineHandoff(upstream, output, consumer, slot, null)
+        } else {
+            diagnostics.add(
+                sdkDiagnostic(
+                    "pipeline.authored-reference",
+                    "Step '$consumer' input '$slot' references an unresolved producer or output.",
+                ).copy(severity = "warning"),
+            )
+            null
+        }
+    }
+
+private fun fields(node: JsonNode): List<Pair<String, JsonNode>> = node.properties().map { it.key to it.value }

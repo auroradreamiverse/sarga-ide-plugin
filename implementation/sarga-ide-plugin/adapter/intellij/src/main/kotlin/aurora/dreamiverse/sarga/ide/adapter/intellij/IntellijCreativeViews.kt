@@ -74,7 +74,7 @@ internal class IntellijCreativeViews(
                     check(action != IntellijCreativeAction.PIPELINE_STAGE) {
                         "Select a stage in the resolved pipeline graph."
                     }
-                    openSavedYamlPipeline(target, action == IntellijCreativeAction.PIPELINE_RUN)
+                    project.service<IntellijPipelinesView>().open(target, action == IntellijCreativeAction.PIPELINE_RUN)
                 } else {
                     check(selection.target == target) { "The pipeline belongs to a different target." }
                     openSelectedPipeline(selection, action)
@@ -133,32 +133,7 @@ internal class IntellijCreativeViews(
         run: Boolean,
     ) {
         val target = projects.activeTarget(file) ?: return
-        openSavedYamlPipeline(target, run)
-    }
-
-    private suspend fun openSavedYamlPipeline(
-        target: TargetRef,
-        run: Boolean,
-    ) {
-        val entries =
-            pages { cursor ->
-                requests.query<Page<PipelineEntry>>(
-                    SavedPipelineList(target, cursor),
-                    SargaWorkflowServer::listedPipelines,
-                )
-            }
-        check(entries.isNotEmpty()) { "The selected project has no runnable saved YAML pipelines." }
-        val entry = requests.choose("Sarga Pipelines", entries) { "${it.name} · ${it.id}" } ?: return
-        val ref = checkNotNull(entry.ref) { "The selected registration has no saved YAML source." }
-        val grant =
-            requests.review(target.workspace, "pipeline.inspect", target.graphFingerprint, "Open ${entry.id}?")
-                ?: return
-        val selection = PipelineRequest(target, ref, null, emptyList(), null, grant, entry, authoredPreview = true)
-        val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
-        check(
-            graph.pipeline == ref && graph.revision == ref.identity,
-        ) { "The saved pipeline source changed. Select it again." }
-        project.service<IntellijPipelinesView>().show(selection, pipelineSummary(graph), run)
+        project.service<IntellijPipelinesView>().open(target, run)
     }
 
     private suspend fun openLinkedPipeline(
@@ -305,7 +280,7 @@ internal class IntellijCreativeViews(
                 "Discover the SDK pipelines for ${target.target}?",
             ) ?: return null
         val entries =
-            pages { cursor ->
+            readPipelinePages { cursor ->
                 requests.query<Page<PipelineEntry>>(
                     PipelineQuery(target, linkedPipeline, cursor, discover),
                     SargaWorkflowServer::pipelines,
@@ -342,7 +317,7 @@ internal class IntellijCreativeViews(
     private suspend fun browseAssets(target: TargetRef, convert: Boolean) {
         val term = requests.text("Search Sarga Assets", "Asset name or path") ?: return
         val assets =
-            pages { cursor ->
+            readPipelinePages { cursor ->
                 requests.query<Page<AssetView>>(
                     AssetQuery(target, term, null, null, cursor),
                     SargaWorkflowServer::assets,
@@ -418,7 +393,7 @@ internal class IntellijCreativeViews(
         if (project.service<IntellijStoryboards>().openPresentation(file, run)) return
         val target = projects.activeTarget(file) ?: return
         val boards =
-            pages { cursor ->
+            readPipelinePages { cursor ->
                 requests.query<Page<StoryboardView>>(BoardList(target, cursor), SargaWorkflowServer::storyboards)
             }
         val selection = requests.choose("Sarga Storyboard", boards) { "${it.title} · ${it.revision}" } ?: return
@@ -491,21 +466,6 @@ internal class IntellijCreativeViews(
         title: String,
         refs: List<ArtefactRef>,
     ): ArtefactRef? = requests.choose(title, refs) { "${it.format} · ${it.identity} · ${it.uri}" }
-
-    private suspend fun <T> pages(query: suspend (String?) -> Page<T>): List<T> =
-        buildList {
-            val first = query(null)
-            addAll(first.items)
-            val visited = mutableSetOf<String>()
-            var next = first.next
-            while (next != null) {
-                check(visited.add(next)) { "The Sarga provider repeated a catalogue cursor." }
-                val page = query(next)
-                check(page.revision == first.revision) { "The Sarga catalogue changed. Open the selection again." }
-                addAll(page.items)
-                next = page.next
-            }
-        }
 }
 
 private val pipelineStageActions = setOf("pipeline.view", "pipeline.run-stage", "pipeline.results")
@@ -673,7 +633,10 @@ private suspend fun pipelineInputs(
     return selected
 }
 
-private fun pipelineSummary(graph: PipelineGraph, selected: PipelineNode? = null): String =
+internal fun pipelineSummary(
+    graph: PipelineGraph,
+    selected: PipelineNode? = null,
+): String =
     buildString {
         appendLine("${if (graph.resolved) "Resolved" else "Authored"} graph · ${graph.revision}")
         selected?.let { appendLine("Selected stage · ${it.id} · ${it.label}") }
@@ -811,5 +774,20 @@ private fun assetSummary(view: AssetView): String =
             }
             if (!provenance.dependencyCatalogueAvailable) appendLine("Some dependency revisions are unavailable.")
             if (!provenance.derivedVariantsComplete) appendLine("The SDK returned a partial derived output inventory.")
+        }
+    }
+
+internal suspend fun <T> readPipelinePages(query: suspend (String?) -> Page<T>): List<T> =
+    buildList {
+        val first = query(null)
+        addAll(first.items)
+        val visited = mutableSetOf<String>()
+        var next = first.next
+        while (next != null) {
+            check(visited.add(next)) { "The Sarga provider repeated a catalogue cursor." }
+            val page = query(next)
+            check(page.revision == first.revision) { "The Sarga catalogue changed. Open the selection again." }
+            addAll(page.items)
+            next = page.next
         }
     }

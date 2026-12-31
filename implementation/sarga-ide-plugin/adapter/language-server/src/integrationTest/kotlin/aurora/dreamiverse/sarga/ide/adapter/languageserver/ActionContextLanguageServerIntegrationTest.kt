@@ -1,7 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
@@ -9,7 +8,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSele
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.Gson
 import com.google.gson.JsonNull
@@ -38,7 +36,6 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 @Timeout(CONTEXT_TIMEOUT)
@@ -775,128 +772,6 @@ class ActionContextLanguageServerIntegrationTest {
             assertEquals("pipeline.source-changed", stale.diagnostics.single().code)
             assertFalse(Files.exists(project.resolve(".gradle")))
             assertFalse(Files.exists(project.resolve("build/sarga/ide")))
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["kotlin", "java"])
-    @EnabledIfEnvironmentVariable(named = "SARGA_PIPELINE_SCOPE_FIXTURE", matches = ".+")
-    fun keepsPublicPipelineActionsAndIndependentCapabilitiesAvailable(dialect: String) {
-        val fixture = Path.of(checkNotNull(System.getenv("SARGA_PIPELINE_SCOPE_FIXTURE")))
-        val root = fixture.resolve(dialect).toRealPath()
-        session { server, _ ->
-            server.initialize(initialize(root)).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
-            server.initialized(InitializedParams())
-            val opened =
-                checkNotNull(
-                    server.openProject(OpenProject(root.toUri())).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value,
-                )
-            val target = opened.targets.single { it.ref.target == "studio-library" }
-            val available = target.capabilities.available
-            assertTrue(
-                available.containsAll(listOf("editor.analyze", "build.actions.list", "run.plan")),
-                available.toString(),
-            )
-            assertFalse(available.any { it == "pipeline.graph" || it == "pipeline.start" })
-
-            val menu = ActionContextSelection(ActionContextSubject(target = target.ref), opened.workspace)
-            val targetActions =
-                checkNotNull(
-                    server.actionContext(menu).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value,
-                ).actions
-            for (id in listOf("pipeline.view", "pipeline.run")) {
-                assertNull(targetActions.single { it.id == id }.diagnostic)
-            }
-            assertNull(targetActions.single { it.id == "build.target" }.diagnostic)
-
-            val reply =
-                server
-                    .listPipelines(
-                        PipelineList(target.ref, savedYamlOnly = true),
-                    ).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
-            val listed = checkNotNull(reply.value) { reply.diagnostics.joinToString { it.message } }
-            val entry = listed.items.single { it.id == ":lotus-m1-studio-assets" }
-            val source = checkNotNull(entry.ref)
-            val authored = root.resolve("src/main/pipelines/lotus-m1-studio-assets.yaml")
-            assertEquals(authored.toUri(), source.uri)
-            assertEquals(target.ref, source.target)
-            assertEquals(root.relativize(authored).toString(), entry.origin)
-            assertEquals(listed.revision, entry.revision)
-            assertEquals("", entry.version)
-            assertTrue(entry.runnable)
-
-            val exact = PipelineRequest(target.ref, source, null, emptyList(), null, null, entry)
-
-            fun runAction(selection: PipelineRequest): ContextualAction {
-                val context = ActionWorkflowSelection(pipeline = PipelineContextSelection(selection))
-                val request = ActionContextSelection(ActionContextSubject(workflow = context), opened.workspace)
-                val result = checkNotNull(server.actionContext(request).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)
-                return result.actions.single { it.id == "pipeline.run" }
-            }
-            assertNull(runAction(exact).diagnostic)
-            val reviewed = runAction(exact.copy(profile = "review"))
-            assertEquals(target.capabilities.unavailable.getValue("pipeline.graph"), reviewed.diagnostic)
-
-            val ring = listed.items.single { it.id == ":lotus-m1-ring" }
-            val ringSource = checkNotNull(ring.ref)
-            val grant =
-                ActionGrant(
-                    opened.workspace,
-                    "pipeline.inspect",
-                    true,
-                    target.ref.graphFingerprint,
-                    "Open the saved ring graph",
-                )
-            val preview =
-                PipelineRequest(target.ref, ringSource, null, emptyList(), null, grant, ring, authoredPreview = true)
-            val inspected = server.pipelineGraph(preview).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
-            val graph = checkNotNull(inspected.value) { inspected.diagnostics.joinToString { it.message } }
-            assertFalse(graph.resolved)
-            assertEquals(ringSource.identity, graph.revision)
-            assertEquals(
-                listOf(
-                    "band",
-                    "cup-petal",
-                    "shoulder-petal",
-                    "center-diamond",
-                    "cup",
-                    "assembly",
-                ),
-                graph.nodes.map {
-                    it.id
-                },
-            )
-            val assembly = graph.nodes.last()
-            assertEquals(listOf("band", "cup", "shoulder_petal", "diamond"), assembly.authoredInputs.map { it.id })
-            assertEquals("build/results/assets/lotus-ring.blend", assembly.authoredOutputs.single().path)
-            assertTrue(PipelineHandoff("cup-petal", "component", "cup", "cup_petal", null) in graph.handoffs)
-            assertEquals(listOf("cup-petal"), graph.dependencies.getValue("cup"))
-            assertTrue(graph.diagnostics.isEmpty())
-            assertFalse(Files.exists(root.resolve("build/results/assets/lotus-ring.blend")))
-            val refused =
-                server
-                    .runPipeline(
-                        WorkflowRequest(preview.copy(grant = grant.copy(action = "pipeline.run"))),
-                    ).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
-            assertEquals("pipeline.selection", refused.diagnostics.single().code)
-
-            val live = server.listSharedPipelineRuns(target.ref).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
-            val inventory = checkNotNull(live.value) { live.diagnostics.joinToString { it.message } }
-            assertEquals(root.toUri(), inventory.scope.root)
-            val selection = SharedRunSelection(target.ref, inventory.scope, UUID.randomUUID())
-            val stale = selection.copy(scope = selection.scope.copy(sdkRevision = "stale-sdk"))
-            val rejected =
-                server
-                    .observeSharedPipelineRun(
-                        WorkflowRequest(stale),
-                    ).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
-            assertEquals("run.progress-scope", rejected.diagnostics.single().code)
-            val unavailable =
-                server
-                    .observeSharedPipelineRun(
-                        WorkflowRequest(selection),
-                    ).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
-            assertEquals("RUN_PROGRESS_UNAVAILABLE", unavailable.diagnostics.single().code)
         }
     }
 

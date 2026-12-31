@@ -1,5 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRun
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PublicPipelineOutcome
@@ -9,6 +12,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunRecord
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunStage
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunState
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import com.google.gson.JsonElement
+import com.google.gson.JsonParseException
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -29,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
@@ -47,6 +54,32 @@ internal class IntellijPipelinesView(
     private val project: Project,
 ) {
     private val panels = mutableMapOf<URI, WorkspacePipelinesPanel>()
+
+    suspend fun open(
+        target: TargetRef,
+        run: Boolean,
+    ) {
+        val requests = project.service<IntellijRequests>()
+        val entries =
+            readPipelinePages { cursor ->
+                requests.query<Page<PipelineEntry>>(
+                    SavedPipelineList(target, cursor),
+                    SargaWorkflowServer::listedPipelines,
+                )
+            }
+        check(entries.isNotEmpty()) { "The selected project has no runnable saved YAML pipelines." }
+        val entry = requests.choose("Sarga Pipelines", entries) { "${it.name} · ${it.id}" } ?: return
+        val ref = checkNotNull(entry.ref) { "The selected registration has no saved YAML source." }
+        val grant =
+            requests.review(target.workspace, "pipeline.inspect", target.graphFingerprint, "Open ${entry.id}?")
+                ?: return
+        val selection = PipelineRequest(target, ref, null, emptyList(), null, grant, entry, authoredPreview = true)
+        val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
+        check(
+            graph.pipeline == ref && graph.revision == ref.identity,
+        ) { "The saved pipeline source changed. Select it again." }
+        show(selection, pipelineSummary(graph), run)
+    }
 
     suspend fun show(
         selection: PipelineRequest,
@@ -217,18 +250,7 @@ private class WorkspacePipelinesPanel(
                                 grant = grant,
                                 authoredPreview = false,
                             ),
-                            { update ->
-                                update.snapshot?.let { snapshot ->
-                                    requests.action {
-                                        withContext(Dispatchers.EDT) {
-                                            if (state.launchToken === token) {
-                                                state.outcome = decode<PipelineRun>(snapshot).outcome ?: state.outcome
-                                                refresh(state)
-                                            }
-                                        }
-                                    }
-                                }
-                            },
+                            { update -> update.snapshot?.let { acceptRunProgress(state, token, it) } },
                             SargaWorkflowServer::runPipeline,
                         )
                     withContext(Dispatchers.EDT) {
@@ -238,14 +260,14 @@ private class WorkspacePipelinesPanel(
                 } catch (cancelled: CancellationException) {
                     withContext(Dispatchers.EDT + NonCancellable) { state.runStatus = "Cancelled" }
                     throw cancelled
-                } catch (failure: Exception) {
-                    withContext(Dispatchers.EDT) {
-                        state.runStatus =
-                            listOfNotNull(
-                                state.outcome?.let { "Exit ${it.exitCode}" },
-                                failure.message,
-                            ).joinToString(" · ")
-                    }
+                } catch (failure: IllegalStateException) {
+                    reportRunFailure(state, failure)
+                } catch (failure: IllegalArgumentException) {
+                    reportRunFailure(state, failure)
+                } catch (failure: ResponseErrorException) {
+                    reportRunFailure(state, failure)
+                } catch (failure: JsonParseException) {
+                    reportRunFailure(state, failure)
                 } finally {
                     withContext(Dispatchers.EDT + NonCancellable) {
                         state.running = null
@@ -256,6 +278,29 @@ private class WorkspacePipelinesPanel(
         refresh(state)
     }
 
+    private fun acceptRunProgress(
+        state: Selection,
+        token: Any,
+        snapshot: JsonElement,
+    ) {
+        requests.action {
+            withContext(Dispatchers.EDT) {
+                if (state.launchToken === token) {
+                    state.outcome = decode<PipelineRun>(snapshot).outcome ?: state.outcome
+                    refresh(state)
+                }
+            }
+        }
+    }
+
+    private suspend fun reportRunFailure(
+        state: Selection,
+        failure: Exception,
+    ) = withContext(Dispatchers.EDT) {
+        val exit = state.outcome?.let { "Exit ${it.exitCode}" }
+        state.runStatus = listOfNotNull(exit, failure.message).joinToString(" · ")
+    }
+
     private fun attach(state: Selection) {
         if (state.observer != null) return
         val token = Any()
@@ -264,11 +309,8 @@ private class WorkspacePipelinesPanel(
             requests.launchOperation {
                 try {
                     val target = state.request.target
-                    val catalogue =
-                        requests.query<SharedRunCatalogue>(
-                            target,
-                            SargaWorkflowServer::listSharedPipelineRuns,
-                        )
+                    val catalogue: SharedRunCatalogue =
+                        requests.query(target, SargaWorkflowServer::listSharedPipelineRuns)
                     val choices = catalogue.items.filter { it.target == state.request.registration?.id }
                     val chosen =
                         requests.choose("Attach to Run", choices) { "${it.target} · ${it.runId} · ${it.startedAt}" }
@@ -298,8 +340,14 @@ private class WorkspacePipelinesPanel(
                 } catch (cancelled: CancellationException) {
                     withContext(Dispatchers.EDT + NonCancellable) { state.observationStatus = "Detached" }
                     throw cancelled
-                } catch (failure: Exception) {
-                    withContext(Dispatchers.EDT) { state.observationStatus = failure.message ?: "Observation ended." }
+                } catch (failure: IllegalStateException) {
+                    reportObservationFailure(state, failure)
+                } catch (failure: IllegalArgumentException) {
+                    reportObservationFailure(state, failure)
+                } catch (failure: ResponseErrorException) {
+                    reportObservationFailure(state, failure)
+                } catch (failure: JsonParseException) {
+                    reportObservationFailure(state, failure)
                 } finally {
                     withContext(Dispatchers.EDT + NonCancellable) {
                         if (state.observerToken === token) {
@@ -311,6 +359,13 @@ private class WorkspacePipelinesPanel(
                 }
             }
         refresh(state)
+    }
+
+    private suspend fun reportObservationFailure(
+        state: Selection,
+        failure: Exception,
+    ) = withContext(Dispatchers.EDT) {
+        state.observationStatus = failure.message ?: "Observation ended."
     }
 
     private fun applyObservation(

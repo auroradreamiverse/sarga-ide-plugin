@@ -73,16 +73,7 @@ class StandalonePipelineLanguageServerIntegrationTest {
         Files.copy(starter.resolve("sarga.build.json"), root.resolve("sarga.build.json"))
         val source = copyActingSource(root)
         session { server, editor ->
-            await(server.initialize(initialize(root)))
-            server.initialized(InitializedParams())
-            assertEquals(
-                root.toUri(),
-                editor.changes
-                    .next()
-                    .project
-                    ?.workspace
-                    ?.root,
-            )
+            awaitProjectDiscovery(server, editor, root)
             val context = standalone(server, source)
             val query = sourceQuery(context)
             assertEquals(root.toUri(), context.scope.workspace?.root)
@@ -97,12 +88,7 @@ class StandalonePipelineLanguageServerIntegrationTest {
                 "actions.workspace-stale",
                 failure(server.previewPipelineConversion(selection.copy(workspace = olderProject))),
             )
-            if (context.actions.single { it.id == "pipeline.convert" }.diagnostic != null) {
-                assertEquals("pipeline.convert-unavailable", failure(server.previewPipelineConversion(selection)))
-                assertFalse(Files.exists(output))
-                assertEquals(source.contentDigest, digest(Path.of(source.uri)))
-                return@session
-            }
+            if (conversionUnavailable(server, context, selection)) return@session
             val review = value(server.previewPipelineConversion(selection))
             assertEquals(selection, review.selection)
             assertEquals(selection.approvalFingerprint, review.approvalFingerprint)
@@ -216,18 +202,7 @@ class StandalonePipelineLanguageServerIntegrationTest {
         assertEquals(source.contentDigest, otherSource.contentDigest)
 
         session { server, editor ->
-            await(server.initialize(initialize(first, second)))
-            server.initialized(InitializedParams())
-            assertEquals(
-                setOf(first.toUri(), second.toUri()),
-                List(2) {
-                    editor.changes
-                        .next()
-                        .project
-                        ?.workspace
-                        ?.root
-                }.toSet(),
-            )
+            awaitProjectDiscovery(server, editor, first, second)
             val context = standalone(server, source)
             val actual = sourceQuery(context)
             val other = sourceQuery(standalone(server, otherSource))
@@ -254,12 +229,7 @@ class StandalonePipelineLanguageServerIntegrationTest {
             val output = first.resolve("ActingPreview.sarga")
             val selection =
                 PipelineConversionSelection(actual.workspace, source, PipelineSourceFormat.SARGA, output.toUri())
-            if (context.actions.single { it.id == "pipeline.convert" }.diagnostic != null) {
-                assertEquals("pipeline.convert-unavailable", failure(server.previewPipelineConversion(selection)))
-                assertFalse(Files.exists(output))
-                assertEquals(source.contentDigest, digest(Path.of(source.uri)))
-                return@session
-            }
+            if (conversionUnavailable(server, context, selection)) return@session
             val review = value(server.previewPipelineConversion(selection))
             val grant =
                 ActionGrant(
@@ -355,14 +325,6 @@ class StandalonePipelineLanguageServerIntegrationTest {
         return PipelineSourceSelection(file.toUri(), digest(file))
     }
 
-    private fun failure(response: CompletableFuture<out WorkflowReply<*>>): String {
-        val reply = await(response)
-        assertNull(reply.value)
-        return reply.diagnostics.single().code
-    }
-
-    private fun <T> await(reply: CompletableFuture<T>): T = reply.get(STANDALONE_PIPELINE_RPC_SECONDS, TimeUnit.SECONDS)
-
     private fun <T> value(response: CompletableFuture<WorkflowReply<T>>): T =
         await(response).let {
             checkNotNull(it.value) {
@@ -371,6 +333,38 @@ class StandalonePipelineLanguageServerIntegrationTest {
                 }
             }
         }
+
+    private fun awaitProjectDiscovery(
+        server: TestServer,
+        editor: Editor,
+        vararg roots: Path,
+    ) {
+        await(server.initialize(initialize(*roots)))
+        server.initialized(InitializedParams())
+        val published =
+            List(roots.size) {
+                editor.changes
+                    .next()
+                    .project
+                    ?.workspace
+                    ?.root
+            }
+        assertEquals(roots.map(Path::toUri).toSet(), published.toSet())
+    }
+
+    private fun conversionUnavailable(
+        server: TestServer,
+        context: ActionContextResult,
+        selection: PipelineConversionSelection,
+    ): Boolean {
+        val unavailable = context.actions.single { it.id == "pipeline.convert" }.diagnostic != null
+        if (unavailable) {
+            assertEquals("pipeline.convert-unavailable", failure(server.previewPipelineConversion(selection)))
+            assertFalse(Files.exists(Path.of(selection.output)))
+            assertEquals(selection.source.contentDigest, digest(Path.of(selection.source.uri)))
+        }
+        return unavailable
+    }
 }
 
 private fun digest(file: Path): String =
@@ -378,3 +372,11 @@ private fun digest(file: Path): String =
 
 private const val STANDALONE_PIPELINE_SECONDS = 180L
 private const val STANDALONE_PIPELINE_RPC_SECONDS = 90L
+
+private fun failure(response: CompletableFuture<out WorkflowReply<*>>): String {
+    val reply = await(response)
+    assertNull(reply.value)
+    return reply.diagnostics.single().code
+}
+
+private fun <T> await(reply: CompletableFuture<T>): T = reply.get(STANDALONE_PIPELINE_RPC_SECONDS, TimeUnit.SECONDS)
