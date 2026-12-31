@@ -23,6 +23,7 @@ import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -325,6 +326,19 @@ class LspSourceMappingTest {
         assertEquals(outline.selectionRange, mapper.outline(stale, opened, SymbolKind.Class)?.range)
         val detached = symbol.copy(source = name.copy(revision = 4))
         assertNull(mapper.outline(detached, opened, SymbolKind.Class))
+    }
+
+    @Test
+    fun `rejects the whole formatting response if an edit crosses the reviewed selection`() {
+        val uri = root.resolve("Studio.sarga").toUri()
+        val documents = LspDocuments()
+        val document = documents.open(uri, 5, "  studio(1)\n  publish()")
+        val mapper = LspSourceMapping(documents)
+        val selection = SourceRange(2, 11)
+        val inside = SourceEdit(SourceSpan(uri, 5, SourceRange(9, 10)), "2")
+        val outside = SourceEdit(SourceSpan(uri, 5, SourceRange(13, 14)), "")
+        assertEquals(1, sourceRangeEdits(mapper, document, selection, listOf(inside)).size)
+        assertTrue(sourceRangeEdits(mapper, document, selection, listOf(inside, outside)).isEmpty())
     }
 
     @Test

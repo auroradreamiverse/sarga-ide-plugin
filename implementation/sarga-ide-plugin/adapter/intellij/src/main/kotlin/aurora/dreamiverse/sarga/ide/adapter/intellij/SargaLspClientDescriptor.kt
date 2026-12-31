@@ -63,7 +63,8 @@ private class SargaLspCustomization : LspCustomization() {
     override val codeActionsCustomizer = object : LspCodeActionsSupport() {
         override fun createIntentionAction(server: LspServer, codeAction: CodeAction): LspIntentionAction? =
             when (codeAction.kind) {
-                CodeActionKind.SourceOrganizeImports, CodeActionKind.RefactorRewrite -> null
+                CodeActionKind.SourceOrganizeImports -> SargaReviewedImports(server, codeAction)
+                CodeActionKind.RefactorRewrite -> null
                 else -> super.createIntentionAction(server, codeAction)
             }
     }

@@ -356,7 +356,7 @@ internal class SargaTextDocumentService(
             if (range.start == range.end) return@request emptyList()
             val options = gson.toJson(params.options)
             val changes = edit(evaluation, "format", null, range, options)?.changes.orEmpty()
-            changes.map { mapping.edit(it, document) ?: return@request emptyList() }
+            sourceRangeEdits(mapping, document, range, changes)
         }
 
     override fun codeAction(params: CodeActionParams): CompletableFuture<List<Either<Command, CodeAction>>> =

@@ -175,6 +175,8 @@ internal fun advertiseStaticAuthoring(
         server.semanticTokensProvider = SemanticTokensWithRegistrationOptions(legend, true)
     }
     if (client.inlayHint?.dynamicRegistration == false) server.setInlayHintProvider(true)
+    if (client.formatting?.dynamicRegistration == false) server.setDocumentFormattingProvider(true)
+    if (client.rangeFormatting?.dynamicRegistration == false) server.setDocumentRangeFormattingProvider(true)
     advertiseStaticNavigation(server, client)
 }
 

@@ -40,7 +40,7 @@ internal class IntellijEditorPresentationTest : IntellijSdkPlatformTestCase() {
             org.eclipse.lsp4j.CodeAction("Fix source reference").apply {
                 kind = org.eclipse.lsp4j.CodeActionKind.QuickFix
             }
-        assertNull(actions.createIntentionAction(client, organize))
+        assertTrue(actions.createIntentionAction(client, organize) is SargaReviewedImports)
         assertNull(actions.createIntentionAction(client, rewrite))
         assertEquals(quickFix.title, actions.createIntentionAction(client, quickFix)?.text)
         assertSame(

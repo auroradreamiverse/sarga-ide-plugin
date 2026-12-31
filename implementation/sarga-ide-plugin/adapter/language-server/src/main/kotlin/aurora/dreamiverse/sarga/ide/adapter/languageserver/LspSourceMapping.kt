@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionItem as SargaCompletion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic as SargaDiagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEdit
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
@@ -215,3 +216,15 @@ internal fun LspSourceMapping.outline(
             ?.let { authored(it, current) } ?: selection
     return DocumentSymbol(symbol.label, kind, extent, selection, symbol.detail)
 }
+
+internal fun sourceRangeEdits(
+    mapping: LspSourceMapping,
+    document: LspDocument,
+    selection: SourceRange,
+    changes: List<SourceEdit>,
+): List<TextEdit> =
+    changes.map { change ->
+        val range = change.span.range
+        if (range.start < selection.start || range.end > selection.end) return emptyList()
+        mapping.edit(change, document) ?: return emptyList()
+    }
