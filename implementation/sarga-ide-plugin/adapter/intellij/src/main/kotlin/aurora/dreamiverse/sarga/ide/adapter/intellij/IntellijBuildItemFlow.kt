@@ -34,7 +34,15 @@ internal class IntellijBuildItemFlow(
         val review = requests.read { it.reviewBuildItem(query) }
         val text = describe(review)
         withContext(Dispatchers.EDT) {
-            val view = IntellijBuildItemReviewView(requests, review, text) { scope -> start(review, text, scope) }
+            val view =
+                IntellijBuildItemReviewView(
+                    requests,
+                    review,
+                    text,
+                    IntellijRunProgressView(project),
+                ) { scope, observe ->
+                    start(review, text, scope, observe)
+                }
             val file = SargaEditorFile("Sarga Run", view, view)
             FileEditorManager.getInstance(project).openFile(file, true)
         }
@@ -44,6 +52,7 @@ internal class IntellijBuildItemFlow(
         review: BuildItemReview,
         text: String,
         scope: Uri?,
+        observe: (SargaProgress) -> Unit,
     ): BuildOutput? {
         val target = review.query.target
         val draft =
@@ -69,7 +78,7 @@ internal class IntellijBuildItemFlow(
         val request = draft.copy(grant = grant)
         val diagnostics = requests.read { it.validateBuild(request) }
         diagnostics.firstOrNull { it.severity == "error" }?.let { error(it.description()) }
-        return project.service<IntellijRunDebugViews>().buildOutput(request, showConsole = false)
+        return project.service<IntellijRunDebugViews>().buildOutput(request, showConsole = false, observe = observe)
     }
 
     private fun describe(review: BuildItemReview): String {
@@ -106,7 +115,8 @@ private class IntellijBuildItemReviewView(
     requests: IntellijRequests,
     review: BuildItemReview,
     details: String,
-    build: suspend (Uri?) -> BuildOutput?,
+    private val progress: IntellijRunProgressView,
+    build: suspend (Uri?, (SargaProgress) -> Unit) -> BuildOutput?,
 ) : JPanel(BorderLayout()),
     Disposable {
     private var job: Job? = null
@@ -144,21 +154,22 @@ private class IntellijBuildItemReviewView(
             BorderLayout.NORTH,
         )
         add(JBScrollPane(area), BorderLayout.CENTER)
-        cache.addActionListener { area.text = reviewText() }
+        add(progress, BorderLayout.SOUTH)
+        cache.addActionListener {
+            progress.begin()
+            area.text = reviewText()
+        }
         submit.addActionListener {
             if (job?.isActive == true || review.diagnostics.isNotEmpty()) return@addActionListener
             val selected = scope()
+            val observe = progress.begin()
             submit.isEnabled = false
             cache.isEnabled = false
             job =
                 requests.launchOperation {
                     try {
-                        val output = build(selected)
-                        withContext(Dispatchers.EDT) {
-                            area.text =
-                                reviewText() +
-                                output?.produced.orEmpty().joinToString("") { "\n${it.format} · ${it.uri}" }
-                        }
+                        val output = build(selected, observe)
+                        withContext(Dispatchers.EDT) { progress.complete(output) }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (problem: IllegalStateException) {
@@ -175,5 +186,6 @@ private class IntellijBuildItemReviewView(
 
     override fun dispose() {
         job?.cancel()
+        progress.close()
     }
 }

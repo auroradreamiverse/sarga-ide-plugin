@@ -116,17 +116,37 @@ internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
                     button.doClick()
                     awaitPackageDetails(form, "Primary · unreal.game.archive · current-course-package")
                 }
+                selectPackageStage(form, "compile · Reused", "compile.log")
+                assertFalse(
+                    UIUtil
+                        .findComponentsOfType(
+                            form,
+                            JButton::class.java,
+                        ).any { it.text.contains("current-course-package") },
+                )
+                selectPackageStage(form, "package · Completed", "current-course-package")
             } finally {
                 editors.closeFile(file)
             }
         }
+
+    private fun selectPackageStage(
+        form: javax.swing.JComponent,
+        label: String,
+        evidence: String,
+    ) {
+        val button = UIUtil.findComponentsOfType(form, JButton::class.java).single { it.text == label }
+        button.doClick()
+        awaitPackageDetails(form, evidence)
+    }
 
     private fun packageReceipt(
         target: TargetRef,
         fresh: BuildAction,
     ) {
         nativeExchange("build") {
-            val request = decode<WorkflowInput<BuildRequest>>(it).input
+            val sent = decode<WorkflowInput<BuildRequest>>(it)
+            val request = sent.input
             assertEquals(fresh, request.declaredAction)
             val receipt =
                 ArtefactRef(
@@ -138,6 +158,35 @@ internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
                     null,
                     receiptId = "current-course-package",
                 )
+            val token = checkNotNull(sent.progressToken)
+            val reported =
+                Diagnostic("REUSED", "info", "Current binary", null, null, null, logReferences = listOf("compile.log"))
+            requests.progress(
+                token,
+                SargaProgress(
+                    "compilation/compile",
+                    null,
+                    emptyList(),
+                    listOf(reported),
+                    null,
+                    OperationPhase.REUSED,
+                    "sdk-package",
+                    1,
+                ),
+            )
+            requests.progress(
+                token,
+                SargaProgress(
+                    "game/package",
+                    100,
+                    listOf(receipt),
+                    emptyList(),
+                    null,
+                    OperationPhase.COMPLETED,
+                    "sdk-package",
+                    2,
+                ),
+            )
             CompletableFuture.completedFuture(
                 reply(BuildOutput(request, receipt, listOf(receipt), false, emptyList())),
             )
@@ -150,7 +199,8 @@ internal class IntellijBoundEntryReplyTest : IntellijNativeReplyTestCase() {
     ) = interact {
         withTimeout(12_000) {
             while (!withContext(Dispatchers.EDT) {
-                    UIUtil.findComponentsOfType(form, JBTextArea::class.java).any { expected in it.text }
+                    UIUtil.findComponentsOfType(form, JBTextArea::class.java).any { expected in it.text } ||
+                        UIUtil.findComponentsOfType(form, JButton::class.java).any { expected in it.text }
                 }
             ) {
                 delay(25)

@@ -45,13 +45,14 @@ internal suspend fun openGameBuildView(
                 scopeLabel,
                 offered,
                 ::catalogue,
-            ) { action ->
+                IntellijRunProgressView(project),
+            ) { action, observe ->
                 val request = choices.review(target, action, null) ?: return@IntellijGameBuildView null
                 val diagnostics = requests.read { it.validateBuild(request) }
                 check(
                     diagnostics.none { it.severity == "error" },
                 ) { diagnostics.joinToString("\n") { it.description() } }
-                project.service<IntellijRunDebugViews>().buildOutput(request, showConsole = false)
+                project.service<IntellijRunDebugViews>().buildOutput(request, showConsole = false, observe = observe)
             }
         FileEditorManager.getInstance(project).openFile(SargaEditorFile("Sarga Run", JBScrollPane(form), form), true)
     }
@@ -62,14 +63,14 @@ private class IntellijGameBuildView(
     private val label: String,
     offered: List<BuildAction>,
     private val refresh: suspend () -> List<BuildAction>,
-    private val build: suspend (BuildAction) -> BuildOutput?,
+    private val progress: IntellijRunProgressView,
+    private val build: suspend (BuildAction, (SargaProgress) -> Unit) -> BuildOutput?,
 ) : JPanel(BorderLayout()),
     Disposable {
     private var actions = offered
     private var selected = offered.firstOrNull()
     private var job: Job? = null
     private var message = ""
-    private var completed: BuildOutput? = null
     private val form = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
     private val submit = JButton("Build", AllIcons.Actions.BuildLoadChanges)
 
@@ -89,6 +90,7 @@ private class IntellijGameBuildView(
 
     override fun dispose() {
         job?.cancel()
+        progress.close()
     }
 
     private fun render(running: Boolean = false) {
@@ -114,7 +116,7 @@ private class IntellijGameBuildView(
             form.add(JBLabel("Cold is unavailable for SDK-managed builds."))
             val problems = action.prerequisites.map { it.message } + message
             if (problems.any(String::isNotBlank)) form.add(text(problems.filter(String::isNotBlank).joinToString("\n")))
-            completed?.let { form.add(detail("Run Results", resolved(it))) }
+            form.add(progress)
         }
         form.revalidate()
         form.repaint()
@@ -137,7 +139,7 @@ private class IntellijGameBuildView(
                 isEnabled = !running
                 addActionListener {
                     selected = choices[selectedItem]
-                    completed = null
+                    progress.begin()
                     message = ""
                     render()
                 }
@@ -147,14 +149,14 @@ private class IntellijGameBuildView(
 
     private fun start(action: BuildAction) {
         if (job?.isActive == true || action.prerequisites.isNotEmpty()) return
-        completed = null
+        val observe = progress.begin()
         message = ""
         render(running = true)
         job =
             requests.launchOperation {
                 try {
-                    val result = build(action)
-                    withContext(Dispatchers.EDT) { completed = result }
+                    val result = build(action, observe)
+                    withContext(Dispatchers.EDT) { progress.complete(result) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (problem: IllegalStateException) {
@@ -212,12 +214,6 @@ private class IntellijGameBuildView(
             "Inputs · ${action.native?.inputIds.orEmpty().joinToString().ifEmpty { "No input receipts required" }}",
             "Revision · ${action.inputRevision}",
         ).joinToString("\n")
-
-    private fun resolved(output: BuildOutput): String =
-        output.produced.joinToString("\n") { ref ->
-            val primary = if (ref == output.primary) "Primary · " else ""
-            "$primary${ref.format} · ${ref.receiptId ?: ref.identity} · ${ref.uri}"
-        }
 
     private data class Field(
         val label: String,

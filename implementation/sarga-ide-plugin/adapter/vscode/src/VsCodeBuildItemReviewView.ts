@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { BuildItemReview } from "./BuildHierarchyProtocol";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
-import type { BuildOutput } from "./SargaProtocol";
+import { VsCodeRunProgress, type BuildResultActions } from "./VsCodeRunProgress";
+import type { BuildOutput, OperationProgress } from "./SargaProtocol";
 
 export const warmCache = "Warm · Reuse when current";
 
@@ -14,21 +15,26 @@ export function cacheSummary(scope?: string): string {
 }
 
 export function openBuildItemReviewView(views: ReadOnlyViews, review: BuildItemReview, details: string,
-    build: (scope?: string) => Promise<BuildOutput | undefined>): void {
+    build: (scope: string | undefined, observe: (event: OperationProgress<BuildOutput>) => void) => Promise<BuildOutput | undefined>,
+    resultActions?: BuildResultActions): void {
+    const progress = new VsCodeRunProgress(resultActions);
     let scope: string | undefined;
     let busy = false;
     let disposed = false;
     let status = "";
-    let results: readonly string[] = [];
     const script = `document.addEventListener("change", event => {
         if (event.target.id === "cache") host.postMessage({ action: event.target.value });
     });`;
     const panel = views.presentationPanel("Sarga Run", render(), [], true, event => {
+        if (event.startsWith("step:") || event.startsWith("result")) {
+            void progress.select(event, update).catch(showFailure);
+            return;
+        }
         if (busy) return;
         if (event === "build" && !review.diagnostics.length) void start();
         else if (event === "warm" || (event === "cold" && review.refreshScope)) {
             scope = event === "cold" ? review.refreshScope : undefined;
-            results = [];
+            progress.reset();
             status = "";
             update();
         }
@@ -41,17 +47,24 @@ export function openBuildItemReviewView(views: ReadOnlyViews, review: BuildItemR
     async function start(): Promise<void> {
         busy = true;
         status = "";
-        results = [];
+        progress.reset();
         update();
         try {
-            const output = await build(scope);
-            results = output?.produced.map(ref => `${ref.format} · ${ref.receiptId ?? ref.identity} · ${ref.uri}`) ?? [];
+            progress.complete(await build(scope, event => {
+                progress.report(event);
+                update();
+            }));
         } catch (failure) {
             status = failure instanceof Error ? failure.message : String(failure);
         } finally {
             busy = false;
             update();
         }
+    }
+
+    function showFailure(failure: unknown): void {
+        status = failure instanceof Error ? failure.message : String(failure);
+        update();
     }
 
     function render(): string {
@@ -70,6 +83,6 @@ button:disabled{opacity:.55;cursor:default}[role=status]{color:var(--vscode-erro
 </select></label><p><small>${escapeHtml(cacheDetail)}</small></p>
 <article>${escapeHtml(details)}</article>
 ${status ? `<p role="status">${escapeHtml(status)}</p>` : ""}
-${results.length ? `<section><h2>Run Results</h2><ul>${results.map(result => `<li>${escapeHtml(result)}</li>`).join("")}</ul></section>` : ""}`;
+${progress.render()}`;
     }
 }

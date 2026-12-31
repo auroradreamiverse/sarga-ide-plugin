@@ -26,6 +26,7 @@ export interface Diagnostic {
     readonly message: string;
     readonly sourceLocation?: { readonly file: string; readonly line?: number; readonly column?: number };
     readonly logReferences?: readonly string[];
+    readonly log?: ArtefactRef;
 }
 
 export interface CapabilitySet {
@@ -135,6 +136,7 @@ export interface ArtefactRef {
     readonly source?: SourceSpan;
     readonly receiptId?: string;
     readonly nativeOperationId?: string;
+    readonly buildEvidence?: { readonly stageId: string; readonly toolchain: string };
     readonly launch?: {
         readonly entries: readonly string[];
         readonly roles: readonly string[];

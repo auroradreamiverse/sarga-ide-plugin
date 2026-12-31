@@ -97,6 +97,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
     suspend fun buildOutput(
         selection: BuildRequest,
         showConsole: Boolean = true,
+        observe: (SargaProgress) -> Unit = {},
     ): BuildOutput {
         val console = if (showConsole) views.console("Build ${selection.target.target}") else null
         val published = ConcurrentHashMap.newKeySet<ArtefactRef>()
@@ -106,6 +107,7 @@ internal class IntellijRunDebugViews(private val project: Project) {
                 selection.target,
                 selection,
                 { progress ->
+                    observe(progress)
                     if (console != null) {
                         val update = progress.copy(outputs = progress.outputs.filter(published::add))
                         render(console, update)

@@ -16,6 +16,7 @@ import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { ReadOnlyViews } from "./ReadOnlyViews";
 import { openGameBuildView } from "./VsCodeGameBuildView";
 import { cacheApproval, cacheSummary, openBuildItemReviewView } from "./VsCodeBuildItemReviewView";
+import type { BuildResultActions } from "./VsCodeRunProgress";
 import { diagnosticMessage } from "./WorkflowRequests";
 import { sameTreeTarget } from "./VsCodeProjectTree";
 import { VsCodeRuntimeInspection } from "./VsCodeRuntimeInspection";
@@ -75,6 +76,7 @@ export class VsCodeRunDebugViews {
         private readonly output: vscode.LogOutputChannel,
         private readonly views: ReadOnlyViews,
         private readonly onRunsChanged: (target: TargetRef) => void = () => {},
+        private readonly buildResults?: BuildResultActions,
     ) {
         this.inspection = new VsCodeRuntimeInspection(requests, views);
     }
@@ -301,7 +303,7 @@ export class VsCodeRunDebugViews {
             "Build output · Sarga plan archive",
             ...review.diagnostics.map(item => item.message),
         ].join("\n");
-        openBuildItemReviewView(this.views, review, details, async refreshScope => {
+        openBuildItemReviewView(this.views, review, details, async (refreshScope, observe) => {
             const grant = await reviewGrant(target.workspace, "compile", cacheApproval(review.fingerprint, refreshScope),
                 "Build the selected Sarga item?", details + "\n" + cacheSummary(refreshScope));
             if (!grant) return undefined;
@@ -311,22 +313,22 @@ export class VsCodeRunDebugViews {
             };
             const diagnostics = await this.requests.read<readonly Diagnostic[]>("sarga/build/validate", request);
             if (diagnostics.some(issue => issue.severity === "error")) throw new Error(diagnosticMessage(diagnostics));
-            return this.executeBuild(request, false);
-        });
+            return this.executeBuild(request, false, observe);
+        }, this.buildResults);
     }
 
     async gameBuild(target: TargetRef, label: string, entry?: string): Promise<void> {
         const catalogue = async () => (await this.buildCatalogue(target))
             .filter(action => !entry || action.native?.entryIds.includes(entry));
-        openGameBuildView(this.views, label, await catalogue(), catalogue, async action => {
+        openGameBuildView(this.views, label, await catalogue(), catalogue, async (action, observe) => {
             const role = action.roles[0];
             if (!role) throw new Error("The selected build has no SDK role.");
             const request = await this.reviewDeclaredBuild(target, action, role);
             if (!request) return undefined;
             const diagnostics = await this.requests.read<readonly Diagnostic[]>("sarga/build/validate", request);
             if (diagnostics.some(issue => issue.severity === "error")) throw new Error(diagnosticMessage(diagnostics));
-            return this.executeBuild(request, false);
-        });
+            return this.executeBuild(request, false, observe);
+        }, this.buildResults);
     }
 
     async buildContext(choice: ContextualActionCandidate): Promise<void> {
@@ -347,7 +349,8 @@ export class VsCodeRunDebugViews {
         if (request) await this.executeBuild(request);
     }
 
-    private async executeBuild(request: BuildRequest, showOutput = true): Promise<BuildOutput> {
+    private async executeBuild(request: BuildRequest, showOutput = true,
+        observe?: (event: OperationProgress<BuildOutput>) => void): Promise<BuildOutput> {
         if (showOutput) this.output.show(true);
         const published = new Set<string>();
         const publish = (outputs: readonly ArtefactRef[]) => {
@@ -359,7 +362,10 @@ export class VsCodeRunDebugViews {
             }
         };
         const result = await this.requests.run<BuildOutput>("sarga/build/start", request, "Building Sarga target",
-            update => publish(update.outputs));
+            update => {
+                publish(update.outputs);
+                observe?.(update);
+            });
         publish(result.produced);
         this.output.info(`Build ${result.reused ? "reused" : "completed"} · ${request.role} · ${request.action}`);
         return result;

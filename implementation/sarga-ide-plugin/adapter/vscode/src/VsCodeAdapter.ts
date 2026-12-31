@@ -19,6 +19,8 @@ import { VsCodeRunConfigurations } from "./VsCodeRunConfigurations";
 import { VsCodeTesting } from "./VsCodeTesting";
 import { VsCodePresentationActivation } from "./VsCodePresentationActivation";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
+import type { ActionContextResult, ContextualActionCandidate } from "./ActionContextProtocol";
+import type { BuildResultActions } from "./VsCodeRunProgress";
 import type { ArtefactRef } from "./SargaProtocol";
 
 export class VsCodeAdapter {
@@ -46,7 +48,8 @@ export class VsCodeAdapter {
         const requests = new SargaRequests(this.source.client, this.output);
         this.projects = new VsCodeProjectActions(this.source, requests);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
-        this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views);
+        this.execution = new VsCodeRunDebugViews(context, requests, this.projects, this.output, this.views,
+            undefined, this.buildResultActions(requests));
         this.tree = new VsCodeProjectTree(this.source, new ProjectTreeInventory(requests), {
             storyboards: (workspace, token) => this.creative.workspaceStoryboards(workspace, token),
             openBoard: ref => this.creative.openProjectBoard(ref),
@@ -100,6 +103,28 @@ export class VsCodeAdapter {
             ["results.open", inspectSaved],
             ["results.inspect", inspectSaved],
         ]);
+    }
+
+    private buildResultActions(requests: SargaRequests): BuildResultActions {
+        const labels = {
+            "results.open": "Open Result", "run.saved-build": "Run Saved Build", "results.delivery": "Review Delivery",
+        } as const;
+        return async (ref, action) => {
+            const selection = { workspace: ref.target?.workspace, subject: { evidence: { result: ref } } };
+            const same = (choice: ContextualActionCandidate) => {
+                const exact = choice.evidence?.ref;
+                return !!exact && exact.receiptId === ref.receiptId && exact.identity === ref.identity && exact.uri === ref.uri;
+            };
+            if (action) {
+                await this.contextual.openSelection(selection, action, candidate => same(candidate) && !candidate.diagnostic);
+                return [];
+            }
+            const context = await requests.read<ActionContextResult>("sarga/actions/context", selection);
+            return (Object.keys(labels) as Array<keyof typeof labels>).flatMap(id =>
+                context.actions.some(choice => choice.id === id && !choice.diagnostic &&
+                    choice.candidates.some(candidate => same(candidate) && !candidate.diagnostic))
+                    ? [{ id, title: labels[id] }] : []);
+        };
     }
 
     private openResult(ref: ArtefactRef): Promise<void> {

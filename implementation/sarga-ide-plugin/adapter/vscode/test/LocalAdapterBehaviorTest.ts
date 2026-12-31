@@ -111,6 +111,7 @@ test("reviews the exact SDK package in Build and requires fresh approval after a
     const packageReceipt: ArtefactRef = { target: owner, uri: root.toString() + "build/Course",
         format: "unreal.game.archive", receiptId: "course-package", identity: "e".repeat(64) };
     const submitted: BuildRequest[] = [];
+    const resultActions: string[] = [];
     let loads = 0;
     const views = new ReadOnlyViews();
     const log = editor.window.createOutputChannel() as unknown as vscode.LogOutputChannel;
@@ -130,15 +131,24 @@ test("reviews the exact SDK package in Build and requires fresh approval after a
             assert.deepEqual(request.declaredAction, fresh);
             return [] as T;
         },
-        async run<T>(method: string, input: unknown): Promise<T> {
+        async run<T>(method: string, input: unknown, _title: string, observe?: (event: OperationProgress<T>) => void): Promise<T> {
             assert.equal(method, "sarga/build/start");
             const request = input as BuildRequest;
             assert.deepEqual(request.declaredAction, fresh);
             submitted.push(request);
+            observe?.({ operationId: "sdk-package", sequence: 1, stage: "compilation/compile",
+                phase: OperationPhase.Reused, diagnostics: [{ code: "REUSED", severity: "info", message: "Current binary",
+                    logReferences: ["compile.log"] }], outputs: [] });
+            observe?.({ operationId: "sdk-package", sequence: 2, stage: "game/package",
+                phase: OperationPhase.Completed, diagnostics: [], outputs: [packageReceipt] });
             const output: BuildOutput = { request, primary: { ...packageReceipt }, produced: [packageReceipt], reused: false };
             return output as T;
         },
-    }, { activeTarget: async () => undefined }, log, views);
+    }, { activeTarget: async () => undefined }, log, views, undefined, async (ref, action) => {
+        assert.deepEqual(ref, packageReceipt);
+        if (action) resultActions.push(action);
+        return [{ id: "run.saved-build", title: "Run Saved Build" }];
+    });
     const selectPlatform = (platform: string) => `(() => {
         const select = Array.from(document.querySelectorAll("label")).find(label => label.textContent.startsWith("Platform")).querySelector("select");
         select.value = Array.from(select.options).find(option => option.textContent === ${JSON.stringify(platform)}).value;
@@ -162,6 +172,17 @@ test("reviews the exact SDK package in Build and requires fresh approval after a
         assert.equal(submitted.length, 1);
         assert.equal(submitted[0].role, "client");
         assert.equal(submitted[0].platform, "Mac");
+        assert.match(String(form.evaluate('document.querySelector(".run-graph").textContent')), /compile.*Reused/su);
+        form.evaluate(`document.querySelector('[data-action="step:0"]').click()`);
+        assert.match(String(form.evaluate('document.querySelector(".run-step").textContent')), /compile\.log/u);
+        assert.equal(form.evaluate('document.querySelector(".run-step").textContent.includes("course-package")'), false);
+        form.evaluate(`document.querySelector('[data-action="step:1"]').click()`);
+        assert.equal(form.evaluate('document.querySelector(".run-step").textContent.includes("compile.log")'), false);
+        form.evaluate(`document.querySelector('[data-action="result:0"]').click()`);
+        await assertWebview(local, "Sarga Run", `document.querySelector('[data-action="result-action:0"]')?.textContent === "Run Saved Build"`);
+        assert.equal(form.evaluate('document.querySelector(".run-step").textContent.includes("Review Delivery")'), false);
+        form.evaluate(`document.querySelector('[data-action="result-action:0"]').click()`);
+        assert.deepEqual(resultActions, ["run.saved-build"]);
     } finally {
         views.dispose();
         log.dispose();

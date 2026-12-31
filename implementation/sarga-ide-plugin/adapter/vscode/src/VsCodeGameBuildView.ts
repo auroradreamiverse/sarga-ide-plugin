@@ -1,6 +1,7 @@
 import { warmCache } from "./VsCodeBuildItemReviewView";
 import { escapeHtml, type ReadOnlyViews } from "./ReadOnlyViews";
-import type { BuildAction, BuildOutput } from "./SargaProtocol";
+import { VsCodeRunProgress, type BuildResultActions } from "./VsCodeRunProgress";
+import type { BuildAction, BuildOutput, OperationProgress } from "./SargaProtocol";
 
 const packageAction = (action: BuildAction) => action.stages.some(stage => stage === "package" || stage === "sign");
 const stageLabel = (action: BuildAction) => packageAction(action) ? "Package" : "Build";
@@ -16,39 +17,53 @@ const fields = [
 ];
 
 export function openGameBuildView(views: ReadOnlyViews, owner: string, offered: readonly BuildAction[],
-    refresh: () => Promise<readonly BuildAction[]>, build: (action: BuildAction) => Promise<BuildOutput | undefined>): void {
+    refresh: () => Promise<readonly BuildAction[]>,
+    build: (action: BuildAction, observe: (event: OperationProgress<BuildOutput>) => void) => Promise<BuildOutput | undefined>,
+    resultActions?: BuildResultActions): void {
+    const progress = new VsCodeRunProgress(resultActions);
     let actions = offered;
     let selected = offered[0];
     let running = false;
     let message = "";
-    let completed: BuildOutput | undefined;
     const script = `document.addEventListener("change", event => {
         if (event.target.matches("select[data-choice]")) host.postMessage({ action: "select:" + event.target.value });
     });`;
     const panel = views.presentationPanel("Sarga Run", render(), [], true, event => {
+        if (event.startsWith("step:") || event.startsWith("result")) {
+            void progress.select(event, update).catch(failure => {
+                message = failure instanceof Error ? failure.message : String(failure);
+                update();
+            });
+            return;
+        }
         if (running) return;
         if (event.startsWith("select:")) {
             const choice = actions[Number(event.slice("select:".length))];
             if (!choice) return;
             selected = choice;
-            completed = undefined;
+            progress.reset();
             message = "";
             update();
         } else if (event === "build" && selected && !selected.prerequisites.length) {
             void run(selected);
         }
     }, script);
-    const update = () => views.updatePresentationPanel(panel, "Sarga Run", render(), [], true, script);
     let disposed = false;
+    const update = () => {
+        if (!disposed) views.updatePresentationPanel(panel, "Sarga Run", render(), [], true, script);
+    };
     panel.onDidDispose(() => { disposed = true; });
 
     async function run(action: BuildAction): Promise<void> {
         running = true;
         message = "";
-        completed = undefined;
+        progress.reset();
         update();
         try {
-            completed = await build(action);
+            progress.complete(await build(action, event => {
+                progress.report(event);
+                if (!disposed) update();
+            }));
         } catch (failure) {
             message = failure instanceof Error ? failure.message : String(failure);
             if (/sdk\.build-selection-stale|[A-Z_]*BUILD[A-Z_]*STALE/u.test(message)) {
@@ -85,8 +100,6 @@ export function openGameBuildView(views: ReadOnlyViews, owner: string, offered: 
         const signed = action.stages.includes("sign") ? "Sign stage · SDK prerequisites below" : "No sign stage declared";
         const inputs = action.native?.inputIds.join(", ") || "No input receipts required";
         const output = packageAction(action) ? "Package" : "SDK build output";
-        const results = completed?.produced.map(ref =>
-            `<li>${escapeHtml(ref.format)} · ${escapeHtml(ref.receiptId ?? ref.identity)} · ${escapeHtml(ref.uri)}${ref.receiptId === completed?.primary?.receiptId && ref.identity === completed?.primary?.identity && ref.uri === completed?.primary?.uri ? " · Primary" : ""}</li>`).join("");
         return `<style>
 .build-heading{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .build-heading h1{margin:.45rem 0 .95rem}.build-heading button{background:var(--vscode-button-background);color:var(--vscode-button-foreground);border-radius:3px}
@@ -110,7 +123,7 @@ export function openGameBuildView(views: ReadOnlyViews, owner: string, offered: 
 <dt>Revision</dt><dd>${escapeHtml(action.inputRevision)}</dd>
 </dl></section></div>
 ${problem([...action.prerequisites.map(issue => issue.message), message].filter(Boolean).join("\n"))}
-${results ? `<section><h2>Run Results</h2><ul>${results}</ul></section>` : ""}`;
+${progress.render()}`;
     }
 }
 
