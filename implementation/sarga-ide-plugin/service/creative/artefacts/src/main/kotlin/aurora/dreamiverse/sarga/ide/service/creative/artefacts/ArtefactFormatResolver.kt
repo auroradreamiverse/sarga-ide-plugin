@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.service.creative.artefacts
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProducerSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
@@ -21,7 +22,16 @@ internal class ArtefactFormatResolver {
                 )
             return Result.failure(listOf(diagnostic))
         }
-        val items = page.items.filter { view -> query.source?.let { matchesSource(it, view) } != false }
+        val items =
+            page.items.filter { view ->
+                val source = query.source
+                val selection = query.selection
+                when {
+                    selection != null -> matchesProducer(query, view)
+                    source != null -> matchesSource(source, view)
+                    else -> true
+                }
+            }
         return Result.success(page.copy(items = items.map(::summary)))
     }
 
@@ -48,6 +58,37 @@ internal class ArtefactFormatResolver {
 
     fun summary(view: ArtefactView): ArtefactView =
         view.copy(entries = emptyList(), members = emptyList(), representation = null, reconstructed = false)
+
+    private fun matchesProducer(
+        query: ArtefactQuery,
+        view: ArtefactView,
+    ): Boolean {
+        val scope = checkNotNull(query.selection)
+        val launch = view.ref.launch
+        val entries = launch?.entries.orEmpty()
+        val producerMatches =
+            !view.ref.receiptId.isNullOrBlank() &&
+                (scope.pipelineRef == null || scope.pipelineRef == view.metadata["pipelineRef"]) &&
+                (scope.graphRevision == null || scope.graphRevision == view.metadata["workflowGraphRevision"]) &&
+                (scope.entryId == null || scope.entryId in entries)
+        val source = query.source
+        return producerMatches && (source == null || matchesProducerSource(scope, source, view))
+    }
+
+    private fun matchesProducerSource(
+        scope: ArtefactProducerSelection,
+        source: SourceSpan,
+        view: ArtefactView,
+    ): Boolean {
+        val exact = view.ref.source
+        // A pipeline input or one of multiple sources does not identify this declaration as the producer.
+        return if (exact == null) {
+            scope.singleSourceDeclaration && view.metadata["pipelineRef"] == null &&
+                view.sources.singleOrNull() == source.uri
+        } else {
+            exact.uri == source.uri && exact.contentDigest == source.contentDigest && exact.range == source.range
+        }
+    }
 
     private fun matchesSource(
         source: SourceSpan,

@@ -1,0 +1,50 @@
+id: game
+label: Game
+revision: 1
+dialects: [kotlin, java]
+folderFields:
+  - {id: assemblies, label: Assemblies folder, suggestedName: assemblies}
+  - {id: components, label: Components folder, suggestedName: components}
+  - {id: delivery, label: Delivery folder, suggestedName: delivery}
+  - {id: testing, label: Tests folder, suggestedName: tests}
+  - {id: world, label: First world module, suggestedName: course}
+  - {id: component, label: First component module, suggestedName: prop}
+profiles:
+  - {id: unreal-desktop, label: Unreal desktop, revision: 1}
+files:
+  - {path: settings.gradle.kts, template: templates/settings.gradle.kts.template}
+  - {path: gradle.properties, template: templates/gradle.properties.template}
+moduleLayouts:
+  - id: component
+    sourceRoot: src/main/sarga
+    resourcesRoot: src/main/resources
+    measurementRoot: src/main/resources/measurement-sets
+    registerGradleModule: true
+  - id: content-assembly
+    sourceRoot: src/main/sarga
+    resourcesRoot: src/main/resources
+    measurementRoot: src/main/resources/measurement-sets
+    pipelinesRoot: pipeline
+    storyboardsRoot: storyboards
+    engineRoot: unreal
+    registerGradleModule: true
+  - id: delivery
+    sourceRoot: src/main/sarga
+    resourcesRoot: src/main/resources
+    pipelinesRoot: pipeline
+    registerGradleModule: true
+  - id: testing
+    sourceRoot: src/main/sarga
+    resourcesRoot: src/main/resources
+    pipelinesRoot: pipeline
+    targetKind: test
+    registerGradleModule: true
+modules:
+  - {id: component, path: "{components}/{component}", layout: component}
+  - {id: world, path: "{assemblies}/{world}", layout: content-assembly, dependsOn: [component]}
+  - {id: package, path: "{delivery}/package", layout: delivery, dependsOn: [world]}
+  - {id: launch, path: "{delivery}/launch", layout: delivery, dependsOn: [world]}
+  - {id: debug, path: "{delivery}/debug", layout: delivery, dependsOn: [world]}
+  - {id: automation, path: "{testing}/automation", layout: testing, dependsOn: [world]}
+  - {id: functional, path: "{testing}/functional", layout: testing, dependsOn: [world]}
+  - {id: gauntlet, path: "{testing}/gauntlet", layout: testing, dependsOn: [world]}

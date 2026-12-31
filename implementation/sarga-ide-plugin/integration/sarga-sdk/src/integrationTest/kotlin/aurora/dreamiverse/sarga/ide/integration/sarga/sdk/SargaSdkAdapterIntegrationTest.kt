@@ -10,7 +10,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceip
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
@@ -347,46 +346,6 @@ class SargaSdkAdapterIntegrationTest {
                 undeclared.diagnostics.single().message,
             )
             assertTrue(Files.notExists(project.root.resolve("build")))
-        }
-    }
-
-    @Test
-    fun returnsTheSdkStarterAsAReviewWithoutWritingIntoTheRequestedParent() {
-        val target = target()
-        val request =
-            ScaffoldRequest(
-                target.workspace,
-                directory.toUri(),
-                "ReviewLab",
-                "project",
-                target.sdk,
-                target.dialect,
-                null,
-                emptyList(),
-                emptySet(),
-                emptyList(),
-                wrapper = true,
-            )
-        SargaSdkAdapter().use { adapter ->
-            val files = value(adapter.prepareScaffold(request))
-            val paths = files.map { it.relativePath }.toSet()
-            assertTrue(paths.contains("settings.gradle.kts"), paths.toString())
-            assertTrue(paths.contains("build.gradle.kts"), paths.toString())
-            assertTrue(paths.none { it.startsWith("build/") || it.startsWith(".sarga/") }, paths.toString())
-            val settings = files.single { it.relativePath == "settings.gradle.kts" }
-            assertTrue(
-                settings.content
-                    .toByteArray()
-                    .decodeToString()
-                    .contains("rootProject.name = \"sarga-project\""),
-            )
-            assertTrue(files.single { it.relativePath == "gradlew" }.executable)
-            assertTrue(Files.notExists(directory.resolve(request.name)))
-            assertEquals("sdk.init", failureCode(adapter.prepareScaffold(request.copy(name = "../outside"))))
-            assertEquals(
-                "sdk.init",
-                failureCode(adapter.prepareScaffold(request.copy(sdk = directory.resolve("removed-sdk").toString()))),
-            )
         }
     }
 

@@ -2,11 +2,11 @@ import { isAbsolute, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import type { WorkspaceEdit as ProtocolEdit } from "vscode-languageclient/node";
-import type { ActionSource, SourceEditContext, SourceEditSelection } from "./ActionContextProtocol";
+import type { ActionContextResult, ActionContextSelection, ActionSource, SourceEditContext, SourceEditSelection } from "./ActionContextProtocol";
 import type { Diagnostic, TargetRef } from "./SargaProtocol";
 import { diagnosticMessage } from "./SargaRequests";
 import type { SargaRequests } from "./SargaRequests";
-import type { ContextualActionHandler, ContextualActionInvocation } from "./VsCodeContextualActions";
+import type { ContextualActionHandler, ContextualActionInvocation, VsCodeContextualActions } from "./VsCodeContextualActions";
 import { staleEdit, VsCodeEditReview } from "./VsCodeEditReview";
 import { sameTreeTarget } from "./VsCodeProjectTree";
 import type { VsCodeSourceFeatures } from "./VsCodeSourceFeatures";
@@ -46,6 +46,53 @@ export class VsCodeSourceActions {
         private readonly requests: Pick<SargaRequests, "read">,
         private readonly projects: Pick<VsCodeSourceFeatures, "projectFor">,
     ) {}
+
+    bindNative(contextual: Pick<VsCodeContextualActions, "openSelection">): vscode.Disposable[] {
+        const command = "sarga.reviewSourceRefactor";
+        const kinds = [
+            ["source.extract", vscode.CodeActionKind.RefactorExtract],
+            ["source.inline", vscode.CodeActionKind.RefactorInline],
+            ["source.move", vscode.CodeActionKind.Refactor.append("move")],
+            ["source.generate-members", vscode.CodeActionKind.RefactorRewrite],
+        ] as const;
+        const provider: vscode.CodeActionProvider = {
+            provideCodeActions: async (document, range, context, token) => {
+                if (context.triggerKind === vscode.CodeActionTriggerKind.Automatic && !context.only) return [];
+                if (context.only && !context.only.contains(vscode.CodeActionKind.Refactor) &&
+                    !vscode.CodeActionKind.Refactor.contains(context.only)) return [];
+                const owner = await this.projects.projectFor(document.uri);
+                const workspace = owner?.project?.workspace;
+                if (!workspace || token.isCancellationRequested) return [];
+                const selection: ActionContextSelection = {
+                    workspace, subject: { source: {
+                        uri: document.uri.toString(), version: document.version,
+                        range: { start: document.offsetAt(range.start), end: document.offsetAt(range.end) },
+                    } },
+                };
+                const result = await this.requests.read<ActionContextResult>("sarga/actions/context", selection, token);
+                if (token.isCancellationRequested || !("source" in selection.subject) ||
+                    document.version !== selection.subject.source.version) return [];
+                return kinds.flatMap(([id, kind]) => {
+                    const action = result.actions.find(item => item.id === id && !item.diagnostic &&
+                        item.candidates.some(candidate => !candidate.diagnostic));
+                    if (!action || (context.only && !context.only.contains(kind))) return [];
+                    if (id === "source.extract" && range.isEmpty) return [];
+                    const choice = new vscode.CodeAction(action.label, kind);
+                    choice.command = { command, title: action.label, arguments: [selection, id] };
+                    return [choice];
+                });
+            },
+        };
+        return [
+            vscode.commands.registerCommand(command, (selection: ActionContextSelection, action: string) => {
+                if (!kinds.some(([id]) => id === action)) throw staleEdit();
+                return contextual.openSelection(selection, action);
+            }),
+            vscode.languages.registerCodeActionsProvider({ scheme: "file", pattern: "**/*.sarga" }, provider, {
+                providedCodeActionKinds: kinds.map(([, kind]) => kind),
+            }),
+        ];
+    }
 
     handlers(): [string, ContextualActionHandler][] {
         const native: [string, ContextualActionHandler][] = commands.map(([id, command]) =>

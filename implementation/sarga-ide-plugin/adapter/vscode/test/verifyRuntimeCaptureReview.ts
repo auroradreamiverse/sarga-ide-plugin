@@ -7,6 +7,9 @@ import type { ArtefactRef, RunRef, RuntimeCapture, RuntimeObservation, TargetRef
 import { VsCodeRuntimeInspection } from "../src/VsCodeRuntimeInspection";
 import { sdkReviews, type ReviewReply } from "./SdkReviewFixture";
 import { assertInputValidation, chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import { until } from "./local/EditorPrompts";
+import { assertWebview, webviewTabs } from "./local/EditorWebviews";
+import { clickArchivedRunResult } from "./verifyRuntimeInspection";
 
 const topics = ["boundary", "process", "source"];
 
@@ -39,7 +42,6 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         ref: insights, metadata: { availability: "current" }, entries: [], diagnostics: [], sources: [],
         dependencyReceiptIds: [build.receiptId!], reconstructed: false,
     };
-    const comparison = { before: first.artefact.receiptId, after: second.artefact.receiptId, changed: ["process"] };
     const savedFrame = receipt("course-frame.png", "sarga-unreal-frame");
     const frameObservation = { ...checkpoint, captureKinds: ["unreal-frame"] };
     const captureQuery = { run: client, topics, observedAt: frameObservation.sequence, captureFrame: undefined };
@@ -85,31 +87,19 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
     const sdk = sdkReviews(target, [
         ...trace(first),
         ...trace(second),
-        { method: "sarga/runtime/compare", input: { before: first, after: second }, result: comparison },
         { method: "sarga/runtime/inspect", input: { run: client, topics }, result: checkpoint },
         { method: "sarga/runtime/inspect", input: { run: client, topics }, result: checkpoint },
         { method: "sarga/runtime/inspect", input: { run: client, topics, observedAt: checkpoint.sequence, captureFrame: 8 }, result: expired },
-        inventory,
-        { method: "sarga/artefacts/open", input: insights, result: saved },
-        { method: "sarga/runtime/openSavedInsights", input: { selection: insights }, grantAction: "inspection.open-native",
-            grantFingerprint: insights.identity, result: "Opened saved Course Insights trace" },
         { method: "sarga/runtime/inspect", input: { run: client, topics }, result: { mode: "live", sequence: 10, revision: "no-frames" } },
         { method: "sarga/runtime/inspect", input: { run: client, topics }, result: frameObservation },
         { method: "sarga/runtime/inspect", input: { run: client, topics }, result: frameObservation },
         { method: "sarga/runtime/capture", input: { query: captureQuery, kind: "unreal-frame", reviewedObservation: frameObservation },
             grantAction: "inspection.capture", result: { run: client, kind: "unreal-frame", artefact: savedFrame } },
         { method: "sarga/artefacts/open", input: savedFrame, result: frameView },
-        inventory,
-        { method: "sarga/artefacts/open", input: insights, result: { ...saved, representation: "Reviewed Course trace contents" } },
         { method: "sarga/runtime/inspect", input: { run: client, topics }, result: traceObservation },
         { method: "sarga/runtime/inspect", input: { run: client, topics }, result: traceObservation },
         { method: "sarga/runtime/capture", input: { query: captureQuery, kind: "trace", reviewedObservation: traceObservation },
             grantAction: "inspection.capture", result: { ...first, artefact: { ...first.artefact, receiptId: undefined } } },
-        { ...inventory, result: { revision: "captures-2", items: [{ ref: insights, metadata: { availability: "stale" } }] } },
-        { ...inventory, result: { revision: "captures-3", items: [{ ref: savedFrame, metadata: { availability: "current" } }] } },
-        { method: "sarga/artefacts/open", input: savedFrame, result: { ...saved, ref: savedFrame } },
-        operationInventory,
-        captureInventory,
         operationInventory,
         captureInventory,
         { method: "sarga/artefacts/open", input: written, result: output },
@@ -127,34 +117,17 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
     const inspection = new VsCodeRuntimeInspection(sdk.requests, views);
     try {
         for (const capture of [first, second]) {
-            const command = inspection.show(capture.run, target, true);
+            const command = inspection.captureContext(capture.run);
             await chooseDialogButton(portFile, "Save this SDK runtime capture?", "Approve");
             await command;
             await assertEvidence(`"sequence": ${capture.observationSequence}`);
         }
 
-        const compare = inspection.show(undefined, target, false);
-        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Compare recent captures");
-        await chooseQuickPickItem(portFile, "First runtime capture", "client");
-        await chooseQuickPickItem(portFile, "Second runtime capture", "trace");
-        await compare;
-        await assertEvidence('"before": "before-trace"', '"after": "after-trace"');
-
-        const cancelFirst = inspection.show(undefined, target, false);
-        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Compare recent captures");
-        await dismissQuickInput(portFile, "First runtime capture");
-        await cancelFirst;
-        const cancelSecond = inspection.show(undefined, target, false);
-        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Compare recent captures");
-        await chooseQuickPickItem(portFile, "First runtime capture", "client");
-        await dismissQuickInput(portFile, "Second runtime capture");
-        await cancelSecond;
-
-        const cancelKind = inspection.show(client, target, true);
+        const cancelKind = inspection.captureContext(client);
         await dismissQuickInput(portFile, "Sarga runtime capture");
         await cancelKind;
 
-        const invalid = assert.rejects(inspection.show(client, target, true), /Frame 8 expired at this checkpoint/u);
+        const invalid = assert.rejects(inspection.captureContext(client), /Frame 8 expired at this checkpoint/u);
         await chooseQuickPickItem(portFile, "Sarga runtime capture", "unreal-frame");
         for (const frame of ["-1", "999999999999999999999999"]) {
             await fillInputBox(portFile, "Sarga frame index", frame);
@@ -164,92 +137,62 @@ export async function verifyRuntimeCaptureReview(root: vscode.Uri, portFile: str
         await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
         await invalid;
 
-        const open = inspection.show(undefined, target, false);
-        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Saved evidence");
-        await chooseQuickPickItem(portFile, "Saved Sarga runtime receipt", "sarga-unreal-insights");
-        await chooseQuickPickItem(portFile, "Saved Insights trace", "Open in Unreal Insights");
-        await chooseDialogButton(portFile, "Open the saved trace in Unreal Insights?", "Approve");
-        await open;
-        await assertEvidence("Opened saved Course Insights trace");
-
-        await assert.rejects(inspection.show(client, target, true), /no captures for this checkpoint/u);
-        const cancel = inspection.show(client, target, true);
+        await assert.rejects(inspection.captureContext(client), /no captures for this checkpoint/u);
+        const cancel = inspection.captureContext(client);
         await dismissQuickInput(portFile, "Sarga frame index");
         await cancel;
 
-        const remote = assert.rejects(inspection.show(client, target, true), /did not return a local capture file/u);
+        const remote = assert.rejects(inspection.captureContext(client), /did not return a local capture file/u);
         await fillInputBox(portFile, "Sarga frame index", "");
         await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
         await chooseDialogButton(portFile, "Save this SDK runtime capture?", "Approve");
         await remote;
 
-        const details = inspection.show(undefined, target, false);
-        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Saved evidence");
-        await chooseQuickPickItem(portFile, "Saved Sarga runtime receipt", "sarga-unreal-insights");
-        await chooseQuickPickItem(portFile, "Saved Insights trace", "View receipt");
-        await details;
-        await assertEvidence("Reviewed Course trace contents");
-
-        const cancelledCapture = inspection.show(client, target, true);
+        const cancelledCapture = inspection.captureContext(client);
         await chooseDialogButton(portFile, "Save this SDK runtime capture?", "Cancel");
         await cancelledCapture;
-        const noReceipt = assert.rejects(inspection.show(client, target, true), /did not return a capture receipt/u);
+        const noReceipt = assert.rejects(inspection.captureContext(client), /did not return a capture receipt/u);
         await chooseDialogButton(portFile, "Save this SDK runtime capture?", "Approve");
         await noReceipt;
-        const staleCaptures = assert.rejects(inspection.show(undefined, target, false), /No saved SDK runtime captures/u);
-        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Saved evidence");
-        await staleCaptures;
-
         const frameUri = vscode.Uri.parse(savedFrame.uri);
         const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQaFgAAAHUATFEKli4AAAAAElFTkSuQmCC";
-        await vscode.workspace.fs.writeFile(frameUri, Buffer.from(png, "base64"));
-        try {
-            const preview = inspection.show(undefined, target, false);
-            await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Saved evidence");
-            await chooseQuickPickItem(portFile, "Saved Sarga runtime receipt", "sarga-unreal-frame");
-            await preview;
-            assert.ok(vscode.window.tabGroups.all.some(group => group.tabs.some(tab => tab.label === "course-frame.png")));
-            await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
-        } finally {
-            await vscode.workspace.fs.delete(frameUri);
-        }
         const freshInspection = new VsCodeRuntimeInspection(sdk.requests, views);
         const liveLog = vscode.Uri.joinPath(root, "course-client.log").toString();
         const evidence = { operationId: pinnedRun.nativeOperationId, outputs: [], logs: [], liveLogs: [liveLog], sharedLogs: false };
-        const results = freshInspection.showResults(pinnedRun, evidence);
-        await dismissQuickInput(portFile, "Open retained Sarga run result");
-        await results;
-        const report = vscode.window.activeTextEditor?.document.getText() ?? "";
+        await freshInspection.showResults(pinnedRun, evidence);
+        const archived = webviewTabs().filter(panel => panel.label === "Sarga Run").at(-1);
+        const report = String(archived?.evaluate("document.body.textContent"));
         assert.ok(!report.includes("course-server-report") && !report.includes("course-dedicated-report") &&
             !report.includes("retained-server-trace") && !report.includes("malformed-capture") &&
             !report.includes("missing-capture-owner") && !report.includes("obsolete-host-capture"));
-        await assertEvidence(liveLog, "course-match-report", "retained-client-trace");
-        const reopened = freshInspection.showResults(pinnedRun, evidence);
-        await chooseQuickPickItem(portFile, "Open retained Sarga run result", written.format);
-        await reopened;
+        assert.ok([liveLog, "course-match-report", "retained-client-trace"].every(text => report.includes(text)));
+        await clickArchivedRunResult(portFile, written);
         await assertEvidence("Retained client match report");
         await freshInspection.showResults({ ...pinnedRun, nativeRunId: undefined }, {
             outputs: [], logs: [], liveLogs: [], sharedLogs: true,
         });
-        await assertEvidence("without a link to this role", "no retained outputs or logs for this role");
+        await assertWebview(portFile, "Sarga Run",
+            'document.body.textContent.includes("without a link to this role") && ' +
+            'document.body.textContent.includes("No artefacts for this run")');
 
         await assert.rejects(freshInspection.showResults(pinnedRun, undefined), /exact recorded Sarga run and role/u);
         await assert.rejects(freshInspection.showResults({ ...pinnedRun, build: { ...build, target: undefined } }, evidence),
             /exact recorded Sarga run and role/u);
-        const traceResult = freshInspection.showResults({ ...pinnedRun, nativeRunId: undefined }, { ...evidence, operationId: "other-operation",
+        await freshInspection.showResults({ ...pinnedRun, nativeRunId: undefined }, { ...evidence, operationId: "other-operation",
             outputs: [savedClientTrace, { ...written, receiptId: undefined }, { ...foreign, target: { ...target, target: "other" } }] });
-        await chooseQuickPickItem(portFile, "Open retained Sarga run result", savedClientTrace.format);
-        await traceResult;
+        await clickArchivedRunResult(portFile, savedClientTrace);
         await assertEvidence(savedClientTrace.receiptId!, savedClientTrace.identity);
         const downstream: ArtefactRef[] = [];
-        const partial = freshInspection.showResults(pinnedRun, { ...evidence, outputs: [written],
+        await freshInspection.showResults(pinnedRun, { ...evidence, outputs: [written],
             logs: [{ ...written, uri: liveLog }], phase: OperationPhase.Failed }, async ref => { downstream.push(ref); });
-        await chooseQuickPickItem(portFile, "Open retained Sarga run result", written.format);
-        await partial;
+        await clickArchivedRunResult(portFile, written);
+        await until(() => downstream.length === 1 ? true : undefined, "the archived result opens");
         assert.deepEqual(downstream, [written]);
-        const partialText = vscode.window.activeTextEditor?.document.getText() ?? "";
+        const pane = webviewTabs().filter(panel => panel.label === "Sarga Run").at(-1);
+        const partialText = String(pane?.evaluate("document.body.textContent"));
         assert.equal(partialText.split(liveLog).length - 1, 1);
-        await assertEvidence("SDK operation inventory unavailable", "Saved capture inventory unavailable", written.receiptId!);
+        assert.ok(["SDK operation inventory unavailable", "Saved capture inventory unavailable", written.receiptId!]
+            .every(text => partialText.includes(text)));
 
         const observed = freshInspection.showContext(pinnedRun, frozen);
         await chooseQuickPickItem(portFile, "Inspect an observed SDK entity", "Beacon");
@@ -288,8 +231,10 @@ function trace(capture: RuntimeCapture): ReviewReply[] {
 }
 
 async function assertEvidence(...parts: string[]) {
-    const document = vscode.window.activeTextEditor?.document;
-    assert.equal(document?.uri.scheme, "sarga-evidence");
-    for (const part of parts) assert.ok(document?.getText().includes(part), `Missing visible evidence: ${part}`);
+    await until(() => {
+        const document = vscode.window.activeTextEditor?.document;
+        return document?.uri.scheme === "sarga-evidence" && parts.every(part => document.getText().includes(part))
+            ? true : undefined;
+    }, `visible evidence: ${parts.join(", ")}`);
     await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
 }

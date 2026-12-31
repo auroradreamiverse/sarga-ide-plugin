@@ -31,33 +31,3 @@ data class PublishedGameTarget(
     val engineBaseline: String,
     val target: GameTarget,
 )
-
-/**
- * Carries a registered game combination through review.
- *
- * @property combinationId Exact combination offered by the SDK.
- * @property engine Selected engine identity.
- * @property engineBaseline Declared engine baseline for the selection.
- * @property moduleIds Canonical Gradle modules to create.
- * @property targets Exact native target registrations included in the choice.
- */
-data class GameStarterSelection(
-    val combinationId: String,
-    val engine: String,
-    val engineBaseline: String,
-    val moduleIds: List<String>,
-    val targets: List<GameTarget>,
-)
-
-/**
- * Presents a registered game combination and its availability.
- *
- * @property selection Exact values to send back when the combination is selected.
- * @property dialects Authoring dialects supported for the choice.
- * @property prerequisites SDK diagnostics for choosing the combination.
- */
-data class StarterGameCombination(
-    val selection: GameStarterSelection,
-    val dialects: List<SourceDialect>,
-    val prerequisites: List<Diagnostic>,
-)

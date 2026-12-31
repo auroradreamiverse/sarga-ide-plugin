@@ -2,19 +2,19 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { Emitter } from "vscode-jsonrpc/node";
 import type * as vscode from "vscode";
-import { URI, Utils } from "vscode-uri";
-import { commands, workspace } from "./local/EditorApi";
+import { Utils } from "vscode-uri";
+import { commands } from "./local/EditorApi";
 import type { PresentationBoardRef, PresentationPlaybackSnapshot, PresentationReceiptRef,
     PresentationWorkspaceSnapshot, StoryboardView } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ActionGrant, ArtefactRef, ProjectChange, ProjectSnapshot, TargetRef, WorkspaceRef } from "../src/SargaProtocol";
-import { VsCodeContextualActions } from "../src/VsCodeContextualActions";
 import { VsCodeCreativeViews } from "../src/VsCodeCreativeViews";
 import { VsCodeProjectActions } from "../src/VsCodeProjectActions";
 import { VsCodeProjectTree } from "../src/VsCodeProjectTree";
 import { VsCodePresentationGallery } from "../src/VsCodePresentationGallery";
 import { VsCodePresentationView } from "../src/VsCodePresentationView";
+import { VsCodeStoryboardWorkspace } from "../src/VsCodeStoryboardWorkspace";
 import { acceptPrompt, fillInputBox, assertDialog, assertQuickPickActions, chooseDialogButton, chooseQuickPickItem,
     dismissQuickInput, until } from "./local/EditorPrompts";
 import { assertWebview, webviewTabs } from "./local/EditorWebviews";
@@ -351,26 +351,30 @@ export async function verifyPresentationReceipts(root: vscode.Uri, port: string)
 
 export async function verifyPresentationWorkbench(root: vscode.Uri, port: string, sdk: ProjectSnapshot): Promise<void> {
     let owner: ProjectChange;
+    let mode: "timed" | "stills" | "revision changed" = "timed";
     let sdkTarget: TargetRef | undefined;
     const native: ArtefactRef = { identity: "street-frame", format: "png", uri: Utils.joinPath(root, "street.png").toString() };
     const fixture = setup(root, (method, input) => {
         switch (method) {
             case "sarga/project/openPresentation": return presentation;
-            case "sarga/actions/context": {
-                const workspace = owner.project?.workspace ?? presentation.workspace;
-                assert.deepEqual(input, { workspace, subject: { resource: workspace.root } });
-                return { scope: { workspace, resource: workspace.root }, actions: [{
-                    id: "storyboard.gallery", label: "Storyboard Gallery", candidates: [{
-                        label: "Workspace Storyboards", requiresGradlePreparation: false,
-                        workflow: { presentationWorkspace: presentation.workspace },
-                    }],
-                }] };
-            }
+            case "sarga/storyboards/presentation":
+                assert.deepEqual(input, { board: fixture.exact, entryId: undefined, playback: true });
+                return { viewUri: player, board: fixture.exact };
             case "sarga/storyboards/project":
+                if ((input as { cursor?: string }).cursor === "second") {
+                    return { revision: "gallery-3", items: [] };
+                }
                 assert.deepEqual(input, { workspace: fixture.workspace, cursor: undefined });
-                return { revision: "gallery-3", items: [fixture.board] };
+                return { revision: "gallery-3", items: [fixture.board], next: "second" };
             case "sarga/storyboards/board":
                 assert.deepEqual(input, fixture.exact);
+                if (mode === "stills") {
+                    return { ...fixture.board, presentationTiming: undefined,
+                        shots: [...fixture.board.shots, { ...fixture.board.shots[0], id: "roof", title: "Rooftop" }] };
+                }
+                if (mode === "revision changed") {
+                    return { ...fixture.board, presentationBoard: { ...fixture.exact, boardRevision: "arrival-9" } };
+                }
                 return { ...fixture.board, presentationPreviews: [{
                     receipt: { ownerKind: "SDK", workspace: fixture.workspace.id, receiptId: "street-8", digest: "e".repeat(64) },
                     board: fixture.exact,
@@ -385,7 +389,7 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
             default: assert.fail(method);
         }
     });
-    const manifest = JSON.parse(await readFile("package.json", "utf8")) as { activationEvents: string[] };
+    const manifest = JSON.parse(await readFile("package.json", "utf8")) as { activationEvents: string[]; contributes: { commands: { command: string }[] } };
     assert.ok(manifest.activationEvents.includes("workspaceContains:**/gradle/presentation.lock.json"));
     assert.ok(manifest.activationEvents.includes("workspaceContains:**/src/main/storyboards/library.yaml"));
     const presentation: PresentationWorkspaceSnapshot = { workspace: fixture.workspace, problems: [] };
@@ -393,60 +397,62 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     const changes = new Emitter<ProjectChange>();
     const source = { projectFor: async () => owner, onProjectChanged: changes.event };
     const requests = { ...fixture.requests, command: commands.registerCommand };
-    const inventory = new ProjectTreeInventory(requests, () => [], uri => uri);
+    const inventory = new ProjectTreeInventory(requests);
     const projects = new VsCodeProjectActions(source, requests);
-    const views = new VsCodeCreativeViews(projects, requests, fixture.views);
+    const views = new VsCodeCreativeViews(requests, fixture.views);
     const tree = new VsCodeProjectTree(source, inventory, {
-        artefacts: async () => [],
-        storyboards: (workspace, token) => views.workspaceStoryboards(workspace, token),
+        storyboards: (workspace, token, showPage) => views.workspaceStoryboards(workspace, token, showPage),
         openBoard: ref => views.openProjectBoard(ref),
-        openArtefact: ref => views.inspectProjectArtefact(ref),
     });
     const handlers = new Map(views.contextualHandlers(async () => assert.fail("unexpected native view")));
-    const contextual = new VsCodeContextualActions(source, requests, handlers, () => undefined, async () => undefined,
-        { prepare: async invocation => invocation });
-    const bindings = [...views.bind(), ...contextual.bind()];
     tree.bind();
     try {
         changes.fire(owner);
-        const [, studio] = await tree.getChildren();
+        const [studio] = await tree.getChildren();
         assert.equal(studio.description, "Presentation");
         const [gallery] = await tree.getChildren(studio);
-        assert.equal(gallery.label, "View Storyboards");
-        assert.deepEqual(gallery.command?.arguments?.map(item => item.toString()), [fixture.workspace.root]);
+        assert.equal(gallery.label, "Storyboards");
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
+        const pages: string[][] = [];
+        const [kind] = await tree.getChildren(gallery, rows => pages.push(rows.map(row => String(row.label))));
+        assert.deepEqual(pages, [[String(kind.label), "Loading storyboards…"]]);
+        const [board] = await tree.getChildren(kind);
+        assert.ok(board.command);
+        await commands.executeCommand(board.command.command, ...board.command.arguments ?? []);
+        await assertWebview(port, "Storyboard Player", `document.querySelector("iframe")?.src === ${JSON.stringify(player + "&layout=standalone&surface=immersive")}`);
 
-        const open = commands.executeCommand(gallery.command!.command, ...gallery.command!.arguments!);
-        await open;
-        await assertWebview(port, "Storyboard Player", 'document.querySelector("[role=status]").textContent === "1 boards"');
-
-        const menu = commands.executeCommand("sarga.resourceActions", studio);
-        await assertQuickPickActions(port, "Sarga Actions", ["Storyboard Gallery"]);
-        changes.fire({ ...owner });
-        await chooseQuickPickItem(port, "Sarga Actions", "Storyboard Gallery");
-        await menu;
-        await assertWebview(port, "Storyboard Player", 'document.querySelector("[role=status]").textContent === "1 boards"');
-
-        const stale = commands.executeCommand("sarga.resourceActions", root);
-        await assertQuickPickActions(port, "Sarga Actions", ["Storyboard Gallery"]);
-        changes.fire({ ...owner, presentation: { ...presentation, workspace: { ...fixture.workspace, revision: 4 } } });
-        await stale;
+        mode = "stills";
+        await commands.executeCommand(board.command.command, ...board.command.arguments ?? []);
+        await assertWebview(port, "Storyboard Player", `(() => {
+            if (document.querySelector("output")?.textContent !== "1 / 2") return false;
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+            return true;
+        })()`);
+        await assertWebview(port, "Storyboard Player",
+            'document.querySelector("output")?.textContent === "2 / 2" && document.querySelector("img")?.alt === "Rooftop"');
+        assert.equal(webviewTabs().filter(panel => panel.label === "Storyboard Player").length, 1);
+        mode = "revision changed";
+        await commands.executeCommand(board.command.command, ...board.command.arguments ?? []);
+        await assertWebview(port, "Storyboard Player",
+            'document.querySelector("[role=alert]")?.textContent.includes("different storyboard selection")');
+        mode = "timed";
 
         sdkTarget = sdk.targets[0].ref;
         owner = { ...owner, presentation: undefined, project: { ...sdk, active: sdkTarget, presentation } };
         changes.fire(owner);
         assert.deepEqual(await projects.workspaceFor(root), presentation.workspace);
-        const [, hybrid] = await tree.getChildren();
+        const [hybrid] = await tree.getChildren();
         const hybridItems = await tree.getChildren(hybrid);
-        assert.equal(hybridItems.filter(item => item.label === "View Storyboards").length, 1);
-        const module = hybridItems.find(item => item.kind === "module")!;
-        const [target] = await tree.getChildren(module);
-        assert.ok(!(await tree.getChildren(target)).some(item => item.label === "Storyboards"));
+        assert.equal(hybridItems.filter(item => item.label === "Storyboards").length, 1);
+        assert.equal(hybridItems.some(item => item.label === "View Storyboards"), false);
+        changes.fire({ ...owner, project: { ...sdk, active: sdkTarget, presentation: undefined } });
+        const [emptyProject] = await tree.getChildren();
+        const emptyGallery = (await tree.getChildren(emptyProject)).find(item => item.label === "Storyboards");
+        assert.ok(emptyGallery);
+        assert.deepEqual((await tree.getChildren(emptyGallery)).map(item => item.label), ["No storyboards in this project."]);
+        changes.fire(owner);
 
-        const openSource = commands.executeCommand("sarga.openStoryboardSource", URI.parse(fixture.board.board.uri));
-        await chooseQuickPickItem(port, fixture.board.title, "Sarga SDK receipt");
-        await openSource;
-        assert.ok(workspace.textDocuments.some(document => document.getText().includes("frame: 8")));
+        assert.ok(!manifest.contributes.commands.some(command => ["sarga.openStoryboard", "sarga.openStoryboardSource"].includes(command.command)));
 
         const openBoard = handlers.get("storyboard.open-board")!;
         const missing = { selection: { subject: { resource: root.toString() } }, scope: { workspace: fixture.workspace },
@@ -454,13 +460,56 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
         assert.throws(() => openBoard(missing), /Select the exact Presentation board/u);
         const byBoard = openBoard({ ...missing, candidate: { label: fixture.board.title, requiresGradlePreparation: false,
             workflow: { presentationBoard: fixture.exact, artefacts: [], logUris: [] } } });
-        await dismissQuickInput(port, fixture.board.title);
         await byBoard;
+        await assertWebview(port, "Storyboard Player", '!!document.querySelector("iframe")');
     } finally {
-        contextual.dispose();
-        bindings.forEach(binding => binding.dispose());
         tree.dispose();
         changes.dispose();
         fixture.views.dispose();
     }
+}
+
+export async function verifyStoryboardComparison(port: string): Promise<void> {
+    const views = new ReadOnlyViews();
+    const displayed: boolean[] = [];
+    const player = new VsCodeStoryboardWorkspace(views, () => {}, async on => { displayed.push(on); }, error => assert.fail(String(error)));
+    const expect = (query: string) => assertWebview(port, "Storyboard Player", query);
+    const click = (id: string) => expect(`(() => { document.querySelector("${id}").click(); return true; })()`);
+    const key = (name: string) => expect(`(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "${name}", bubbles: true }));
+        return true;
+    })()`);
+    const first = '<figure><img alt="Left board" src="' + cover + '"></figure><nav>' +
+        '<button data-image-zoom="fit">Fit</button><span class="storyboard-scale">Fit</span><output>1 / 2</output></nav>';
+    let panel = 1;
+    const second = (count: number) => '<figure><img alt="Right board" src="' + cover + '"></figure><nav>' +
+        '<button data-image-zoom="fit">Fit</button><span class="storyboard-scale">Fit</span><output>' +
+        count + ' / 3</output></nav>';
+    try {
+        player.replace(player.begin(), { html: first });
+        await expect('document.querySelector("output")?.textContent === "1 / 2"');
+        await click("#storyboard-split");
+        player.replace(player.begin(), { html: second(panel), navigate: direction => {
+            panel += direction === "next" ? 1 : -1;
+            return second(panel);
+        } });
+        await expect('document.querySelectorAll("output").length === 2');
+        await click("#storyboard-full-screen");
+        await expect(`document.querySelector("#storyboard-player").classList.contains("full-screen")
+            && document.querySelector("#storyboard-split").hidden
+            && document.querySelector('[data-pane="0"]').hidden
+            && !document.querySelector('[data-pane="1"]').hidden`);
+        await key("ArrowRight");
+        await expect(`document.querySelector('[data-pane="1"] output').textContent === "2 / 3"`);
+        await expect(`(() => {
+            const image = document.querySelector('[data-pane="1"] img');
+            image.dispatchEvent(new WheelEvent("wheel", {bubbles:true, cancelable:true, ctrlKey:true, deltaY:-120}));
+            return image.style.transform.includes("scale(1.34");
+        })()`);
+        await key("Escape");
+        await expect(`Array.from(document.querySelectorAll("[data-pane]")).every(pane => !pane.hidden)
+            && document.querySelector('[data-pane="0"] output').textContent === "1 / 2"
+            && document.querySelector('[data-pane="1"] output').textContent === "2 / 3"`);
+        assert.deepEqual(displayed, [true, false]);
+    } finally { views.dispose(); }
 }

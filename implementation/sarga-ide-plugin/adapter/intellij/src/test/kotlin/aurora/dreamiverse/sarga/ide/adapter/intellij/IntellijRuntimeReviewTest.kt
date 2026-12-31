@@ -230,53 +230,11 @@ internal class IntellijRuntimeReviewTest : IntellijSdkPlatformTestCase() {
         }
     }
 
-    fun testCaptureRequiresAManagedRunBeforeReadingSavedEvidence() {
-        val inspection = IntellijRuntimeInspection(project.service(), project.service())
-        for (selection in listOf(null, run)) {
-            expectFailure("Select a managed SDK run to capture runtime evidence.") {
-                inspection.show(selection, target, capture = true)
-            }
-        }
-    }
-
-    fun testCancellingRuntimeInspectionWithoutAManagedRunLeavesSavedEvidenceUntouched() {
-        val inspection = IntellijRuntimeInspection(project.service(), project.service())
-        for (selection in listOf(null, run)) {
-            select("Sarga Runtime Inspection", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("Saved evidence"), labels)
-                labels.single()
-            }
-            interact { inspection.show(selection, target, capture = false) }
-        }
-    }
-
     fun testOnlyTheCurrentCheckpointCanSupplyAReviewedCaptureChoice() {
         val unrelated = trace.copy(reviewRevision = "replaced-trace-review")
         expectFailure("The selected runtime capture changed. Open the current capture action.") {
             service.runtime("run.capture", candidate(workflow(option = unrelated)))
         }
-    }
-
-    fun testManagedRoleOffersLiveAndSavedInspectionBeforeOpeningEitherSource() {
-        val inspection = IntellijRuntimeInspection(project.service(), project.service())
-        val pinned =
-            run.copy(
-                sdkReview =
-                    SdkRunReview(
-                        "course",
-                        "owner-9",
-                        "sdk-9",
-                        "graph-9",
-                        "run-plan",
-                        "revision-9",
-                        build.identity,
-                    ),
-            )
-        select("Sarga Runtime Inspection", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertEquals(listOf("Live checkpoint", "Saved evidence"), labels)
-            labels.first()
-        }
-        interact { inspection.show(pinned, target, capture = false) }
     }
 
     fun testCaptureChoiceCannotBeReusedWhenTheProviderOmittedItsOptions() {
@@ -320,28 +278,6 @@ internal class IntellijRuntimeReviewTest : IntellijSdkPlatformTestCase() {
         val loose = run.copy(build = build.copy(target = null))
         val failure = interact { runCatching { inspection.showLogs(workflow(run = loose)) }.exceptionOrNull() }
         assertTrue(failure is IllegalStateException)
-    }
-
-    fun testSavedEvidenceOnTheExactRegisteredCourseTargetExplainsWhenNoCapturesExist() {
-        val owner = installedCourse()
-        val receipts = interact { readSavedArtefacts(requests, owner) }
-        assertTrue(receipts.any { it.isAvailable() && it.ref.receiptId != null })
-        assertTrue(
-            receipts.none {
-                it.isAvailable() && it.ref.format in
-                    setOf(
-                        "sarga-runtime-trace",
-                        "sarga-unreal-log",
-                        "sarga-unreal-insights",
-                        "sarga-unreal-frame",
-                    )
-            },
-        )
-        select("Sarga Runtime Inspection") { labels -> labels.single { it == "Saved evidence" } }
-        val inspection = IntellijRuntimeInspection(requests, project.service())
-        expectFailure("No saved SDK runtime captures are available for this target.") {
-            inspection.show(null, owner, capture = false)
-        }
     }
 
     fun testRevokedLiveCheckpointKeepsTheInstalledSdkDiagnosticForAnArchivedRole() {
@@ -394,34 +330,6 @@ internal class IntellijRuntimeReviewTest : IntellijSdkPlatformTestCase() {
         } finally {
             TestDialogManager.setTestDialog(approval)
             TestDialogManager.setTestInputDialog(input)
-        }
-    }
-
-    fun testDirectRuntimeInspectionSelectsTheArchivedCheckpointInTheInstalledSdk() {
-        val archived = previouslyManagedBeaconRun()
-        val target = checkNotNull(archived.build.target)
-        val expected = sdkInspectionFailure(InspectionQuery(archived, null, null, inspectionTopics(archived), null))
-        select("Sarga Runtime Inspection") { labels -> labels.single { it == "Live checkpoint" } }
-        val inspection = IntellijRuntimeInspection(requests, project.service())
-        expectFailure(expected) { inspection.show(archived, target, capture = false) }
-    }
-
-    fun testDirectCaptureMustRefreshTheArchivedRoleBeforeAskingForAKind() {
-        val archived = previouslyManagedBeaconRun()
-        val target = checkNotNull(archived.build.target)
-        val expected =
-            sdkInspectionFailure(InspectionQuery(archived, null, null, setOf("boundary", "process", "source"), null))
-        val inspection = IntellijRuntimeInspection(requests, project.service())
-        val approval =
-            TestDialogManager.setTestDialog {
-                error(
-                    "The archived run must be refreshed before review: $it",
-                )
-            }
-        try {
-            expectFailure(expected) { inspection.show(archived, target, capture = true) }
-        } finally {
-            TestDialogManager.setTestDialog(approval)
         }
     }
 

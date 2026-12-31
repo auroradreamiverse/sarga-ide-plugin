@@ -146,25 +146,6 @@ internal class IntellijNativeRuntimeReplyTest : IntellijNativeReplyTestCase() {
             assertNull(window.contentManager.selectedContent)
         }
 
-    fun testDirectInspectionWithoutANativeWorldRequestsOnlyProcessTopics() =
-        withEvidenceWindow { window ->
-            val local = run.copy(nativeBinding = null)
-            val snapshot = report.copy(run = local, world = null, profile = "local-desktop")
-            select("Sarga Runtime Inspection") { options ->
-                assertEquals(listOf("Live checkpoint", "Saved evidence"), options)
-                "Live checkpoint"
-            }
-            nativeReply("inspect", snapshot) { body ->
-                val query = decode<InspectionQuery>(body)
-                assertEquals(local, query.run)
-                assertNull(query.world)
-                assertNull(query.recordedReceiptId)
-                assertEquals(setOf("boundary", "process", "source"), query.topics)
-            }
-            interact { inspection.show(local, target, capture = false) }
-            assertEquals(wireJson.toJson(snapshot), evidenceText(window, "Sarga runtime observation"))
-        }
-
     fun testCapturedTraceReopensTheExactDigestAndShowsItsSavedObservation() =
         withEvidenceWindow { window ->
             val service = inspection
@@ -179,56 +160,6 @@ internal class IntellijNativeRuntimeReplyTest : IntellijNativeReplyTestCase() {
                 interact { service.contextual("run.capture", workflow(observation = observed, option = trace)) }
             }
             assertEquals(wireJson.toJson(archived), evidenceText(window, "Sarga runtime observation"))
-        }
-
-    fun testCompareRecentCapturesKeepsBothReviewedReceiptsAndTheirResult() =
-        withEvidenceWindow { window ->
-            val service = inspection
-            val first = report.copy(captureKinds = listOf(trace.id), captureOptions = listOf(trace))
-            val second = first.copy(sequence = 44, revision = "checkpoint-44")
-            val before = ref("trace-before", trace.format)
-            val after = ref("trace-after", trace.format)
-            val old = acceptTrace(first, before)
-            val fresh = acceptTrace(second, after)
-            withReview({ Messages.YES }) {
-                interact { service.contextual("run.capture", workflow(observation = first, option = trace)) }
-                interact { service.contextual("run.capture", workflow(observation = second, option = trace)) }
-            }
-            select("Sarga Runtime Inspection") { options -> options.single { it == "Compare recent captures" } }
-            select("First Runtime Capture") { choices ->
-                assertEquals(setOf("trace · client · trace-before", "trace · client · trace-after"), choices.toSet())
-                "trace · client · trace-before"
-            }
-            select("Second Runtime Capture") { options ->
-                options.single().also {
-                    assertEquals("trace · client · trace-after", it)
-                }
-            }
-            val result = ComparisonView(before, after, mapOf("capture" to "earlier → later"), emptyList())
-            nativeReply("compareCaptures", result) { body ->
-                assertEquals(old, decode<RuntimeCapture>(body.asJsonObject.get("before")))
-                assertEquals(fresh, decode<RuntimeCapture>(body.asJsonObject.get("after")))
-            }
-            interact { service.show(run, target, capture = false) }
-            assertEquals(wireJson.toJson(result), evidenceText(window, "Sarga runtime comparison"))
-        }
-
-    fun testDecliningTheSecondCaptureKeepsTheExistingObservation() =
-        withEvidenceWindow { window ->
-            val service = inspection
-            val observed = report.copy(captureKinds = listOf(trace.id), captureOptions = listOf(trace))
-            acceptTrace(observed, ref("trace-older", trace.format))
-            acceptTrace(observed, ref("trace-newer", trace.format))
-            withReview({ Messages.YES }) {
-                interact { service.contextual("run.capture", workflow(observation = observed, option = trace)) }
-                interact { service.contextual("run.capture", workflow(observation = observed, option = trace)) }
-            }
-            val previous = window.contentManager.selectedContent
-            select("Sarga Runtime Inspection") { options -> options.single { it == "Compare recent captures" } }
-            select("First Runtime Capture") { choices -> choices.single { it.endsWith("trace-newer") } }
-            select("Second Runtime Capture", DialogWrapper.CANCEL_EXIT_CODE) { options -> options.single() }
-            interact { service.show(run, target, capture = false) }
-            assertSame(previous, window.contentManager.selectedContent)
         }
 
     fun testCapturedResultWithoutAReceiptCannotBecomeSavedEvidence() =
@@ -329,104 +260,6 @@ internal class IntellijNativeRuntimeReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
-    fun testSavedCapturePickerFiltersUnavailableUnverifiedAndUnrelatedReceipts() =
-        withEvidenceWindow { window ->
-            val expected = ref("exact-trace", trace.format)
-            val view = row(expected, representation = "Retained BeaconCourse frame 42.")
-            val inventory =
-                listOf(
-                    row(ref("unpublished-insights", "sarga-unreal-insights").copy(receiptId = null)),
-                    row(ref("stale-trace", trace.format), mapOf("availability" to "superseded")),
-                    row(ref("course-project", "sarga.unreal.project")),
-                    view,
-                )
-            select("Sarga Runtime Inspection") { options -> options.single() }
-            nativeReply("artefacts", Page(inventory, null, "capture-index")) { body ->
-                assertEquals(target, decode<ArtefactQuery>(body).target)
-            }
-            select("Saved Sarga Runtime Receipt") { options ->
-                options.single().also {
-                    assertEquals("sarga-runtime-trace · exact-trace", it)
-                }
-            }
-            nativeReply("artefact", view) { body -> assertEquals(expected, decode<ArtefactRef>(body)) }
-            interact { inspection.show(null, target, capture = false) }
-            assertEquals(view.representation, evidenceText(window, "Sarga runtime evidence"))
-        }
-
-    fun testSavedInsightsCanBeReadAsAReceiptWithoutOpeningTheNativeTool() =
-        withEvidenceWindow { window ->
-            val saved = row(ref("insights-42", "sarga-unreal-insights"))
-            selectSaved(saved)
-            select("Saved Insights Trace") { options ->
-                assertEquals(listOf("Open in Unreal Insights", "View receipt"), options)
-                "View receipt"
-            }
-            interact { inspection.show(null, target, capture = false) }
-            assertEquals(wireJson.toJson(saved), evidenceText(window, "Sarga runtime evidence"))
-        }
-
-    fun testSavedInsightsHandoffReviewKeepsItsDigestAndCanBeDeclined() =
-        withEvidenceWindow { window ->
-            val saved = row(ref("insights-42", "sarga-unreal-insights"))
-            selectSaved(saved)
-            select("Saved Insights Trace") { options -> options.first() }
-            val previous = window.contentManager.selectedContent
-            withReview({ prompt ->
-                assertEquals("Open insights-42 in Unreal Insights?\n${saved.ref.identity}", prompt)
-                Messages.NO
-            }) {
-                interact { inspection.show(null, target, capture = false) }
-            }
-            assertSame(previous, window.contentManager.selectedContent)
-        }
-
-    fun testApprovedInsightsHandoffPassesOnlyItsReviewedReceiptToTheSdk() =
-        withEvidenceWindow { window ->
-            val saved = row(ref("insights-42", "sarga-unreal-insights"))
-            val endpoint = "sarga://runtime/insights/insights-42"
-            selectSaved(saved)
-            select("Saved Insights Trace") { options -> options.first() }
-            nativeReply("openSavedInsights", endpoint) { body ->
-                val handoff = decode<Confirmed<ArtefactRef>>(body)
-                assertEquals(saved.ref, handoff.selection)
-                assertEquals("inspection.open-native", handoff.grant.action)
-                assertEquals(saved.ref.identity, handoff.grant.selectionFingerprint)
-            }
-            withReview({ Messages.YES }) { interact { inspection.show(null, target, capture = false) } }
-            assertEquals(endpoint, evidenceText(window, "Unreal Insights capture"))
-        }
-
-    fun testSavedRuntimeFrameRemovedAfterSelectionReportsTheMissingExactFile() {
-        val path = Files.createTempFile("sarga-retained-runtime-frame-", ".png").toRealPath()
-        val editors = FileEditorManager.getInstance(project)
-        try {
-            val image = BufferedImage(12, 8, BufferedImage.TYPE_INT_ARGB)
-            assertTrue(ImageIO.write(image, "png", path.toFile()))
-            val saved =
-                row(
-                    ref(
-                        "frame-42",
-                        "sarga-unreal-frame",
-                    ).copy(uri = path.toUri(), identity = storyboardFileDigest(path)),
-                )
-            assertNotNull(VfsUtil.findFile(path, true))
-            val before = editors.openFiles.toList()
-            select("Sarga Runtime Inspection") { options -> options.single() }
-            nativeReply("artefacts", Page(listOf(saved), null, "saved-runtime-captures"))
-            select("Saved Sarga Runtime Receipt") { options -> options.single() }
-            nativeReply("artefact", saved) { body ->
-                assertEquals(saved.ref, decode<ArtefactRef>(body))
-                Files.delete(path)
-            }
-            val failure = interact { runCatching { inspection.show(null, target, capture = false) }.exceptionOrNull() }
-            assertEquals("The selected Sarga output is no longer available.", failure?.message)
-            assertEquals(before, editors.openFiles.toList())
-        } finally {
-            Files.deleteIfExists(path)
-        }
-    }
-
     fun testRoleResultsFilterRuntimeCaptureMetadataByEveryReviewedBinding() =
         withEvidenceWindow { window ->
             val exact = captureRow("exact")
@@ -448,7 +281,7 @@ internal class IntellijNativeRuntimeReplyTest : IntellijNativeReplyTestCase() {
             }
             interact { inspection.showResults(run, evidence, project.service()) }
             assertEquals(listOf(exact.ref), visibleReceipts(window))
-            assertTrue(evidenceText(window, "Sarga Run Results · client").contains(exact.ref.identity))
+            assertTrue(evidenceText(window, "Sarga Run").contains(exact.ref.identity))
         }
 
     fun testRoleResultsFallBackToTheSdkReviewBuildWhenTheRuntimeBindingIsAbsent() =

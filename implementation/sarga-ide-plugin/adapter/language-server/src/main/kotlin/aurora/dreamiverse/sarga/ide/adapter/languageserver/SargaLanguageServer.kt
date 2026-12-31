@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.InitializedParams
@@ -25,6 +26,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal interface SargaProtocolClient : LanguageClient {
     @JsonNotification("sarga/projectChanged")
     fun projectChanged(change: ProjectChange)
+
+    @JsonNotification("sarga/inventoryChanged")
+    fun inventoryChanged(change: WorkspaceInventoryChange)
 }
 
 internal class SargaLanguageServer(
@@ -39,7 +43,10 @@ internal class SargaLanguageServer(
     private val closed = AtomicBoolean()
     private var initialRoots = emptyList<URI>()
     private val pending = ConcurrentHashMap<URI, ProjectChange>()
-    private val workspaces = SargaWorkspaceService(clients.project, executor, ::onProjectChanged, ::workspaceSymbols)
+    private val workspaces =
+        SargaWorkspaceService(clients.project, executor, ::onProjectChanged, ::workspaceSymbols) { change ->
+            if (ready.get() && !closed.get()) editor?.inventoryChanged(change)
+        }
     private val documents =
         SargaTextDocumentService(clients.authoring, workspaces, executor) { editor.takeUnless { closed.get() } }
     private val operations = WorkflowOperations(executor, { editor }, ready::get)
@@ -91,6 +98,7 @@ internal class SargaLanguageServer(
                     is Result.Failure -> result.diagnostics
                 } })
         }
+        advertiseStaticAuthoring(server, capabilities?.textDocument)
         // A non-dynamic client negotiates these methods during the handshake. Requests
         // still check the SDK's capabilities after project discovery.
         if (capabilities?.workspace?.symbol?.dynamicRegistration == false) server.setWorkspaceSymbolProvider(true)

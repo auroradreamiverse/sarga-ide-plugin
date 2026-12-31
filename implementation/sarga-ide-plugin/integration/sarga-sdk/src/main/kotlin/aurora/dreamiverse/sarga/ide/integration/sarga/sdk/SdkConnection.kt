@@ -26,6 +26,7 @@ class SdkConnection internal constructor(
     val revision: String,
     internal val commands: Set<String>,
     internal val installedModules: Set<String>,
+    internal val advertisesRefresh: Boolean = false,
 ) : AutoCloseable {
     val handle: String get() = executable.toString()
     private val active = ConcurrentHashMap.newKeySet<Process>()
@@ -121,12 +122,13 @@ class SdkConnection internal constructor(
     internal fun execute(
         arguments: List<String>,
         directory: Path = Path.of(workspace.root),
+        onErrorLine: ((String) -> Unit)? = null,
         onStart: (Process) -> Unit = {},
     ): SdkReply {
         val process = start(arguments, directory = directory)
         try {
             onStart(process)
-            return collect(process)
+            return collect(process, onErrorLine)
         } finally {
             terminate(process)
         }
@@ -217,10 +219,13 @@ class SdkConnection internal constructor(
                 }.start()
                 .also { if (!expectsInput) it.outputStream.close() }
 
-        private fun collect(process: Process): SdkReply {
+        private fun collect(
+            process: Process,
+            onErrorLine: ((String) -> Unit)? = null,
+        ): SdkReply {
             val output = FutureTask { process.inputStream.reader(Charsets.UTF_8).use { it.readText() } }
             Thread.startVirtualThread(output)
-            val errors = readErrors(process)
+            val errors = readErrors(process, onErrorLine)
             val exitCode = process.waitFor()
             return SdkReply(exitCode, output.get(), errors.get())
         }
@@ -234,8 +239,23 @@ class SdkConnection internal constructor(
             return SdkReply(process.waitFor(), "", errors.get())
         }
 
-        private fun readErrors(process: Process): FutureTask<String> =
-            FutureTask { process.errorStream.reader(Charsets.UTF_8).use { it.readText() } }
-                .also { Thread.startVirtualThread(it) }
+        private fun readErrors(
+            process: Process,
+            onLine: ((String) -> Unit)? = null,
+        ): FutureTask<String> =
+            FutureTask {
+                process.errorStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    if (onLine == null) {
+                        reader.readText()
+                    } else {
+                        buildString {
+                            reader.forEachLine {
+                                appendLine(it)
+                                onLine(it)
+                            }
+                        }
+                    }
+                }
+            }.also { Thread.startVirtualThread(it) }
     }
 }

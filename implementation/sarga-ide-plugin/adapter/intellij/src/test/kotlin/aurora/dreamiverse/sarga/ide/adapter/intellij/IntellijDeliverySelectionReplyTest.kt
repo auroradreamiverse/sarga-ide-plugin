@@ -251,95 +251,15 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
             }
         }
 
-    fun testDistributionReviewBindsTheChosenActionAndShowsOnlyCurrentVariantReceipts() =
-        withEvidenceWindow { window ->
-            val route = channel.copy(actions = listOf("plan", "export"))
-            channelRoute(route)
-            select("Delivery Action") { actions ->
-                assertEquals(listOf("plan", "export"), actions)
-                "plan"
-            }
-            val persisted = output(receipt)
-            val foreign = output(receipt.copy(identity = "shipping"), variant = "desktop-shipping")
-            val stale = output(receipt.copy(identity = "superseded"), status = "stale")
-            val incompatible = output(receipt.copy(format = "sarga.unreal.project"))
-            val unverified = output(receipt.copy(receiptId = null, identity = "unverified"))
-            outputs(listOf(persisted, foreign, stale, incompatible, unverified))
-            select("Select Delivery Outputs") { labels ->
-                assertEquals(listOf("Course.app · ${receipt.format} · ${receipt.receiptId} · ${receipt.uri}"), labels)
-                labels.single()
-            }
-            val exact = request.copy(actionId = "plan")
-            nativeReply("prepareDelivery", plan.copy(request = exact, channel = route)) {
-                assertEquals(exact, decode<DeliveryRequest>(it))
-            }
-            withReview(
-                { note -> error("Review-only plan tried to submit: $note") },
-            ) { interact { controls.open(null) } }
-            assertTrue(evidenceText(window, "Delivery Review").contains(receipt.identity))
-        }
-
-    fun testDeliveryWithoutAFormatOrActionRestrictionKeepsTheExactUnreceiptedOutputForReview() =
-        withEvidenceWindow { window ->
-            val reviewOnly = channel.copy(actions = emptyList(), formats = emptySet(), variantId = null)
-            channelRoute(reviewOnly)
-            val report =
-                receipt.copy(
-                    uri = workspace.root.resolve("reports/Arrival.pdf"),
-                    receiptId = null,
-                    format = "pdf",
-                    identity = "signed-review-report",
-                )
-            outputs(listOf(output(report, variant = null)))
-            select("Select Delivery Outputs") { labels ->
-                assertEquals(listOf("Arrival.pdf · pdf · signed-review-report · ${report.uri}"), labels)
-                labels.single()
-            }
-            val exact = request.copy(outputs = listOf(report), actionId = null)
-            nativeReply("prepareDelivery", plan.copy(request = exact, channel = reviewOnly)) {
-                assertEquals(exact, decode<DeliveryRequest>(it))
-            }
-            interact { controls.open(null) }
-            assertTrue(evidenceText(window, "Delivery Review").contains(report.identity))
-        }
-
-    fun testCancellingBeforeDistributionActionOrOutputReviewLeavesTheReviewedEvidenceUntouched() =
-        withEvidenceWindow { window ->
-            val route = channel.copy(actions = listOf("plan", "export"))
-            val before = window.contentManager.selectedContent
-            for (cancelAction in listOf(true, false)) {
-                channelRoute(route)
-                select(
-                    "Delivery Action",
-                    exit = if (cancelAction) DialogWrapper.CANCEL_EXIT_CODE else DialogWrapper.OK_EXIT_CODE,
-                ) {
-                    it.last()
-                }
-                if (!cancelAction) {
-                    outputs(listOf(output(receipt)))
-                    select(
-                        "Select Delivery Outputs",
-                        exit = DialogWrapper.CANCEL_EXIT_CODE,
-                    ) { labels -> labels.single() }
-                }
-                interact { controls.open(null) }
-                assertSame(before, window.contentManager.selectedContent)
-            }
-        }
-
-    fun testBlockedChannelRetainsItsProviderReasonWithoutCataloguingAnyOutputs() =
-        withEvidenceWindow { window ->
-            val issue = Diagnostic("SIGNING_REQUIRED", "error", "Register the Course signature.", null, null, null)
-            val blocked = channel.copy(destination = null, prerequisites = listOf(issue))
-            channelRoute(blocked)
-            interact { controls.open(null) }
-            assertEquals(issue.message, evidenceText(window, blocked.label))
-        }
-
     fun testReadOnlyDeliveryStatusReopensTheExactReceiptAndReplacesOnlyItsOwnJournalEntry() {
         val pinned = NativeDeliveryReceipt("sdk-delivery-9", "dedup", null, channel.destination)
         val earlier = DeliveryReceipt(plan, "accepted", receipt, emptyList(), emptyList(), pinned)
-        val sibling = earlier.copy(native = pinned.copy(id = "sibling-delivery"))
+        val siblingPackage = receipt.copy(identity = "sibling-package-digest")
+        val sibling =
+            earlier.copy(
+                plan = plan.copy(request = request.copy(outputs = listOf(siblingPackage))),
+                native = pinned.copy(id = "sibling-delivery"),
+            )
         val log = receipt.copy(uri = workspace.root.resolve("reports/receipt.log"), format = "log", receiptId = "log")
         val problem = Diagnostic("SIGNING_WARNING", "warning", "Studio profile was refreshed.", null, null, null)
         val changed = Diagnostic("NETWORK_LOST", "error", "Provider status could not be updated.", null, null, null)
@@ -353,15 +273,10 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
         val consoles = mutableListOf<RunContentDescriptor>()
         captureRunConsoles { consoles += it }
         withJournal(listOf(earlier, sibling)) {
-            projectSnapshot(target)
-            select("Retained Sarga Delivery") { labels ->
-                assertEquals(2, labels.size)
-                labels.single { it.endsWith(pinned.id) }
-            }
             nativeReply("deliveryStatus", updated) {
                 assertEquals(DeliveryStatusSelection(target, earlier), decode<DeliveryStatusSelection>(it))
             }
-            interact { controls.status(null) }
+            interact { controls.statusForPackage(receipt) }
             assertEquals(listOf(sibling, updated), journal())
             val console = consoles.single().executionConsole as ConsoleViewImpl
             console.flushDeferredText()
@@ -381,57 +296,16 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
         val consoles = mutableListOf<RunContentDescriptor>()
         captureRunConsoles { consoles += it }
         withJournal(listOf(earlier)) {
-            projectSnapshot(target)
-            select("Retained Sarga Delivery") { labels ->
-                assertEquals(listOf("${channel.label} · accepted"), labels)
-                labels.single()
-            }
             nativeReply("deliveryStatus", reported) {
                 assertEquals(DeliveryStatusSelection(target, earlier), decode<DeliveryStatusSelection>(it))
             }
-            interact { controls.status(null) }
+            interact { controls.statusForPackage(receipt) }
             assertEquals(listOf(earlier), journal())
             val console = consoles.single().executionConsole as ConsoleViewImpl
             console.flushDeferredText()
             assertEquals("reported", checkNotNull(console.editor).document.text.trim())
         }
     }
-
-    fun testOpaqueArchivedOutputUsesItsReceiptIdentityInDistributionReview() =
-        withEvidenceWindow { window ->
-            val route = channel.copy(destination = null)
-            val archived = receipt.copy(uri = URI("urn:sarga:delivery:course-package-9"))
-            val reviewed = request.copy(outputs = listOf(archived))
-            channelRoute(route)
-            outputs(listOf(output(archived)))
-            select("Select Delivery Outputs") { labels ->
-                assertEquals(listOf("${archived.format} · ${archived.receiptId} · ${archived.uri}"), labels)
-                labels.single()
-            }
-            nativeReply("prepareDelivery", plan.copy(request = reviewed, channel = route)) {
-                assertEquals(reviewed, decode<DeliveryRequest>(it))
-            }
-            interact { controls.open(null) }
-            val shown = evidenceText(window, "Delivery Review")
-            assertEquals(route.label, shown.lineSequence().first())
-            assertTrue(shown.contains(archived.uri.toString()))
-        }
-
-    fun testCancellingChannelSelectionCannotPrepareAPlan() =
-        withEvidenceWindow { window ->
-            val model =
-                TargetModel(target, listOf(workspace.root), emptyList(), emptyList(), emptyList(), channel.capabilities)
-            val external = channel.copy(id = "private-store", label = "Private Review Store", destination = null)
-            nativeRead("openProject", ProjectSnapshot(workspace, target.dialect, listOf(model), target, emptyList()))
-            nativeReply("channels", listOf(channel, external)) { assertEquals(target, decode<TargetRef>(it)) }
-            select("Distribution Channel", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(2, labels.size)
-                labels.last().also { assertTrue(it.startsWith(external.label)) }
-            }
-            val before = window.contentManager.selectedContent
-            interact { controls.open(null) }
-            assertSame(before, window.contentManager.selectedContent)
-        }
 
     fun testFreshDeliveryStatusUsesTheCurrentGraphWithinTheRetainedProjectOnly() {
         val pinned = NativeDeliveryReceipt("sdk-delivery-9", "dedup", null, channel.destination)
@@ -448,54 +322,12 @@ internal class IntellijDeliverySelectionReplyTest : IntellijNativeReplyTestCase(
         val consoles = mutableListOf<RunContentDescriptor>()
         captureRunConsoles { consoles += it }
         withJournal(listOf(foreign, earlier)) {
-            projectSnapshot(current)
-            select("Retained Sarga Delivery") { labels ->
-                labels.single().also { assertTrue(it.endsWith(pinned.id)) }
-            }
             nativeReply("deliveryStatus", normalized) {
                 assertEquals(DeliveryStatusSelection(current, earlier), decode<DeliveryStatusSelection>(it))
             }
-            interact { controls.status(null) }
+            interact { controls.statusForPackage(receipt.copy(target = current)) }
             assertEquals(listOf(foreign, normalized), journal())
             assertEquals(1, consoles.size)
-        }
-    }
-
-    fun testRootOutputRetainsItsReceiptWithoutAnEmptyFileNameInThePicker() =
-        withEvidenceWindow { window ->
-            val localRoot = URI("file:///")
-            val rootOutput = receipt.copy(uri = localRoot, receiptId = "mounted-output")
-            channelRoute(channel)
-            outputs(listOf(output(rootOutput)))
-            val reviewed = request.copy(outputs = listOf(rootOutput))
-            select("Select Delivery Outputs") { labels ->
-                assertEquals(listOf("${rootOutput.format} · mounted-output · $localRoot"), labels)
-                labels.single()
-            }
-            nativeReply("prepareDelivery", plan.copy(request = reviewed)) {
-                assertEquals(reviewed, decode<DeliveryRequest>(it))
-            }
-            interact { controls.open(null) }
-            assertTrue(evidenceText(window, "Delivery Review").contains("mounted-output"))
-        }
-
-    fun testDeclinedRetainedDeliveryStatusDoesNotChangeTheExistingReceiptJournal() {
-        val earlier =
-            DeliveryReceipt(
-                plan,
-                "accepted",
-                receipt,
-                emptyList(),
-                emptyList(),
-                NativeDeliveryReceipt("sdk-delivery-9", "dedup", null, channel.destination),
-            )
-        withJournal(listOf(earlier)) {
-            projectSnapshot(target)
-            select("Retained Sarga Delivery", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                labels.single().also { assertTrue(it.endsWith("sdk-delivery-9")) }
-            }
-            interact { controls.status(null) }
-            assertEquals(listOf(earlier), journal())
         }
     }
 

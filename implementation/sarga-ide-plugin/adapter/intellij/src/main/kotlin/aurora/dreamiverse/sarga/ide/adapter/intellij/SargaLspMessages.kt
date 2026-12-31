@@ -3,20 +3,34 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettings
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceInventoryChange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -94,6 +108,9 @@ internal class SargaLspClient(
 }) {
     @JsonNotification("sarga/projectChanged")
     fun projectChanged(change: ProjectChange) = adapter.projectChanged(change, fromLanguageServer = true)
+
+    @JsonNotification("sarga/inventoryChanged")
+    fun inventoryChanged(change: WorkspaceInventoryChange) = adapter.inventoryChanged(change)
 }
 
 internal interface SargaRuntimeServer : SargaWorkflowServer {
@@ -110,6 +127,9 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/actions/context")
     fun actionContext(request: JsonElement): CompletableFuture<JsonObject>
 
+    @JsonRequest("sarga/authoring/formatModules")
+    fun formatModules(request: JsonElement): CompletableFuture<JsonObject>
+
     @JsonRequest("sarga/authoring/editContext")
     fun authoringEditContext(request: JsonElement): CompletableFuture<JsonObject>
 
@@ -122,17 +142,47 @@ interface SargaWorkflowServer : Lsp4jServer {
     @JsonRequest("sarga/project/current")
     fun currentProject(request: WorkspaceRef): CompletableFuture<SargaReply<ProjectSnapshot>>
 
+    @JsonRequest("sarga/project/buildHierarchy")
+    fun buildHierarchy(workspace: WorkspaceRef): CompletableFuture<SargaReply<BuildHierarchy>>
+
+    @JsonRequest("sarga/project/buildItemSource")
+    fun buildItemSource(query: BuildItemSourceQuery): CompletableFuture<SargaReply<SourceSpan>>
+
+    @JsonRequest("sarga/project/measurements")
+    fun measurements(query: BuildMeasurementQuery): CompletableFuture<SargaReply<BuildMeasurementSet>>
+
+    @JsonRequest("sarga/build/reviewItem")
+    fun reviewBuildItem(query: BuildItemReviewQuery): CompletableFuture<SargaReply<BuildItemReview>>
+
+    @JsonRequest("sarga/run/reviewItem")
+    fun reviewRunItem(query: BuildItemReviewQuery): CompletableFuture<SargaReply<BuildItemReview>>
+
+    @JsonRequest("sarga/build/validate")
+    fun validateBuild(request: BuildRequest): CompletableFuture<SargaReply<List<Diagnostic>>>
+
     @JsonRequest("sarga/project/select")
     fun selectTarget(request: TargetRef): CompletableFuture<SargaReply<TargetModel>>
 
-    @JsonRequest("sarga/project/starters")
-    fun projectStarters(query: ScaffoldStarterQuery): CompletableFuture<SargaReply<List<ScaffoldStarter>>>
+    @JsonRequest("sarga/project/types")
+    fun projectTypes(): CompletableFuture<SargaReply<ScaffoldProjectCatalogue>>
 
-    @JsonRequest("sarga/project/preview")
-    fun previewProject(request: ScaffoldRequest): CompletableFuture<SargaReply<ScaffoldPlan>>
+    @JsonRequest("sarga/project/moduleChoices")
+    fun moduleChoices(workspace: WorkspaceRef): CompletableFuture<SargaReply<ScaffoldModuleContext>>
 
-    @JsonRequest("sarga/project/create")
-    fun createProject(request: Confirmed<ScaffoldPlan>): CompletableFuture<SargaReply<URI>>
+    @JsonRequest("sarga/project/reviewModule")
+    fun reviewModule(selection: ScaffoldModuleSelection): CompletableFuture<SargaReply<ScaffoldModulePlan>>
+
+    @JsonRequest("sarga/project/createModule")
+    fun createModule(approval: ScaffoldModuleApproval): CompletableFuture<SargaReply<URI>>
+
+    @JsonRequest("sarga/project/reviewNew")
+    fun reviewNewProject(selection: ScaffoldProjectSelection): CompletableFuture<SargaReply<ScaffoldProjectReview>>
+
+    @JsonRequest("sarga/project/createNew")
+    fun createNewProject(approval: ScaffoldProjectApproval): CompletableFuture<SargaReply<URI>>
+
+    @JsonRequest("sarga/project/settings")
+    fun projectSettings(workspace: WorkspaceRef): CompletableFuture<SargaReply<ProjectSettings>>
 
     @JsonRequest("sarga/project/refresh")
     fun refreshProject(request: JsonElement): CompletableFuture<JsonObject>
@@ -148,6 +198,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/build/start")
     fun build(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/run/authored")
+    fun runAuthored(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/run/destinationOptions")
     fun destinationOptions(query: RunDestinationQuery): CompletableFuture<SargaReply<List<RunDestination>>>
@@ -166,6 +219,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/debug/launch")
     fun launchDebug(request: JsonElement): CompletableFuture<JsonObject>
+
+    @JsonRequest("sarga/debug/launchSaved")
+    fun launchSavedDebug(request: JsonElement): CompletableFuture<JsonObject>
 
     @JsonRequest("sarga/debug/detach")
     fun detachDebug(request: JsonElement): CompletableFuture<JsonObject>

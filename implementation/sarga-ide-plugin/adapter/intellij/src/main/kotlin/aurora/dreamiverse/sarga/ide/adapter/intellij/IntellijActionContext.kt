@@ -19,6 +19,8 @@ internal data class IntellijActionAnchor(
     val workspace: WorkspaceRef?,
     val source: IntellijActionSource? = null,
     val pipelineDefinition: PipelineSourceSelection? = null,
+    val sidebarSubject: IntellijActionSubject? = null,
+    val reportDebugger: IntellijDebuggerObserver? = null,
 ) {
     fun stillCurrent(): Boolean =
         file?.isValid != false && (source == null || source.document.modificationStamp == source.stamp) &&
@@ -30,7 +32,7 @@ internal data class IntellijActionAnchor(
             return IntellijActionSelection(IntellijActionSubject(workflow = workflow), workspace)
         }
         val subject =
-            if (node != null) {
+            sidebarSubject ?: if (node != null) {
                 node.actionSubject()
             } else {
                 file?.localPathOrNull()?.toUri()?.let { uri ->
@@ -108,6 +110,10 @@ private fun IntellijInventoryNode.actionSubject(): IntellijActionSubject? =
             IntellijActionSubject(workflow = IntellijWorkflowSelection(operationId = choice.id))
         }
 
+        is IntellijInventorySelection.GameEntry -> {
+            null
+        }
+
         is IntellijInventorySelection.Test -> {
             val test = IntellijContextTestSelection(choice.test, suite = choice.suite)
             IntellijActionSubject(workflow = IntellijWorkflowSelection(test = test))
@@ -127,10 +133,13 @@ private fun IntellijInventoryNode.actionSubject(): IntellijActionSubject? =
         }
 
         null -> {
-            when {
-                target != null -> IntellijActionSubject(target = target)
-                module != null -> project.declaredModules[module]?.let { IntellijActionSubject(resource = it) }
-                else -> IntellijActionSubject(resource = project.workspace.root)
-            }
+            ownerSubject()
         }
+    }
+
+private fun IntellijInventoryNode.ownerSubject(): IntellijActionSubject? =
+    when {
+        target != null -> IntellijActionSubject(target = target)
+        module != null -> project.declaredModules[module]?.let { IntellijActionSubject(resource = it) }
+        else -> IntellijActionSubject(resource = project.workspace.root)
     }

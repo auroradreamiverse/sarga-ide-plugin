@@ -10,9 +10,6 @@ payload=
 case "$command_name:${1-}:${3-}:${4-}" in
     version:--version::|operation-search:-C:run:search|pipeline-search:-C:run:pipeline)
         ;;
-    init:init:*)
-        printf '%s\n' "${2%/*}" > "$directory/native-temporary"
-        ;;
     pipeline-graph:ide:--session:*)
         payload=$(mktemp "$directory/native-request.XXXXXX")
         trap 'rm -f "$payload"' EXIT

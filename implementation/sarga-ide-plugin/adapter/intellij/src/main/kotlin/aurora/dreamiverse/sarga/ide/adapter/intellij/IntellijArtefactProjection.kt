@@ -3,7 +3,6 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineReceiptLineage
 
 /** Presents SDK projections and reopens exact child receipts in the IDE. */
 internal class IntellijArtefactProjection(
@@ -89,15 +88,6 @@ internal class IntellijArtefactProjection(
             cursor = view.nextCursor.takeIf { next == nextPage }
             check(cursor == null || seen.add(cursor)) { "Sarga repeated a projection page. Open Results again." }
         } while (cursor != null)
-    }
-
-    suspend fun openPipelineReceipt(lineage: List<PipelineReceiptLineage>) {
-        if (lineage.isEmpty()) return
-        val selected =
-            requests.choose("Open Pipeline Stage Receipt", lineage) { item ->
-                "${item.stageId} · ${item.outputId} · ${item.receipt.receiptId} · ${item.receipt.identity}"
-            } ?: return
-        displayReceipt(selected.outputId, selected.receipt)
     }
 
     private suspend fun displayReceipt(

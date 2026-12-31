@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
@@ -44,14 +45,38 @@ class GameLaunchFlow(
                     }
                     launch to null
                 }
-            val exact = requireNotNull(built.build)
-            val reopened = accept(artefacts.open(exact))
-            val plan = review(built)
-            if (reopened.ref != exact || (destination != null && plan.destination != destination)) {
-                reject("execution.destination-changed", "Review the updated build or destination before debugging.")
-            }
-            finishWith(startChild { start(built.copy(debug = true)) })
+            debugExact(built, destination, start)
         }
+
+    /** Opens the reviewed saved build and starts the debugger on that receipt. */
+    fun debugExisting(
+        request: DebugLaunchRequest,
+        start: (DebugLaunchRequest) -> Operation<DebugSnapshot>,
+    ): Operation<DebugSnapshot> =
+        ExecutionOperation("debug-saved-build") {
+            val launch = request.launch.copy(debug = false)
+            approve(request.grant, launch.target, "debug.launch")
+            approve(launch.grant, launch.target, "run")
+            debugExact(launch, null) { reviewed -> start(request.copy(launch = reviewed)) }
+        }
+
+    private fun ExecutionOperation<DebugSnapshot>.debugExact(
+        launch: LaunchRequest,
+        destination: RunDestination?,
+        start: (LaunchRequest) -> Operation<DebugSnapshot>,
+    ) {
+        val exact = launch.build ?: reject("run.build-required", "Select the exact built artefact before debugging.")
+        val reopened = accept(artefacts.open(exact))
+        val current = reopened.metadata["availability"].let { it == null || it == "current" }
+        if (reopened.ref != exact || !current) {
+            reject("execution.run-selection", "The provider did not reopen the exact current build receipt.")
+        }
+        val plan = review(launch)
+        if (plan.destination.id != launch.destinationId || (destination != null && plan.destination != destination)) {
+            reject("execution.destination-changed", "Review the updated destination before debugging.")
+        }
+        finishWith(startChild { start(launch.copy(debug = true)) })
+    }
 
     private fun <T> ExecutionOperation<T>.buildSelection(
         request: BuildRunRequest,

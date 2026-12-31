@@ -16,6 +16,8 @@ import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
+import java.security.MessageDigest
+import java.util.HexFormat
 
 /** Checks a complete versioned edit before changing any document in one undoable command. */
 internal class IntellijEditReview(
@@ -23,7 +25,10 @@ internal class IntellijEditReview(
     private val requests: IntellijRequests,
     private val client: LspClient,
 ) {
-    suspend fun plan(edit: IntellijVersionedEdit): List<ReviewedDocument> =
+    suspend fun plan(
+        edit: IntellijVersionedEdit,
+        digests: Map<String, String> = emptyMap(),
+    ): List<ReviewedDocument> =
         withContext(Dispatchers.EDT) {
             check(edit.changes.isNullOrEmpty()) { "Sarga returned an edit without document versions." }
             val files = mutableSetOf<VirtualFile>()
@@ -31,10 +36,14 @@ internal class IntellijEditReview(
                 val identity =
                     checkNotNull(change.textDocument) { "Sarga returned a change outside the reviewable documents." }
                 val file = checkNotNull(client.descriptor.findFileByUri(identity.uri)) { STALE_SARGA_EDIT }
-                val document =
-                    checkNotNull(FileDocumentManager.getInstance().getCachedDocument(file)) { STALE_SARGA_EDIT }
-                val version = checkNotNull(identity.version) { STALE_SARGA_EDIT }
+                val digest = digests[identity.uri]
+                val documents = FileDocumentManager.getInstance()
+                val cached = documents.getCachedDocument(file)
+                val document = checkNotNull(cached ?: digest?.let { documents.getDocument(file) }) { STALE_SARGA_EDIT }
+                val version = identity.version
+                check(version != null || digest != null) { STALE_SARGA_EDIT }
                 check(files.add(file) && current(file, document, version)) { STALE_SARGA_EDIT }
+                check(digest == null || bufferDigest(document.text) == digest) { STALE_SARGA_EDIT }
                 val replacements =
                     checkNotNull(change.edits).map { document.replacement(it) }.sortedBy(ReviewedReplacement::start)
                 check(
@@ -52,6 +61,7 @@ internal class IntellijEditReview(
     suspend fun approve(
         plan: List<ReviewedDocument>,
         label: String,
+        issues: List<String> = emptyList(),
     ): Boolean =
         withContext(Dispatchers.EDT) {
             if (plan.none { it.replacements.isNotEmpty() }) {
@@ -68,7 +78,8 @@ internal class IntellijEditReview(
                         }
                     "${entry.file.path}\n$changes"
                 }
-            Messages.showYesNoDialog(project, detail, "Apply Sarga $label", Messages.getQuestionIcon()) == Messages.YES
+            val summary = (listOf(detail) + issues).joinToString("\n\n")
+            Messages.showYesNoDialog(project, summary, "Apply Sarga $label", Messages.getQuestionIcon()) == Messages.YES
         }
 
     suspend fun apply(
@@ -100,10 +111,12 @@ internal class IntellijEditReview(
     private fun current(
         file: VirtualFile,
         document: Document,
-        version: Int,
-    ): Boolean =
-        file.isValid && file.fileType == SargaFileType && document.isWritable &&
-            FileEditorManager.getInstance(project).isFileOpen(file) && client.getDocumentVersion(document) == version
+        version: Int?,
+    ): Boolean {
+        val opened = FileEditorManager.getInstance(project).isFileOpen(file)
+        val pinned = version == null || (opened && client.getDocumentVersion(document) == version)
+        return file.isValid && file.fileType == SargaFileType && document.isWritable && pinned
+    }
 
     private fun Document.replacement(edit: TextEdit): ReviewedReplacement {
         val start = offset(edit.range.start)
@@ -129,7 +142,7 @@ internal class IntellijEditReview(
 internal data class ReviewedDocument(
     val file: VirtualFile,
     val document: Document,
-    val version: Int,
+    val version: Int?,
     val stamp: Long,
     val replacements: List<ReviewedReplacement>,
 )
@@ -174,3 +187,6 @@ internal data class IntellijDocumentEdit(
 
 internal const val STALE_SARGA_EDIT =
     "The selected Sarga source changed. Open the action again to review the current edits."
+
+private fun bufferDigest(text: String): String =
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.replace("\r\n", "\n").toByteArray()))

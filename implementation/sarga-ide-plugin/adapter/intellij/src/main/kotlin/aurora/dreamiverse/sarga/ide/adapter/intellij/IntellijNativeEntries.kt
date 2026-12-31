@@ -130,7 +130,9 @@ internal class IntellijNativeEntries(
                     if (mode != null) configuration.options.debuggerStartup = mode.id
                 }
             }
-        if (mode != null) return execution.debugEntry(selection, mode, validate)
+        if (mode != null) {
+            return execution.debugEntry(selection, mode, source = choice.reviewedSource(), validate = validate)
+        }
         validate()
         return execution.runPrepared(selection, checkNotNull(console))
     }

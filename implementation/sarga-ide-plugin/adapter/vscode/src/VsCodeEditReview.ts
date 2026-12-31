@@ -38,7 +38,7 @@ export class VsCodeEditReview {
         return new VsCodeEditReview(files);
     }
 
-    async approve(title: string, token?: vscode.CancellationToken): Promise<boolean> {
+    async approve(title: string, token?: vscode.CancellationToken, issues: readonly string[] = []): Promise<boolean> {
         if (token?.isCancellationRequested || !this.files.length) return false;
         const details = this.files.map(({ document, edits }) => [
             document.uri.fsPath,
@@ -48,7 +48,8 @@ export class VsCodeEditReview {
                 `After: ${edit.newText || "(remove)"}`,
             ].join("\n")),
         ].join("\n")).join("\n\n");
-        const selected = await vscode.window.showInformationMessage(`Review ${title}`, { modal: true, detail: details }, "Apply");
+        const detail = [details, issues.join("\n")].filter(Boolean).join("\n\n");
+        const selected = await vscode.window.showInformationMessage(`Review ${title}`, { modal: true, detail }, "Apply");
         return selected === "Apply" && !token?.isCancellationRequested;
     }
 

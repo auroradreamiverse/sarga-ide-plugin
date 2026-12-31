@@ -5,12 +5,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
-import com.intellij.openapi.actionSystem.ActionUpdateThread
-import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.components.service
-import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.vfs.VirtualFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,21 +15,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal val inventoryNodeKey = DataKey.create<IntellijInventoryNode>("sarga.inventoryNode")
-
-internal class InspectSargaTarget : DumbAwareAction() {
-    override fun getActionUpdateThread() = ActionUpdateThread.BGT
-
-    override fun update(event: AnActionEvent) {
-        event.presentation.isEnabled = event.project != null
-    }
-
-    override fun actionPerformed(event: AnActionEvent) {
-        val project = event.project ?: return
-        val node = event.getData(inventoryNodeKey)
-        val file = event.getData(CommonDataKeys.VIRTUAL_FILE)
-        project.service<IntellijRequests>().action { project.service<IntellijProjectActions>().inspect(file, node) }
-    }
-}
 
 internal class IntellijTargetDetails(
     private val requests: IntellijRequests,

@@ -1,6 +1,5 @@
-import type { CancellationToken } from "vscode";
 import type { SourceSpan } from "./ActionContextProtocol";
-import type { ArtefactSummary, Diagnostic, Page, TargetRef, WorkspaceRef } from "./SargaProtocol";
+import type { ArtefactSummary, Page, TargetRef } from "./SargaProtocol";
 import type { SargaRequests } from "./SargaRequests";
 
 export interface ArtefactQuery {
@@ -15,13 +14,12 @@ export interface ArtefactQuery {
     readonly variantId?: string;
     readonly toolchainId?: string;
     readonly limit?: number;
-}
-
-interface ProjectResultPage extends Page<ArtefactSummary> {
-    readonly targetDiagnostics: readonly {
-        readonly target: TargetRef;
-        readonly diagnostics: readonly Diagnostic[];
-    }[];
+    readonly selection?: {
+        readonly pipelineRef?: string;
+        readonly graphRevision?: string;
+        readonly entryId?: string;
+        readonly sourceSelector?: string;
+    };
 }
 
 export async function readSavedArtefacts(
@@ -32,21 +30,6 @@ export async function readSavedArtefacts(
 
 export function readScopedArtefacts(requests: Pick<SargaRequests, "read">, query: ArtefactQuery): Promise<ArtefactSummary[]> {
     return readPages(cursor => requests.read<Page<ArtefactSummary>>("sarga/artefacts/list", { ...query, cursor }), query.cursor);
-}
-
-export async function readProjectArtefacts(requests: Pick<SargaRequests, "read">,
-    workspace: WorkspaceRef, token?: CancellationToken): Promise<{ receipts: ArtefactSummary[]; diagnostics: string[] }> {
-    const diagnostics = new Set<string>();
-    const receipts = await readPages(async cursor => {
-        const page = await requests.read<ProjectResultPage>("sarga/artefacts/projectResults", { workspace, cursor }, token);
-        for (const issue of page.targetDiagnostics) {
-            for (const diagnostic of issue.diagnostics) {
-                diagnostics.add(`${issue.target.module} · ${issue.target.target} · ${diagnostic.code}: ${diagnostic.message}`);
-            }
-        }
-        return page;
-    });
-    return { receipts, diagnostics: [...diagnostics] };
 }
 
 async function readPages(read: (cursor: string | undefined) => Promise<Page<ArtefactSummary>>,

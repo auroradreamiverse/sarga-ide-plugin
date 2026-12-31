@@ -71,13 +71,13 @@ internal class IntellijCourseAssetTest : IntellijSdkPlatformTestCase() {
         val window = prior ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
         try {
             val before = packageReceipts(target)
-            reviewRecipe(file, target, source, "import", Messages.NO, listOf(source, descriptor))
+            reviewRecipe(target, source, "import", Messages.NO, listOf(source, descriptor))
             assertEquals(before, packageReceipts(target))
-            reviewRecipe(file, target, source, "import", Messages.YES, listOf(source, descriptor))
+            reviewRecipe(target, source, "import", Messages.YES, listOf(source, descriptor))
             val imported = (packageReceipts(target) - before).single()
             verifyPackage(window, imported, listOf(source, descriptor))
 
-            reviewRecipe(file, target, imported, "reimport", Messages.YES, listOf(source, descriptor, imported))
+            reviewRecipe(target, imported, "reimport", Messages.YES, listOf(source, descriptor, imported))
             val reimported = (packageReceipts(target) - before - imported).single()
             verifyPackage(window, reimported, listOf(source, descriptor, imported))
         } finally {
@@ -131,7 +131,6 @@ internal class IntellijCourseAssetTest : IntellijSdkPlatformTestCase() {
             .toSet()
 
     private fun reviewRecipe(
-        file: VirtualFile,
         target: TargetRef,
         source: ArtefactRef,
         action: String,
@@ -141,20 +140,15 @@ internal class IntellijCourseAssetTest : IntellijSdkPlatformTestCase() {
         val entry = interact { requests.query<AssetView>(source, SargaWorkflowServer::asset) }
         val recipe = entry.recipes.single { it.action == action && it.prerequisites.isEmpty() }
         val native = checkNotNull(recipe.native)
-        val term = entry.metadata.getValue("name")
-        val search =
-            interact {
-                requests.query<Page<AssetView>>(AssetQuery(target, term, null, null, null), SargaWorkflowServer::assets)
-            }
-        val match = search.items.singleOrNull { it.asset.receiptId == source.receiptId }
-        assertNotNull("Search for $term returned ${search.items.map { it.metadata["name"] }}", match)
-        val selected = checkNotNull(match).asset
-        assertEquals(source.identity, selected.identity)
-        val input =
-            TestDialogManager.setTestInputDialog { prompt ->
-                assertEquals("Asset name or path", prompt)
-                term
-            }
+        val actionId = "asset.$action"
+        val subject = IntellijActionSubject(evidence = IntellijEvidenceSelection(asset = source))
+        val selected =
+            interact { requests.actionContext(IntellijActionSelection(subject, target.workspace)) }
+                .actions
+                .single { it.id == actionId }
+                .candidates
+                .single { it.evidence?.assetRecipe == recipe }
+        val creativeAction = checkNotNull(IntellijCreativeAction.forId(actionId))
         var asked = false
         val previous =
             TestDialogManager.setTestDialog { message ->
@@ -165,12 +159,9 @@ internal class IntellijCourseAssetTest : IntellijSdkPlatformTestCase() {
                 answer
             }
         try {
-            select("Sarga Asset") { labels -> labels.single { it.endsWith(selected.uri.toString()) } }
-            select("SDK Asset Recipe") { labels -> labels.single { it.startsWith(recipe.id + " ·") } }
-            interact(240_000) { project.service<IntellijCreativeViews>().asset(file, convert = true) }
+            interact(240_000) { project.service<IntellijCreativeViews>().contextual(creativeAction, selected) }
             assertTrue("The adapter asked before submitting the selected native recipe.", asked)
         } finally {
-            TestDialogManager.setTestInputDialog(input)
             TestDialogManager.setTestDialog(previous)
         }
     }

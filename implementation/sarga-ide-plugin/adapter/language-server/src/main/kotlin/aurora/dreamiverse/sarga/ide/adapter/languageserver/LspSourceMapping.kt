@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CompletionItem as SargaCompletion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic as SargaDiagnostic
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range as SourceRange
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceEdit
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
@@ -9,12 +10,14 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.DocumentSymbol
 import org.eclipse.lsp4j.InsertTextFormat
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.MarkupContent
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.SemanticTokens
+import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextDocumentEdit
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
@@ -154,7 +157,7 @@ internal class LspSourceMapping(
         val data = mutableListOf<Int>()
         val sorted = matches.filter { it.source.uri == current.sourceUri }.sortedBy { it.source.range.start }
         for (match in sorted) {
-            val type = types.indexOf(match.kind)
+            val type = types.indexOf(declaredRoleToken(match.kind))
             val range = authored(match.source, current) ?: continue
             val start = range.start
             val end = range.end
@@ -191,3 +194,37 @@ internal class LspSourceMapping(
 }
 
 internal data class CompletionIdentity(val uri: URI, val version: Int, val target: TargetRef, val offset: Int, val id: String)
+
+internal fun declaredRoleToken(kind: String): String =
+    when (kind) {
+        "sarga.component" -> "class"
+        "sarga.assembly" -> "struct"
+        "sarga.pipeline" -> "namespace"
+        else -> kind
+    }
+
+internal fun LspSourceMapping.outline(
+    symbol: SourceMatch,
+    current: LspDocument,
+    kind: SymbolKind,
+): DocumentSymbol? {
+    val name = symbol.source
+    val selection = name.takeIf { it.uri == current.sourceUri }?.let { authored(it, current) } ?: return null
+    val extent =
+        symbol.declaration
+            ?.takeIf { it.uri == name.uri && it.range.start <= name.range.start && it.range.end >= name.range.end }
+            ?.let { authored(it, current) } ?: selection
+    return DocumentSymbol(symbol.label, kind, extent, selection, symbol.detail)
+}
+
+internal fun sourceRangeEdits(
+    mapping: LspSourceMapping,
+    document: LspDocument,
+    selection: SourceRange,
+    changes: List<SourceEdit>,
+): List<TextEdit> =
+    changes.map { change ->
+        val range = change.span.range
+        if (range.start < selection.start || range.end > selection.end) return emptyList()
+        mapping.edit(change, document) ?: return emptyList()
+    }

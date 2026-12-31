@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildReceiptEvidence
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -23,6 +24,7 @@ import java.net.URI
 import java.nio.file.Files
 import javax.imageio.ImageIO
 import javax.swing.JButton
+import javax.swing.JMenuItem
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.TreePath
 
@@ -88,6 +90,37 @@ class IntellijReceiptPresentationTest : BasePlatformTestCase() {
         tree.selectionPath = TreePath(group.path)
         assertEquals("Selected Course role\n\nSelect a saved result.", detail.text)
         assertTrue(IntellijResultCommand.entries.none { button(panel, it.label).isEnabled })
+    }
+
+    fun testSavedMapMenuOnlyRunsAnActionForItsExactReceipt() {
+        val scope = IntellijActionScope(result.target?.workspace, null, null, result.target?.module, result.target)
+        val offer =
+            IntellijContextualAction(
+                "results.open-unreal",
+                "Open in Unreal Editor",
+                emptyList(),
+                Diagnostic("TOOL_REQUIRED", "error", "Readmit the Unreal profile.", null, null, null),
+            )
+        val called = mutableListOf<String>()
+        val unavailable = artefactContextMenu(IntellijActionContext(scope, listOf(offer)), result) { called += it }
+        val tool = unavailable.components.single() as JMenuItem
+        assertEquals("Open in Unreal Editor", tool.text)
+        assertFalse(tool.isEnabled)
+        assertTrue(tool.toolTipText.contains("Readmit the Unreal profile."))
+        tool.doClick()
+        assertTrue(called.isEmpty())
+        val foreign = result.copy(identity = "changed-map")
+
+        fun candidate(ref: ArtefactRef): IntellijActionCandidate =
+            decode(wireJson.toJsonTree(mapOf("label" to "Course map", "evidence" to mapOf("ref" to ref))))
+
+        val denied = offer.copy(diagnostic = null, candidates = listOf(candidate(foreign)))
+        val unknown = artefactContextMenu(IntellijActionContext(scope, listOf(denied)), result) { called += it }
+        assertEquals(0, unknown.componentCount)
+        val admitted = denied.copy(candidates = listOf(candidate(result)))
+        val menu = artefactContextMenu(IntellijActionContext(scope, listOf(admitted)), result) { called += it }
+        (menu.components.single() as JMenuItem).doClick()
+        assertEquals(listOf("results.open-unreal"), called)
     }
 
     fun testReceiptPanelKeepsMissingProducerAndAvailabilityExplicitAndPreservesEmptyNotes() {

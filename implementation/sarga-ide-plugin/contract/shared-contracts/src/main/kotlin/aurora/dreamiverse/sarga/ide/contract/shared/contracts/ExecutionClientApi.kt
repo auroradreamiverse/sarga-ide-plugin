@@ -11,8 +11,14 @@ interface ExecutionClientApi {
 
     fun validate(request: BuildRequest): Result<List<Diagnostic>>
     fun build(request: BuildRequest): Operation<BuildOutput>
+
     fun destinations(target: TargetRef): Result<List<RunDestination>>
+
     fun buildAndRun(request: BuildRunRequest): Operation<RunSession>
+
+    /** Runs the exact reviewed authored producer and selected cache mode. */
+    fun runAuthored(request: AuthoredRunRequest): Operation<AuthoredRunOutcome>
+
     fun runExisting(request: LaunchRequest): Operation<RunSession>
 
     /** Starts a new run from the exact selected session and reviewed inputs. */
@@ -29,6 +35,10 @@ interface ExecutionClientApi {
 
     fun stop(run: RunRef): Result<Unit>
     fun debugGame(request: BuildRunRequest, role: String): Operation<DebugSnapshot>
+
+    /** Starts a new debugger session from the verified saved build. */
+    fun debugExisting(request: DebugLaunchRequest): Operation<DebugSnapshot>
+
     fun attach(request: DebugRequest): Operation<DebugSnapshot>
     fun observeDebug(session: DebugSessionRef): Operation<DebugSnapshot>
     fun debug(command: DebugCommand): Result<DebugSnapshot>

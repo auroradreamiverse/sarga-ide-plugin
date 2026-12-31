@@ -81,6 +81,8 @@ internal class IntellijBuildChoices(
                 add(label(action))
                 destinationId?.let { add("Destination · $it") }
                 add("Role · $selectedRole · ${action.toolchain}")
+                add(cacheSummary(null))
+                add("Cold is unavailable for SDK-managed builds.")
                 add(action.stages.joinToString(" → "))
                 add(action.inputRevision)
                 action.native?.let { add("${it.engineBaseline} · ${it.toolchainRevision}") }

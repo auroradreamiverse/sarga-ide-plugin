@@ -7,7 +7,7 @@ import {
 } from "../src/SargaProtocol";
 import { VsCodeRunDebugViews } from "../src/VsCodeRunDebugViews";
 import {
-    acceptDefaultQuickPickItem, assertFocusedQuickPickItem, assertInputValidation, chooseDialogButton, chooseQuickPickItem,
+    assertInputValidation, chooseDialogButton, chooseQuickPickItem,
     dismissQuickInput, fillInputBox,
 } from "./WorkbenchSelection";
 
@@ -46,15 +46,11 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
     const launches: LaunchRequest[] = [];
     let built: BuildRequest | undefined;
     let combined: BuildRunRequest | undefined;
-    let launchable = true;
-    let offerDebugDestination = false;
     let keepBuildCurrent = false;
-    let activeTarget: TargetRef | undefined = target;
     const legacy = { ...build, uri: vscode.Uri.joinPath(root, "legacy-course.jar").toString(),
         identity: "legacy-course-sha256", format: "jar", receiptId: undefined, launch: undefined };
     const standalone = { ...destination, id: "local", kind: "local", launchFormats: [] };
     let savedBuild = build;
-    const managed = { ...destination, id: "desktop-editor-play", kind: "unreal-editor" };
     const archive: BuildAction = {
         id: "plan-archive", variant: "development", roles: ["main"], platform: "linux", architecture: "x64",
         profile: "desktop", toolchain: "local-jvm", inputRevision: "course-archive-input", stages: ["compile", "package"],
@@ -82,9 +78,9 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
                 if ((input as { build?: ArtefactRef }).build) {
                     assert.deepEqual(input, { target, build, role: "main", entry: ":course-play" });
                 } else {
-                    assert.deepEqual(input, { target, build: undefined, role: undefined, entry: undefined });
+                    assert.deepEqual(input, { target, build: undefined, role: "main", entry: ":course-play" });
                 }
-                return (offerDebugDestination ? [destination, managed] : [destination]) as T;
+                return [destination] as T;
             }
             if (method === "sarga/runtime/inspect") {
                 assert.deepEqual(input, { run: server, topics: ["boundary", "process", "source"], recordedReceiptId: undefined });
@@ -107,7 +103,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
                     assert.deepEqual(built.inputReceipts, {});
                     assertGrant(built.grant, target, archive.id, archive.selectionFingerprint);
                 }
-                const output: BuildOutput = { request: built, primary: launchable ? build : undefined, produced: [build], reused: false };
+                const output: BuildOutput = { request: built, primary: build, produced: [build], reused: false };
                 observe?.({ operationId: "course-archive", sequence: 1, stage: "package", phase: OperationPhase.Running,
                     diagnostics: [], outputs: [build] });
                 return output as T;
@@ -119,47 +115,31 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
     };
     const output = vscode.window.createOutputChannel("Sarga run fixture", { log: true });
     const views = new ReadOnlyViews();
-    const bindings = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => activeTarget }, output, views).bind();
+    const execution = new VsCodeRunDebugViews(context, sdk, output, views);
+    const bindings = execution.bind();
+    const handlers = new Map(execution.contextualHandlers());
+    const route = (id: string, candidate: import("../src/ActionContextProtocol").ContextualActionCandidate) => {
+        const invoke = handlers.get(id);
+        assert.ok(invoke);
+        return invoke({
+            selection: { workspace: target.workspace, subject: { target } },
+            scope: { workspace: target.workspace },
+            candidate,
+            action: { id, label: candidate.label, candidates: [candidate] },
+        });
+    };
+    const savedRun = () => route("source.run-entry", { target, label: "Run Saved Build", requiresGradlePreparation: false });
     try {
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.stopRun")), /Choose a Sarga process/u);
-        const savedRuntime = vscode.commands.executeCommand("sarga.inspectRuntime");
-        await dismissQuickInput(portFile, "Sarga runtime inspection");
-        await savedRuntime;
-        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runExisting", root)),
+        await assert.rejects(Promise.resolve(savedRun()),
             /Build a launchable Sarga archive for the selected entry and role first/u);
         keepBuildCurrent = true;
-        const cancelRole = vscode.commands.executeCommand("sarga.runExisting", root);
+        const cancelRole = savedRun();
         await chooseQuickPickItem(portFile, "Exact saved build", build.format);
         await dismissQuickInput(portFile, "Runtime role");
         await cancelRole;
         assert.equal(launches.length, 0);
-        const cancel = vscode.commands.executeCommand("sarga.debugGame", root);
-        await dismissQuickInput(portFile, "Sarga debugger startup");
-        await cancel;
-
-        launchable = false;
-        const stoppedBuild = assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.debugGame", root)),
-            /did not publish a launchable Sarga receipt/u);
-        await chooseQuickPickItem(portFile, "Sarga debugger startup", "Stop before game starts");
-        await chooseQuickPickItem(portFile, "Sarga build action", archive.id);
-        await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
-        await stoppedBuild;
-
-        launchable = true;
-        offerDebugDestination = true;
-        const stoppedReview = vscode.commands.executeCommand("sarga.debugGame", root);
-        await chooseQuickPickItem(portFile, "Sarga debugger startup", "Stop before game starts");
-        await chooseQuickPickItem(portFile, "Sarga build action", archive.id);
-        await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
-        await chooseQuickPickItem(portFile, "Runtime role", main.role);
-        await chooseQuickPickItem(portFile, "Sarga run destination", managed.id);
-        await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
-        await chooseDialogButton(portFile, "Stop before game starts", "Cancel");
-        await stoppedReview;
-        offerDebugDestination = false;
-
-        const gradle = vscode.commands.executeCommand("sarga.build", root);
-        await chooseQuickPickItem(portFile, "Sarga build action", "SDK compile command or Gradle task");
+        const gradle = execution.buildContext({ target, label: "Build", requiresGradlePreparation: false });
         await fillInputBox(portFile, "Sarga build action", "unregistered shell command");
         await assertInputValidation(portFile, "Sarga build action", "Enter compile or a Gradle task path.");
         await fillInputBox(portFile, "Sarga build action", ":compileSarga");
@@ -171,12 +151,12 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         assert.equal(built.platform, "jvm");
         assertGrant(built.grant, target, ":compileSarga");
 
-        const buildAndRun = vscode.commands.executeCommand("sarga.buildAndRun", root);
+        const buildAndRun = route("source.run-declared-operation", {
+            target, label: "Run Course", buildAction: archive, role: "main", entryId: ":course-play",
+            requiresGradlePreparation: false,
+        });
         await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
-        await chooseQuickPickItem(portFile, "Sarga build action", archive.id);
         await chooseDialogButton(portFile, "Build the selected SDK action?", "Approve");
-        await fillInputBox(portFile, "Launch entry", ":course-play");
-        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
         await chooseDialogButton(portFile, "Run the selected Sarga target?", "Approve");
         await buildAndRun;
         assert.ok(combined);
@@ -187,7 +167,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         assert.equal(combined.launch.entry, ":course-play");
         assertGrant(combined.launch.grant, target, "run");
 
-        const run = vscode.commands.executeCommand("sarga.runExisting", root);
+        const run = savedRun();
         await chooseQuickPickItem(portFile, "Exact saved build", build.format);
         await chooseQuickPickItem(portFile, "Runtime role", main.role);
         await chooseQuickPickItem(portFile, "Sarga run destination", destination.id);
@@ -201,21 +181,6 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
             entry: ":course-play", arguments: [], roles: ["main"], debug: false,
         });
 
-        const cancelInspection = vscode.commands.executeCommand("sarga.inspectRuntime");
-        await dismissQuickInput(portFile, "Exact Sarga run");
-        await cancelInspection;
-        const inspect = vscode.commands.executeCommand("sarga.inspectRuntime").then(() => {
-            const checkpoint = vscode.window.activeTextEditor?.document;
-            assert.equal(checkpoint?.uri.scheme, "sarga-evidence");
-            assert.ok(checkpoint?.getText().includes("server-checkpoint-12"));
-        });
-        await assertFocusedQuickPickItem(portFile, "Exact Sarga run", "main · process 89126");
-        await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
-        await acceptDefaultQuickPickItem(portFile, "Exact Sarga run", "server · process 89127");
-        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Live checkpoint");
-        await inspect;
-        await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
-
         await verifyPackagedAttach(portFile, server, target);
         const cancelRerun = vscode.commands.executeCommand("sarga.rerun");
         await chooseQuickPickItem(portFile, "Exact Sarga run", "main · process 89126");
@@ -227,7 +192,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         assert.deepEqual(stopped, main);
 
         savedBuild = legacy;
-        const olderRun = vscode.commands.executeCommand("sarga.runExisting", root);
+        const olderRun = savedRun();
         await chooseQuickPickItem(portFile, "Exact saved build", legacy.format);
         await fillInputBox(portFile, "Runtime role", "client");
         await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
@@ -240,10 +205,7 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
         assert.deepEqual(legacyLaunch, { target, build: legacy, destinationId: standalone.id,
             variant: target.target, entry: undefined, arguments: [], roles: ["client"], debug: false });
 
-        activeTarget = undefined;
-        for (const command of ["build", "buildAndRun", "runExisting", "debugGame"]) {
-            await vscode.commands.executeCommand(`sarga.${command}`, root);
-        }
+        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.build", root)), /command .*sarga\.build/u);
         assert.equal(launches.length, 2);
     } finally {
         for (const binding of bindings) binding.dispose();

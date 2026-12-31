@@ -1,0 +1,30 @@
+import org.gradle.api.initialization.resolve.RepositoriesMode
+
+pluginManagement {
+    repositories {
+        maven {
+            url = uri(file(requireNotNull(System.getenv("SARGA_HOME")) {
+                "Run this project with the installed Sarga SDK."
+            }).resolve("build-support/maven"))
+            content {
+                includeGroup("aurora.sarga.language")
+                includeGroup("aurora.dreamiverse.sarga")
+            }
+        }
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        maven {
+            url = uri(file(requireNotNull(System.getenv("SARGA_HOME"))).resolve("build-support/maven"))
+            content {
+                includeGroup("aurora.sarga.language")
+                includeGroup("aurora.dreamiverse.sarga")
+            }
+        }
+    }
+}
+
+rootProject.name = "{{projectName}}"

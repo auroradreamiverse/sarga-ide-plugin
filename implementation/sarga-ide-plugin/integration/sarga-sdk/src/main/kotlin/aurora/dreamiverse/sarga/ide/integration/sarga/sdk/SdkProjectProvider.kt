@@ -6,22 +6,18 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeclaredProjectTar
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
 internal class SdkProjectProvider(
     private val channel: SdkConnection,
-    override val nativeScaffolding: SdkScaffoldAccess,
 ) : SdkProjectAccess,
     SdkLanguageAccess {
     override fun declaredTargets(
@@ -36,15 +32,6 @@ internal class SdkProjectProvider(
 
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         SdkTargetCapabilities(channel).describe(target)
-
-    override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> {
-        if (request.workspace != channel.workspace) {
-            return sdkFailure("sdk.workspace", "Prepare the starter from the active workspace.")
-        }
-        return SdkProjectStarter.prepare(request.name) { scratch, arguments ->
-            channel.execute(arguments, directory = scratch)
-        }
-    }
 
     override fun analyse(
         source: SourceSnapshot,

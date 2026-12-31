@@ -3,6 +3,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.InstalledSdkInputs
 import com.intellij.execution.Executor
 import com.intellij.execution.ui.RunContentDescriptor
 import com.intellij.execution.ui.RunContentManager
@@ -129,4 +130,29 @@ internal abstract class IntellijSdkPlatformTestCase : BasePlatformTestCase() {
             },
             timeoutMillis,
         )
+}
+
+internal suspend fun seedPreviewStudio(
+    requests: IntellijRequests,
+    parent: Path,
+): ProjectSnapshot {
+    val executable = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
+    val root = Files.createDirectory(parent.resolve("preview-studio")).toRealPath()
+    InstalledSdkInputs(
+        executable,
+    ).copyModelProject(root, Path.of("../../../gradle/wrapper/gradle-wrapper.properties"))
+    Files.writeString(
+        root.resolve("sarga.project.json"),
+        """
+        {
+          "schemaVersion": 1,
+          "projects": [{"projectPath": ":", "directory": ""}],
+          "targets": [
+            {"id": ":main", "kind": "MODEL", "providerClass": "example.MainModel"},
+            {"id": ":smoke", "kind": "TEST", "testMainClass": "example.SmokeKt"}
+          ]
+        }
+        """.trimIndent(),
+    )
+    return requests.read { it.openProject(OpenProject(root.toUri())) }
 }

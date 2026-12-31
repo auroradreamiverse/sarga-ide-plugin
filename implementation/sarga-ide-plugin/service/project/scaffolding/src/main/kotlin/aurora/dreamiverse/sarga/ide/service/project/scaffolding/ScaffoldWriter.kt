@@ -1,63 +1,94 @@
 package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.FileChange
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
 
-internal class ScaffoldWriter(private val validation: ScaffoldValidator) {
-    fun apply(plan: ScaffoldPlan): Uri {
-        validation.unchanged(plan)
-        val destination = Path.of(plan.destination)
+internal class ScaffoldWriter {
+    fun apply(plan: LocalScaffoldPlan): Uri =
+        apply(plan.review.destination, plan.changes, plan.review.directories) {
+            val destination = Path.of(plan.review.destination)
+            require(
+                destination.parent.toRealPath() == destination.parent && Files.notExists(destination, NOFOLLOW_LINKS),
+            ) {
+                "The reviewed destination is no longer available."
+            }
+        }
+
+    fun apply(
+        root: Path,
+        plan: LocalModulePlan,
+        unchanged: () -> Unit,
+    ): Uri {
+        val destination = Path.of(plan.review.destination)
+        ScaffoldValidator.modulePaths(root, destination, plan.changes)
+        val directories = plan.review.directories.map { destination.relativize(root.resolve(it)).toString() }
+        return apply(plan.review.destination, plan.changes, directories, unchanged)
+    }
+
+    private fun apply(
+        location: Uri,
+        changes: List<FileChange>,
+        directories: List<String>,
+        unchanged: () -> Unit,
+    ): Uri {
+        unchanged()
+        val destination = Path.of(location)
         val stage = Files.createTempDirectory(destination.parent, ".sarga-scaffold-")
         val content = stage.resolve("project")
-        val (additions, edits) = plan.changes.partition { Path.of(it.path).startsWith(destination) }
-        val registration = edits.singleOrNull()
-        var stagedSettings: Path? = null
+        val (additions, edits) = changes.partition { Path.of(it.path).startsWith(destination) }
+        val registrations = mutableListOf<ScaffoldRegistration>()
         try {
             Files.createDirectory(content)
+            directories.forEach { Files.createDirectories(content.resolve(it)) }
             for (file in additions) {
                 val target = content.resolve(destination.relativize(Path.of(file.path)))
                 Files.createDirectories(target.parent)
                 write(target, file)
             }
-            if (registration != null) {
-                val settings = Path.of(registration.path)
-                val staged = Files.createTempFile(settings.parent, ".sarga-settings-", ".tmp")
-                stagedSettings = staged
-                Files.write(staged, registration.after.toByteArray())
-                if ("posix" in settings.fileSystem.supportedFileAttributeViews()) {
-                    Files.setPosixFilePermissions(staged, Files.getPosixFilePermissions(settings, NOFOLLOW_LINKS))
-                }
-            }
-
-            validation.unchanged(plan)
+            edits.forEach { registrations.add(ScaffoldRegistration.stage(it)) }
+            unchanged()
             Files.move(content, destination)
-            if (registration != null && stagedSettings != null) {
-                val settings = Path.of(registration.path)
-                try {
-                    require(Files.isRegularFile(settings, NOFOLLOW_LINKS) && ScaffoldValidator.hash(settings) == registration.before) {
-                        "Gradle settings changed after preview."
-                    }
-                    Files.move(stagedSettings, settings, ATOMIC_MOVE, REPLACE_EXISTING)
-                } catch (failure: Exception) {
-                    try {
-                        restore(destination, content, additions)
-                    } catch (restore: Exception) {
-                        error("Could not register the module. Its directory has been retained at $destination. ${failure.message} ${restore.message}")
-                    }
-                    throw failure
-                }
-            }
-            return plan.destination
+            commit(destination, content, additions, directories, registrations)
+            return location
         } finally {
-            stagedSettings?.let(Files::deleteIfExists)
+            registrations.forEach(ScaffoldRegistration::close)
             Files.walk(stage).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
+
+    internal fun commit(
+        destination: Path,
+        stage: Path,
+        additions: List<FileChange>,
+        directories: List<String>,
+        registrations: List<ScaffoldRegistration>,
+    ) {
+        val applied = mutableListOf<ScaffoldRegistration>()
+        try {
+            for (entry in registrations) {
+                entry.apply()
+                applied.add(entry)
+            }
+        } catch (failure: Exception) {
+            val conflicts = applied.asReversed().mapNotNull { runCatching { it.restore() }.exceptionOrNull() }
+            val moduleConflict =
+                if (conflicts.isEmpty()) {
+                    runCatching { restore(destination, stage, additions, directories) }.exceptionOrNull()
+                } else {
+                    IllegalStateException("The generated module was kept at $destination.")
+                }
+            val details = (conflicts + listOfNotNull(moduleConflict)).mapNotNull(Throwable::message)
+            if (details.isNotEmpty()) {
+                throw IllegalStateException(
+                    (listOfNotNull(failure.message) + details).joinToString(" "),
+                    failure,
+                )
+            }
+            throw failure
         }
     }
 
@@ -65,13 +96,23 @@ internal class ScaffoldWriter(private val validation: ScaffoldValidator) {
         destination: Path,
         stage: Path,
         written: List<FileChange>,
+        directories: List<String> = emptyList(),
     ) {
         val expected = written.associateBy { Path.of(it.path) }
         val observed = Files.walk(destination).use { paths -> paths.toList() }
-        val allowed = expected.keys.flatMap { path -> generateSequence(path, Path::getParent).takeWhile { it.startsWith(destination) } }.toSet()
-        check(observed.toSet() == allowed && expected.all { (path, file) ->
-            Files.isRegularFile(path, NOFOLLOW_LINKS) && Files.readAllBytes(path).contentEquals(file.after.toByteArray())
-        }) { "Its contents changed during registration." }
+        val allowed =
+            expected.keys
+                .flatMap { path ->
+                    generateSequence(path, Path::getParent).takeWhile { it.startsWith(destination) }
+                }.toSet()
+        val expectedPaths = allowed + directories.map(destination::resolve)
+        check(
+            observed.toSet() == expectedPaths &&
+                expected.all { (path, file) ->
+                    Files.isRegularFile(path, NOFOLLOW_LINKS) &&
+                        Files.readAllBytes(path).contentEquals(file.after.toByteArray())
+                },
+        ) { "Its contents changed during registration." }
         Files.move(destination, stage)
     }
 

@@ -21,35 +21,19 @@ internal class ExecutionActionChoices(
         project: ProjectSnapshot?,
     ): List<ContextualAction> =
         buildList {
-            val choices = targets.flatMap { builds(it, project) }
-            add(action("build.target", "Build Target", choices, targetsRequired))
-            val nativeActions = choices.filter { it.buildAction != null }
-            add(
-                action(
-                    "build.choose-action",
-                    "Choose Build Action",
-                    nativeActions,
-                    noSelection("a native build action"),
-                ),
-            )
-
-            val games = targets.filter { it.gameTarget != null }
+            val (games, ordinary) = targets.partition { it.gameTarget != null }
+            if (ordinary.isNotEmpty() || games.isEmpty()) {
+                add(action("build.target", "Build Target", ordinary.flatMap { builds(it, project) }, targetsRequired))
+            }
             if (games.isNotEmpty()) {
-                val native = choices.filter { choice -> games.any { it.ref == choice.target } }
+                val native = games.flatMap { builds(it, project) }
                 add(action("game.build", "Build Game", native))
-                val packages =
-                    native.filter { choice ->
-                        choice.buildAction?.stages?.any(packageStages::contains) ==
-                            true
-                    }
-                add(action("game.package", "Package Game", packages, noSelection("a package build action")))
                 val launchable = games.filter { it.gameTarget?.target?.role != "content" }
                 if (launchable.isNotEmpty()) {
                     add(action("game.destination", "Choose Destination", launchable.flatMap(::destinations)))
                     add(action("game.run", "Run Game", nativeEntries(launchable, native, "run.plan")))
                     add(action("game.debug", "Debug Game", nativeEntries(launchable, native, "debug.launch")))
                 }
-                add(capability("game.results", "View Game Results", games, "receipts.list"))
                 add(capability("run.saved-build", "Run Saved Build", games, "receipts.list"))
             }
         }
@@ -122,7 +106,6 @@ internal class ExecutionActionChoices(
                     ),
                 )
                 add(action("source.build-run-entry", "Build and Run This Entry", choices(entries, builds, "run.plan")))
-                add(action("source.debug-entry", "Debug This Entry", choices(entries, builds, "debug.launch")))
                 add(
                     action(
                         "source.run-saved-build",
@@ -130,6 +113,10 @@ internal class ExecutionActionChoices(
                         choices(entries, builds, "receipts.list", requiresBuild = false),
                     ),
                 )
+            }
+            val debugEntries = choices.filter { (_, entry) -> entry.planEntry || entry.operationSource }
+            if (debugEntries.isNotEmpty()) {
+                add(action("source.debug-entry", "Debug This Entry", choices(debugEntries, builds, "debug.launch")))
             }
             addAll(nativeSourceActions(targets, source))
             if (operations.isNotEmpty()) {
@@ -298,10 +285,6 @@ internal class ExecutionActionChoices(
                     listOf(candidate(target, diagnostic = gap ?: noSelection("a declared launch entry")))
                 }
             }.distinct()
-
-    private companion object {
-        val packageStages = setOf("package", "sign")
-    }
 }
 
 /** Keeps the standalone JVM launch choice out of native target menus and pickers. */

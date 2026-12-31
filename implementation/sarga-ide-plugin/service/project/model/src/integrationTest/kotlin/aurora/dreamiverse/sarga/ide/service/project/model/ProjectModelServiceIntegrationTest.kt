@@ -4,13 +4,12 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Operation
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleAdapter
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleConnections
 import aurora.dreamiverse.sarga.ide.integration.gradle.GradleResultMapper
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.InstalledSdkInputs
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -370,7 +369,7 @@ class ProjectModelServiceIntegrationTest {
     fun preservesStarterTargetKindsAndPinsNativeBuildActionsToTheSelectedTarget() {
         GradleAdapter().use { gradle ->
             SargaSdkAdapter().use { sdk ->
-                val folder = initializeStarter(sdk)
+                val folder = authoredModelProject()
                 val project = ProjectModelService(gradle, sdk, sdk)
                 val workspace = success(project.open(folder.toUri())).workspace
                 val imported = success(last(project.refresh(workspace, grant(workspace))))
@@ -414,7 +413,7 @@ class ProjectModelServiceIntegrationTest {
     fun preservesTheDeclaredUnrealRoleAcrossTargetSelection() {
         GradleAdapter().use { gradle ->
             SargaSdkAdapter().use { sdk ->
-                val folder = initializeStarter(sdk)
+                val folder = authoredModelProject()
                 val declaration = folder.resolve("sarga.project.json")
                 publishStarterDeclarations(declaration, withGameTarget = true)
                 val project = ProjectModelService(gradle, sdk, sdk)
@@ -450,31 +449,13 @@ class ProjectModelServiceIntegrationTest {
         }
     }
 
-    private fun initializeStarter(sdk: SargaSdkAdapter): Path {
+    private fun authoredModelProject(): Path {
         val executable = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
-        val parent = root.toRealPath().toUri()
-        val workspace = WorkspaceRef("model-starter", parent, 1)
-        val scaffolding = sdk.nativeScaffolding
-        val query = ScaffoldStarterQuery(workspace, parent, "project", executable, SourceDialect.KOTLIN)
-        val starter = success(scaffolding.starters(query)).single { it.id == "model-test" }
-        val request =
-            ScaffoldRequest(
-                workspace,
-                parent,
-                "model-starter",
-                query.kind,
-                executable,
-                query.dialect,
-                null,
-                emptyList(),
-                emptySet(),
-                emptyList(),
-                wrapper = true,
-                selectedStarter = starter,
-            )
-        val plan = success(scaffolding.preview(request))
-        val approval = ActionGrant(workspace, "project.create", true, plan.fingerprint, "approved")
-        return Path.of(success(scaffolding.apply(plan, approval))).toRealPath()
+        val folder = Files.createDirectory(root.resolve("model-starter")).toRealPath()
+        InstalledSdkInputs(
+            executable,
+        ).copyModelProject(folder, Path.of("../../../../gradle/wrapper/gradle-wrapper.properties"))
+        return folder
     }
 
     private fun writeProject(): Path {

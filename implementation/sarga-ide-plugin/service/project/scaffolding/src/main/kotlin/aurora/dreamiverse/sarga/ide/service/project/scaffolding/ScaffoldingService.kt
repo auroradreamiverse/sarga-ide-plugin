@@ -1,50 +1,68 @@
 package aurora.dreamiverse.sarga.ide.service.project.scaffolding
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.GradleAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldingPort
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
+import java.nio.file.Path
 
-class ScaffoldingService(
-    private val sdk: SdkProjectAccess,
-    gradle: GradleAccess,
-) : ScaffoldingPort {
-    private val validation = ScaffoldValidator(gradle)
-    private val planner = ScaffoldPlanner()
-    private val writer = ScaffoldWriter(validation)
+/** Reviews and creates projects from the local IDE catalogue. */
+class ScaffoldingService : ScaffoldingPort {
+    private val catalogue by lazy(ScaffoldCatalogue::bundled)
+    private val writer = ScaffoldWriter()
 
-    override fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> =
-        sdk.nativeScaffolding.starters(query)
-
-    override fun preview(request: ScaffoldRequest): Result<ScaffoldPlan> = scaffoldResult("scaffold.preview") {
-        if (request.selectedStarter != null) {
-            validation.nativeRequest(request)
-            sdk.nativeScaffolding.preview(request)
-        } else {
-            val layout = validation.request(request)
-            when (val starter = sdk.prepareScaffold(request)) {
-                is Result.Success -> Result.success(planner.prepare(request, layout, starter.value))
-                is Result.Failure -> starter
-            }
+    override fun projectTypes(): Result<ScaffoldProjectCatalogue> =
+        scaffoldResult("scaffold.catalogue") {
+            Result.success(catalogue.projectTypes())
         }
-    }
+
+    override fun reviewProject(selection: ScaffoldProjectSelection): Result<ScaffoldProjectReview> =
+        scaffoldResult("scaffold.review") { Result.success(ScaffoldProjectReviewer(catalogue).review(selection)) }
+
+    override fun reviewModule(
+        project: ProjectSnapshot,
+        selection: ScaffoldModuleSelection,
+    ): Result<ScaffoldModulePlan> =
+        scaffoldResult("scaffold.module-review") {
+            Result.success(ScaffoldModulePlanner(catalogue).prepare(project, selection).review)
+        }
+
+    override fun moduleChoices(project: ProjectSnapshot): Result<ScaffoldModuleContext> =
+        scaffoldResult("scaffold.module-choices") { Result.success(ScaffoldModuleChoices(catalogue).context(project)) }
+
+    override fun createModule(
+        project: ProjectSnapshot,
+        approval: ScaffoldModuleApproval,
+    ): Result<Uri> =
+        scaffoldResult("scaffold.module-create") {
+            val planner = ScaffoldModulePlanner(catalogue)
+
+            fun prepared(): LocalModulePlan =
+                planner.prepare(project, approval.selection).also {
+                    require(it.review.revision == approval.revision) {
+                        "The module preview changed. Review the files again."
+                    }
+                }
+            val root = Path.of(project.workspace.root).toRealPath()
+            val created = ScaffoldModuleLock(root).use { writer.apply(root, prepared()) { prepared() } }
+            Result.success(created)
+        }
 
     @Synchronized
-    override fun create(plan: ScaffoldPlan, grant: ActionGrant): Result<Uri> = scaffoldResult("scaffold.create") {
-        require(grant.trusted && grant.action == "project.create" && grant.workspace == plan.workspace &&
-            grant.selectionFingerprint == plan.fingerprint && grant.confirmation.isNotBlank()) {
-            "Approve this exact scaffold preview to create the project or module."
-        }
-        if (plan.review == null) {
+    override fun createProject(approval: ScaffoldProjectApproval): Result<Uri> =
+        scaffoldResult("scaffold.create") {
+            val plan = ScaffoldProjectReviewer(catalogue).prepare(approval.selection)
+            require(
+                plan.review.revision == approval.revision,
+            ) { "The project preview changed. Review the files again." }
             Result.success(writer.apply(plan))
-        } else {
-            sdk.nativeScaffolding.apply(plan, grant)
         }
-    }
 }

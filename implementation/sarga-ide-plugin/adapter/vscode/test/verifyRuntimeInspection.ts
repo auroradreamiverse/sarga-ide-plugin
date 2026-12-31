@@ -2,9 +2,10 @@ import { strict as assert } from "node:assert";
 import * as vscode from "vscode";
 import type { ArtefactView } from "../src/CreativeProtocol";
 import { ReadOnlyViews } from "../src/ReadOnlyViews";
-import type { ArtefactRef, Page, ArtefactSummary, RunRef, RuntimeObservation, TargetRef } from "../src/SargaProtocol";
+import type { ArtefactRef, RunRef, RuntimeObservation, TargetRef } from "../src/SargaProtocol";
 import { VsCodeRuntimeInspection } from "../src/VsCodeRuntimeInspection";
 import { chooseQuickPickItem } from "./WorkbenchSelection";
+import { assertWebview } from "./local/EditorWebviews";
 
 type Reply = { readonly method: string; readonly input: unknown; readonly result: unknown };
 
@@ -32,54 +33,32 @@ export async function verifyRuntimeInspection(root: vscode.Uri, portFile: string
     };
     const views = new ReadOnlyViews();
     try {
-        await verifySavedCapture(target, build, portFile, views);
-        await verifyLiveCheckpoint(run, target, portFile, views);
-        await verifyUnavailableCapture(run, target, views);
+        await verifySavedCapture(run, build, portFile, views);
+        await verifyLiveCheckpoint(run, portFile, views);
+        await verifyUnavailableCapture(run, views);
     } finally {
         views.dispose();
     }
 }
 
-async function verifySavedCapture(target: TargetRef, build: ArtefactRef, portFile: string, views: ReadOnlyViews) {
+async function verifySavedCapture(run: RunRef, build: ArtefactRef, portFile: string, views: ReadOnlyViews) {
     const trace: ArtefactRef = { ...build, format: "sarga-runtime-trace", receiptId: "course-trace" };
-    const other = { ...trace, receiptId: "stale-course-trace" };
-    const list: Page<ArtefactSummary> = {
-        revision: "course-receipts-2",
-        items: [
-            { ref: other, metadata: { availability: "stale" } },
-            { ref: build, metadata: { availability: "current" } },
-            { ref: trace, metadata: { availability: "current" } },
-        ],
-    };
-    assert.ok(build.receiptId);
+    const foreign = { ...trace, target: { ...build.target!, target: "another-game" }, receiptId: "foreign-trace" };
     const representation = "Course runtime trace · game · checkpoint 5";
     const opened: ArtefactView = {
         ref: trace, metadata: {}, entries: [], diagnostics: [], reconstructed: false,
-        sources: [], dependencyReceiptIds: [build.receiptId], representation,
+        sources: [], dependencyReceiptIds: [build.receiptId!], representation,
     };
-    const sdk = replay([
-        { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined }, result: list },
-        { method: "sarga/artefacts/open", input: trace, result: opened },
-    ]);
-    const task = new VsCodeRuntimeInspection(sdk, views).show(undefined, target, false);
-    await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Saved evidence");
-    await chooseQuickPickItem(portFile, "Saved Sarga runtime receipt", "course-trace");
-    await task;
+    const sdk = replay([{ method: "sarga/artefacts/open", input: trace, result: opened }]);
+    await new VsCodeRuntimeInspection(sdk, views).showResults(run, {
+        outputs: [trace, foreign], logs: [], liveLogs: [], sharedLogs: false,
+    });
+    await clickArchivedRunResult(portFile, trace);
     await assertActiveEvidence(representation);
     sdk.verify();
-
-    const filtered = replay([{
-        method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined },
-        result: { ...list, items: list.items.slice(0, 2) },
-    }]);
-    const rejected = assert.rejects(new VsCodeRuntimeInspection(filtered, views).show(undefined, target, false),
-        /No saved SDK runtime captures/u);
-    await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Saved evidence");
-    await rejected;
-    filtered.verify();
 }
 
-async function verifyLiveCheckpoint(run: RunRef, target: TargetRef, portFile: string, views: ReadOnlyViews) {
+async function verifyLiveCheckpoint(run: RunRef, portFile: string, views: ReadOnlyViews) {
     const topics = ["boundary", "process", "source", "world", "entity", "visual", "gameplay", "replication"];
     const observation: RuntimeObservation = {
         mode: "live", sequence: 5, revision: "course-observation-5", world: "/Game/Course", profile: "local-jvm",
@@ -93,26 +72,25 @@ async function verifyLiveCheckpoint(run: RunRef, target: TargetRef, portFile: st
         { method: "sarga/runtime/inspect",
             input: { run, entity: "Beacon", topics, observedAt: 5, recordedReceiptId: undefined }, result: selected },
     ]);
-    const task = new VsCodeRuntimeInspection(sdk, views).show(run, target, false);
-    await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Live checkpoint");
+    const task = new VsCodeRuntimeInspection(sdk, views).showContext(run);
     await chooseQuickPickItem(portFile, "Inspect an observed SDK entity", "Beacon");
     await task;
     await assertActiveEvidence(JSON.stringify(selected, null, 2));
     sdk.verify();
 }
 
-async function verifyUnavailableCapture(run: RunRef, target: TargetRef, views: ReadOnlyViews) {
+async function verifyUnavailableCapture(run: RunRef, views: ReadOnlyViews) {
     const withoutCheckpoint = replay([{ method: "sarga/runtime/inspect",
         input: { run, topics: ["boundary", "process", "source"] }, result: { mode: "live", sequence: 5 } }]);
-    await assert.rejects(new VsCodeRuntimeInspection(withoutCheckpoint, views).show(run, target, true), /checkpoint revision/u);
+    await assert.rejects(new VsCodeRuntimeInspection(withoutCheckpoint, views).captureContext(run), /checkpoint revision/u);
     withoutCheckpoint.verify();
 
     const noOptions = replay([{ method: "sarga/runtime/inspect",
         input: { run, topics: ["boundary", "process", "source"] },
         result: { mode: "live", sequence: 5, revision: "course-observation-5", captureKinds: [] } }]);
     const inspection = new VsCodeRuntimeInspection(noOptions, views);
-    await assert.rejects(inspection.show(undefined, target, true), /managed SDK run/u);
-    await assert.rejects(inspection.show(run, target, true), /no captures/u);
+    await assert.rejects(inspection.captureContext({ ...run, sdkReview: undefined }), /managed SDK run/u);
+    await assert.rejects(inspection.captureContext(run), /no captures/u);
     noOptions.verify();
 }
 
@@ -141,4 +119,21 @@ function replay(replies: readonly Reply[]) {
             assert.equal(consumed, replies.length);
         },
     };
+}
+
+
+export async function clickArchivedRunResult(portFile: string, ref: ArtefactRef): Promise<void> {
+    await assertWebview(portFile, "Sarga Run", `(() => {
+        const button = [...document.querySelectorAll('button[data-action^="result:"]')]
+            .find(item => item.title === ${JSON.stringify(ref.uri)});
+        if (!button) return false;
+        button.click();
+        return true;
+    })()`);
+    await assertWebview(portFile, "Sarga Run", `(() => {
+        const button = document.querySelector('button[data-action="result-action:0"]');
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+    })()`);
 }

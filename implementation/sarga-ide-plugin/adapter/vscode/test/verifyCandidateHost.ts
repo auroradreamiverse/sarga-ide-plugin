@@ -40,11 +40,9 @@ export async function verifyCandidateHost(extension: string, profile: string, wo
         await connection.sendRequest("initialize", { capabilities: {} });
         await connection.sendNotification("initialized", {});
         const root = pathToFileURL(workspace).href;
-        const project = await read<{ workspace: unknown }>("sarga/project/open", { root });
-        const starters = await read<Array<{ toolchainId?: string }>>("sarga/project/starters", {
-            workspace: project.workspace, parent: root, kind: "project", dialect: "KOTLIN", sdk,
-        });
-        assert.ok(starters.some(starter => starter.toolchainId), "The pinned SDK did not return a toolchain-backed starter");
+        await read<{ workspace: unknown }>("sarga/project/open", { root });
+        const catalogue = await read<{ projectTypes: Array<{ label: string }> }>("sarga/project/types", undefined);
+        assert.deepEqual(catalogue.projectTypes.map(type => type.label), ["Animation", "Game"]);
         await connection.sendRequest("shutdown");
         await connection.sendNotification("exit");
         console.log("The CLI-installed VSIX provisioned Presentation and connected to the pinned Sarga SDK.");

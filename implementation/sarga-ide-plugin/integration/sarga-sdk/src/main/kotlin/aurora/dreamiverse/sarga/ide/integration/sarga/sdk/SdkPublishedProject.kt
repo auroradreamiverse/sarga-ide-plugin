@@ -125,3 +125,13 @@ internal data class SdkPublishedTarget(
     val directory: Path,
     val resourceOnly: Boolean,
 )
+
+internal fun publishedRunSelector(record: JsonNode): String =
+    if (record.isTextual) {
+        record.textValue().also { require(it.startsWith(':')) { "Invalid Sarga operation selector: $it." } }
+    } else {
+        val module = sdkIdeText(record, "projectPath")
+        val local = sdkIdeText(record, "localId")
+        require(module.startsWith(':') && ':' !in local) { "Sarga published an invalid operation selector." }
+        module.trimEnd(':') + ":" + local
+    }

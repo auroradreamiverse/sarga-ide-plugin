@@ -144,21 +144,6 @@ export async function acceptDefaultQuickPickItem(portFile: string, title: string
     await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
 }
 
-export async function assertTestExplorerItem(
-    portFile: string, label: string, state?: "error" | "failed" | "passed" | "skipped", absent?: string,
-): Promise<void> {
-    const expression = `(() => {
-        const rows = [...document.querySelectorAll('.test-explorer-tree .monaco-list-row')]
-            .filter(row => row.getBoundingClientRect().width);
-        const labelOf = row => row.querySelector('.label')?.firstChild?.textContent?.trim();
-        if (${JSON.stringify(absent ?? "")} && rows.some(row => labelOf(row) === ${JSON.stringify(absent ?? "")})) return false;
-        const item = rows.find(row => labelOf(row) === ${JSON.stringify(label)});
-        const state = ${JSON.stringify(state ?? "")};
-        return !!item && (!state || !!item.querySelector('.computed-state.codicon-testing-' + state + '-icon'));
-    })()`;
-    await select(portFile, expression, `Test Explorer item "${label}"${state ? ` (${state})` : ""}`);
-}
-
 export async function assertSargaTreeItem(portFile: string, label: string, expand = false): Promise<void> {
     const expression = `(() => {
         const pane = [...document.querySelectorAll('.pane')].find(view =>

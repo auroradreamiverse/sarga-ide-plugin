@@ -14,6 +14,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationEvent
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import org.eclipse.lsp4j.debug.CancelArguments
 import org.eclipse.lsp4j.debug.Capabilities
@@ -83,6 +84,7 @@ internal class SargaDebugServer(
     @Volatile
     private var client: IDebugProtocolClient = DisconnectedEditor
     private var sourceFiles: DapSourceFiles? = null
+    private var reviewedSource: SourceSpan? = null
     private var progress = false
     private var invalidation = false
     private var variableTypes = false
@@ -129,7 +131,7 @@ internal class SargaDebugServer(
                 return CompletableFuture.failedFuture(badRequest(failure.message.orEmpty()))
             }
         val owner = if (existing == null) RunOwnership.ADAPTER else RunOwnership.EDITOR
-        return start("Launch Sarga game", owner) {
+        return start("Launch Sarga game", owner, args) {
             if (existing != null) {
                 adoption.adopt(existing)
             } else {
@@ -140,11 +142,12 @@ internal class SargaDebugServer(
     }
 
     override fun attach(args: Map<String, Any>): CompletableFuture<Void?> =
-        start("Attach to Sarga run", RunOwnership.ATTACHED) { execution.attach(selection.attach(args)) }
+        start("Attach to Sarga run", RunOwnership.ATTACHED, args) { execution.attach(selection.attach(args)) }
 
     private fun start(
         title: String,
         owner: RunOwnership,
+        arguments: Map<String, Any>,
         start: () -> Operation<DebugSnapshot>,
     ): CompletableFuture<Void?> {
         val attempt = synchronized(lock) {
@@ -157,6 +160,7 @@ internal class SargaDebugServer(
             try {
                 val op = synchronized(lock) {
                     attempt.checkActive(closed)
+                    reviewedSource = selection.reviewedSource(arguments)
                     start().also { attempt.operation = it }
                 }
                 if (progress) client.progressStart(progressStarted(op.id, title, attempt.requestId))
@@ -194,6 +198,7 @@ internal class SargaDebugServer(
             update(live)
             pending = null
             client.capabilities(capabilitiesChanged(live.capabilities, owner.canTerminate))
+            CheckpointOutput.publishAccess(client, live)
             client.process(processEvent(live.run, owner.canTerminate))
             client.initialized()
         }
@@ -260,9 +265,10 @@ internal class SargaDebugServer(
             val current = snapshot
             val allowed = current?.capabilities?.supported().orEmpty()
             SetBreakpointsResponse().apply {
-                breakpoints = DapBreakpoints(files).apply(args, allowed) { update ->
-                    command(checkNotNull(current), "breakpoints.replace", breakpoints = update).bindings
-                }
+                breakpoints =
+                    DapBreakpoints(files, reviewedSource).apply(args, allowed) { update ->
+                        command(checkNotNull(current), "breakpoints.replace", breakpoints = update).bindings
+                    }
             }
         }
     }
@@ -585,6 +591,7 @@ internal class SargaDebugServer(
         CheckpointOutput.publish(client, previous, next)
         if (previous?.capabilities != next.capabilities) {
             client.capabilities(capabilitiesChanged(next.capabilities, ownership.canTerminate))
+            CheckpointOutput.publishAccess(client, next)
         }
         if (next.mode == "exited" || next.mode == "terminated") {
             next.exitCode?.let { code -> client.exited(ExitedEventArguments().apply { exitCode = code }) }
@@ -655,16 +662,18 @@ internal class SargaDebugServer(
             id = handles.frameId(frame)
             val evidence = frame.sourceEvidence?.takeIf { it.unitId == "unreal.blueprint" }
             name = evidence?.let { "${frame.title} (${it.nativeInputId})" } ?: frame.title
-            val position =
-                frame.authored?.let { sourceFiles?.coordinates(it) }
-                    ?: frame.native?.let { sourceFiles?.coordinates(it) }
+            val authored = frame.authored?.let { sourceFiles?.coordinates(it) }
+            val position = authored ?: frame.native?.let { sourceFiles?.coordinates(it) }
             if (position == null) {
                 line = 0
                 column = 0
             } else {
                 line = position.from.line
                 column = position.from.column
-                source = position.source
+                source =
+                    position.source.apply {
+                        origin = if (authored != null) "Authored Sarga source" else "Native source"
+                    }
                 endLine = position.to.line
                 endColumn = position.to.column
             }

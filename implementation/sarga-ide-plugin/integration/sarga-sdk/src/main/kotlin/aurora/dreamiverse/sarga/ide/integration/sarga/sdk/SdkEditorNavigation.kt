@@ -128,7 +128,15 @@ internal class SdkEditorNavigation(
                 Result.success(
                     Page(
                         symbols.map {
-                            SourceMatch(it.sdkText("signature"), kind, span, it.get("receiver")?.textValue())
+                            val active = it.get("activeParameter")
+                            SourceMatch(
+                                it.sdkText("signature"),
+                                kind,
+                                span,
+                                it.get("receiver")?.textValue(),
+                                parameters = it.path("parameters").mapNotNull { parameter -> parameter.textValue() },
+                                activeParameter = active?.takeIf(JsonNode::isIntegralNumber)?.intValue(),
+                            )
                         },
                         null,
                         query.source.version.toString(),

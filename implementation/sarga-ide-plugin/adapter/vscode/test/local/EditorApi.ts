@@ -4,7 +4,7 @@ import { basename, isAbsolute, relative, sep } from "node:path";
 import { CancellationToken, CancellationTokenSource, Emitter } from "vscode-jsonrpc/node";
 import { URI, Utils } from "vscode-uri";
 import {
-    acceptPrompt, focusNext, notifications, resetPrompts, showInputBox, showMessage, showQuickPick, until,
+    acceptPrompt, focusNext, notifications, resetPrompts, showInputBox, showMessage, showQuickPick,
 } from "./EditorPrompts";
 import { EditorPanel, closeWebviews, webviewTabs } from "./EditorWebviews";
 import { debug } from "./EditorDebug";
@@ -17,7 +17,6 @@ export enum QuickPickItemKind { Separator = -1 }
 export enum ViewColumn { Beside = -2 }
 export enum TreeItemCollapsibleState { None = 0, Collapsed = 1, Expanded = 2 }
 export enum ProgressLocation { Notification = 15 }
-export enum TestRunProfileKind { Run = 1 }
 export enum DebugConfigurationProviderTriggerKind { Dynamic = 2 }
 export class CancellationError extends Error {}
 export class TreeItem {
@@ -110,8 +109,9 @@ const links = new Map<string, LinkProvider>();
 const documents = new Map<string, Document>();
 const textTabs = new Map<Document, { label: string; document: Document }>();
 const fileTabs: { label: string; resource: URI }[] = [];
+export const explorerSelections: URI[] = [];
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
-const trees = new Map<string, unknown>();
+const sidebarProviders = new Map<string, { resolveWebviewView(view: EditorPanel): void }>();
 const opened = new Emitter<Document>();
 const closed = new Emitter<Document>();
 const changedFolders = new Emitter<unknown>();
@@ -126,7 +126,13 @@ export function setFolders(next: readonly URI[]): void {
     changedFolders.fire(undefined);
 }
 
-export function registeredTree(id: string): unknown { return trees.get(id); }
+export function openSidebar(id: string): EditorPanel | undefined {
+    const provider = sidebarProviders.get(id);
+    if (!provider) return undefined;
+    const sidebar = new EditorPanel(id, false);
+    provider.resolveWebviewView(sidebar);
+    return sidebar;
+}
 export function registeredCommand(id: string): boolean { return handlers.has(id); }
 
 function register<K, T>(map: Map<K, T>, key: K, value: T) {
@@ -151,6 +157,9 @@ async function fileStat(uri: URI) {
     }
 }
 
+const userSettings = new Map<string, unknown>();
+export const ConfigurationTarget = { Global: 1 } as const;
+
 export const workspace = {
     isTrusted: true,
     onDidGrantWorkspaceTrust: (_listener: () => void) => ({ dispose() {} }),
@@ -163,7 +172,14 @@ export const workspace = {
             return !isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(`..${sep}`);
         }).sort((left, right) => right.uri.fsPath.length - left.uri.fsPath.length)[0];
     },
-    getConfiguration: () => ({ get: (_name: string, fallback?: unknown) => fallback }),
+    getConfiguration: (section: string) => ({
+        get: (name: string, fallback?: unknown) => userSettings.get(section + "." + name) ?? fallback,
+        inspect: (name: string) => ({ globalValue: userSettings.get(section + "." + name) }),
+        update: async (name: string, value: unknown, target: number) => {
+            if (target !== 1) throw new Error("The fixture only writes user settings.");
+            userSettings.set(section + "." + name, value);
+        },
+    }),
     registerTextDocumentContentProvider: (scheme: string, provider: Parameters<typeof providers.set>[1]) => register(providers, scheme, provider),
     onDidOpenTextDocument: opened.event,
     onDidCloseTextDocument: closed.event,
@@ -200,7 +216,31 @@ export const workspace = {
     },
 };
 
+export const CodeActionTriggerKind = { Invoke: 1, Automatic: 2 } as const;
+
+export class CodeActionKind {
+    static readonly Refactor = new CodeActionKind("refactor");
+    static readonly RefactorExtract = CodeActionKind.Refactor.append("extract");
+    static readonly RefactorInline = CodeActionKind.Refactor.append("inline");
+    static readonly RefactorRewrite = CodeActionKind.Refactor.append("rewrite");
+
+    constructor(readonly value: string) {}
+
+    append(part: string) { return new CodeActionKind(this.value + "." + part); }
+    contains(other: CodeActionKind) { return this.value === other.value || other.value.startsWith(this.value + "."); }
+}
+
+export class CodeAction {
+    command?: { command: string; title: string; arguments?: unknown[] };
+    constructor(readonly title: string, readonly kind: CodeActionKind) {}
+}
+
+const editorCodeActions = new Map<string, unknown>();
+export function codeActionProvider(selector: string): unknown { return editorCodeActions.get(selector); }
+
 export const languages = {
+    registerCodeActionsProvider: ({ pattern }: { pattern: string }, provider: unknown) =>
+        register(editorCodeActions, pattern, provider),
     registerDocumentLinkProvider: ({ scheme }: { scheme: string }, provider: LinkProvider) => register(links, scheme, provider),
     async setTextDocumentLanguage(document: Document, language: string) {
         document.languageId = language;
@@ -213,7 +253,8 @@ export const window = {
     showQuickPick, showInputBox,
     showInformationMessage: showMessage, showWarningMessage: showMessage, showErrorMessage: showMessage,
     createOutputChannel: () => ({ info() {}, warn() {}, error() {}, appendLine() {}, show() {}, dispose() {} }),
-    createTreeView: (id: string, view: { treeDataProvider: unknown }) => register(trees, id, view.treeDataProvider),
+    registerWebviewViewProvider: (id: string, provider: { resolveWebviewView(view: EditorPanel): void }) =>
+        register(sidebarProviders, id, provider),
     showWorkspaceFolderPick: async () => workspace.workspaceFolders[0],
     onDidChangeActiveTextEditor: changedEditor.event,
     onDidChangeTextEditorSelection: changedSelection.event,
@@ -261,58 +302,6 @@ function closeDocument(document: Document): void {
 
 export const env = { openExternal: async (_uri: URI) => true };
 
-type TestItem = { id: string; label: string; uri?: URI; description?: string };
-type RunHandler = (request: TestRunRequest, cancellation: CancellationToken) => Promise<void>;
-export class TestRunRequest {
-    constructor(readonly include?: readonly TestItem[], readonly exclude?: readonly TestItem[],
-        readonly profile?: { runHandler: RunHandler }) {}
-}
-export class TestMessage { constructor(readonly message: string) {} }
-const nativeTests = new Set<TestController>();
-
-class TestController {
-    private readonly entries = new Map<string, TestItem>();
-    readonly outcomes = new Map<string, string>();
-    defaultRun?: RunHandler;
-    refreshHandler?: () => Promise<void>;
-    readonly items = {
-        add: (item: TestItem) => this.entries.set(item.id, item),
-        get: (id: string) => this.entries.get(id),
-        delete: (id: string) => this.entries.delete(id),
-        forEach: (callback: (item: TestItem) => void) => this.entries.forEach(callback),
-    };
-    createTestItem(id: string, label: string, uri?: URI): TestItem { return { id, label, uri }; }
-    createRunProfile(label: string, _kind: number, runHandler: RunHandler, isDefault = false) {
-        if (isDefault) this.defaultRun = runHandler;
-        return { label, runHandler, dispose() {} };
-    }
-    createTestRun() {
-        const update = (state: string) => (item: TestItem) => this.outcomes.set(item.id, state);
-        return {
-            enqueued: update("enqueued"), started: update("started"), passed: update("passed"),
-            failed: update("failed"), errored: update("error"), skipped: update("skipped"), appendOutput() {}, end() {},
-        };
-    }
-    dispose() { nativeTests.delete(this); }
-}
-
-export const tests = {
-    createTestController: () => {
-        const controller = new TestController();
-        nativeTests.add(controller);
-        return controller;
-    },
-};
-
-export async function assertTestExplorerItem(_port: string, label: string, outcome?: string, absent?: string): Promise<void> {
-    await until(() => [...nativeTests].some(controller => {
-        const rows: TestItem[] = [];
-        controller.items.forEach(row => rows.push(row));
-        return (!absent || rows.every(row => row.label !== absent)) &&
-            rows.some(row => row.label === label && (!outcome || controller.outcomes.get(row.id) === outcome));
-    }) ? true : undefined, `test item ${label} ${outcome ?? ""}`);
-}
-
 export const commands = {
     registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => register(handlers, id, handler),
     async executeCommand(id: string, ...args: unknown[]): Promise<unknown> {
@@ -331,12 +320,6 @@ export const commands = {
                 const document = await workspace.openTextDocument(uri);
                 return links.get(uri.scheme)?.provideDocumentLinks(document) ?? [];
             }
-            case "testing.runAll":
-                for (const controller of nativeTests) await controller.defaultRun?.(new TestRunRequest(), CancellationToken.None);
-                return;
-            case "testing.refreshTests":
-                for (const controller of nativeTests) await controller.refreshHandler?.();
-                return;
             case "vscode.open": {
                 const resource = args[0] as URI;
                 await fileStat(resource);
@@ -345,21 +328,27 @@ export const commands = {
             }
             case "notifications.showList":
             case "notifications.hideList":
-            case "workbench.view.extension.test":
             case "vscode.openFolder":
-            case "revealInExplorer":
             case "revealFileInOS": return;
+            case "revealInExplorer": {
+                const resource = args[0] as URI;
+                await fileStat(resource);
+                explorerSelections.push(resource);
+                return;
+            }
             default: throw new Error(`The Node editor fixture has no command ${id}.`);
         }
     },
 };
 
 export function resetEditor(folder: URI): void {
+    userSettings.clear();
     root = folder;
     folders = [folder];
     resetPrompts();
     closeWebviews();
     fileTabs.length = 0;
+    explorerSelections.length = 0;
     for (const document of documents.values()) closeDocument(document);
     workspace.isTrusted = true;
 }

@@ -1,8 +1,10 @@
 package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchyKind
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineAuthoredPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineAuthoredTarget
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineHandoff
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineNode
@@ -171,7 +173,12 @@ internal class SdkPipelineGraphReader {
     }
 }
 
-private val orderedTargets = listOf("component", "assembly", "pipeline")
+private val orderedTargets =
+    mapOf(
+        "component" to BuildHierarchyKind.COMPONENT,
+        "assembly" to BuildHierarchyKind.ASSEMBLY,
+        "pipeline" to BuildHierarchyKind.PIPELINE,
+    )
 
 private fun orderedGraph(
     document: JsonNode,
@@ -193,16 +200,20 @@ private fun orderedGraph(
     val edges = declared.flatMap { (id, stage) -> orderedHandoffs(id, stage, declared, diagnostics) }
     val nodes =
         declared.map { (id, stage) ->
-            val target = orderedTargets.firstNotNullOfOrNull { field -> stage.path(field).textValue() }
+            val target =
+                orderedTargets.entries.firstNotNullOfOrNull { (field, kind) ->
+                    stage.path(field).textValue()?.let { PipelineAuthoredTarget(kind, it) }
+                }
             PipelineNode(
                 id,
-                target?.let { "$id ($it)" } ?: id,
+                target?.let { "$id (${it.selector})" } ?: id,
                 emptyMap(),
                 emptyMap(),
                 null,
                 ref.source,
                 authoredInputs = fields(stage.path("inputs")).map { (name, value) -> authoredPort(name, value) },
                 authoredOutputs = fields(stage.path("outputs")).map { (name, value) -> authoredPort(name, value) },
+                authoredTarget = target,
             )
         }
     val dependencies =

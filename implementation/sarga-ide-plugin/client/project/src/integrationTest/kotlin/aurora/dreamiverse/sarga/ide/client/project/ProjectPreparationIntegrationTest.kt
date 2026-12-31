@@ -6,6 +6,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.InstalledSdkInputs
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -24,7 +25,7 @@ class ProjectPreparationIntegrationTest {
     @Test
     fun preparesTheInitiatingTargetAndRetainsTheExistingSelection() =
         useClient { client ->
-            val location = createPublishedStarter(client)
+            val location = createPublishedProject()
             val opened = success(client.open(location.toUri()))
             val target = opened.targets.single { it.ref.target == "main" }.ref
             val smoke = opened.targets.single { it.ref.target == "smoke" }.ref
@@ -72,7 +73,7 @@ class ProjectPreparationIntegrationTest {
     @Test
     fun reportsThePublishedProjectWhenGradleCannotPrepareTheSelectedTarget() =
         useClient { client ->
-            val location = createPublishedStarter(client)
+            val location = createPublishedProject()
             val opened = success(client.open(location.toUri()))
             val selected = opened.targets.single { it.ref.target == "sdk-only" }.ref
             val operation = client.prepare(selected, preparationGrant(selected))
@@ -87,10 +88,12 @@ class ProjectPreparationIntegrationTest {
             assertFalse(Files.exists(location.resolve("build/sarga/targets/sdk-only")))
         }
 
-    private fun createPublishedStarter(client: ProjectClient): Path {
+    private fun createPublishedProject(): Path {
         val sdk = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
-        val plan = nativeProjectPlan(client, root, sdk)
-        val project = Path.of(success(client.create(plan, grant(plan))))
+        val project = Files.createDirectory(root.resolve("gallery")).toRealPath()
+        InstalledSdkInputs(
+            sdk,
+        ).copyModelProject(project, Path.of("../../../gradle/wrapper/gradle-wrapper.properties"))
         Files.createDirectory(project.resolve("boards"))
         Files.writeString(
             project.resolve("sarga.project.json"),

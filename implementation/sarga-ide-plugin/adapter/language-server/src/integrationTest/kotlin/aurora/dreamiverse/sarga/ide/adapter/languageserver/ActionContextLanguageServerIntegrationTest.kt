@@ -44,7 +44,7 @@ class ActionContextLanguageServerIntegrationTest {
     lateinit var sandbox: Path
 
     @Test
-    fun limitsAnUnownedFolderToProjectCreationAndRejectsAnAmbiguousSubject() {
+    fun doesNotAdvertiseProjectCreationInAnUnownedFolderAndRejectsAnAmbiguousSubject() {
         val folder = Files.createDirectory(sandbox.resolve("gallery")).toRealPath()
         val document = Files.writeString(folder.resolve("notes.txt"), "lighting reference")
         session { server, _ ->
@@ -52,7 +52,7 @@ class ActionContextLanguageServerIntegrationTest {
             server.initialized(InitializedParams())
             val root = ActionContextSelection(ActionContextSubject(resource = folder.toUri()))
             val choices = server.actionContext(root).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS)
-            assertEquals(listOf("project.new"), choices.value?.actions?.map(ContextualAction::id))
+            assertTrue(checkNotNull(choices.value).actions.isEmpty())
             assertNull(choices.value?.scope?.workspace)
 
             val file = root.copy(subject = ActionContextSubject(resource = document.toUri()))
@@ -249,7 +249,7 @@ class ActionContextLanguageServerIntegrationTest {
                     val selected =
                         ActionContextSelection(ActionContextSubject(resource = project.toUri()), graph.workspace)
                     val before = (context.resolve(selected) as Result.Success).value
-                    assertTrue(before.actions.any { it.id == "project.add-module" })
+                    assertTrue(before.actions.any { it.id == "project.inspect" })
                     closeOnRead = true
                     val refused = context.resolve(selected) as Result.Failure
                     assertEquals("actions.workspace-stale", refused.diagnostics.single().code)
@@ -422,7 +422,7 @@ class ActionContextLanguageServerIntegrationTest {
 
     @Test
     @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
-    fun scopesModuleCreationAndOmitsBuildActionsForSourceOutsideThePublishedRoots() {
+    fun scopesProjectActionsToModulesAndOmitsBuildActionsOutsidePublishedRoots() {
         val project = scaffoldAuthoringProject(sandbox).toRealPath()
         val models = Files.createDirectories(project.resolve("scene"))
         val authored = Files.writeString(models.resolve("Planning.sarga"), "package scene\n")
@@ -451,7 +451,7 @@ class ActionContextLanguageServerIntegrationTest {
                 return checkNotNull(server.actionContext(query).get(CONTEXT_TIMEOUT, TimeUnit.SECONDS).value)
             }
             val root = menu(project)
-            assertTrue(root.actions.any { it.id == "project.add-module" })
+            assertFalse(root.actions.any { it.id == "project.add-module" })
             assertTrue(
                 root.actions
                     .single { it.id == "build.target" }
@@ -460,7 +460,7 @@ class ActionContextLanguageServerIntegrationTest {
             )
             val scene = menu(models)
             assertEquals(":scene", scene.scope.module)
-            assertTrue(scene.actions.any { it.id == "project.add-submodule" })
+            assertFalse(scene.actions.any { it.id == "project.add-submodule" })
             assertTrue(
                 scene.actions
                     .single { it.id == "build.target" }

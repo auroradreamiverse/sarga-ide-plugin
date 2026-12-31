@@ -1,63 +1,48 @@
 package aurora.dreamiverse.sarga.ide.client.project
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectModelPort
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectScaffoldingClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarter
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleContext
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModulePlan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectCatalogue
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldingPort
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 
-/** Keeps a scaffold request and its reviewed plan bound to the active workspace revision. */
-internal class ProjectCreation(private val model: ProjectModelPort, private val scaffold: ScaffoldingPort) {
-    fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>> =
-        forCreation(query.workspace, query.kind, query.dialect) { scaffold.starters(query) }
+/** Shares local starter previews and application with the editor adapters. */
+internal class ProjectCreation(
+    private val model: ProjectModelPort,
+    private val scaffold: ScaffoldingPort,
+) : ProjectScaffoldingClientApi {
+    override val projectTypes: Result<ScaffoldProjectCatalogue>
+        get() = scaffold.projectTypes()
 
-    fun preview(request: ScaffoldRequest): Result<ScaffoldPlan> =
-        forCreation(request.workspace, request.kind, request.dialect) { scaffold.preview(request) }
+    override fun reviewProject(selection: ScaffoldProjectSelection): Result<ScaffoldProjectReview> =
+        scaffold.reviewProject(selection)
 
-    fun apply(
-        plan: ScaffoldPlan,
-        grant: ActionGrant,
-    ): Result<Uri> {
-        val choice = plan.review?.selection
-        return forCreation(plan.workspace, choice?.kind, choice?.dialect) { scaffold.create(plan, grant) }
-    }
+    override fun createProject(approval: ScaffoldProjectApproval): Result<Uri> = scaffold.createProject(approval)
 
-    private inline fun <T> forCreation(
-        workspace: WorkspaceRef,
-        kind: String?,
-        dialect: SourceDialect?,
-        action: () -> Result<T>,
-    ): Result<T> =
+    override fun moduleChoices(workspace: WorkspaceRef): Result<ScaffoldModuleContext> =
         when (val project = model.current(workspace)) {
-            is Result.Failure -> {
-                project
-            }
+            is Result.Success -> scaffold.moduleChoices(project.value)
+            is Result.Failure -> project
+        }
 
-            is Result.Success -> {
-                val inherited = project.value.dialect
-                if ((kind == "module" || kind == "submodule") && dialect != inherited) {
-                    Result.failure(
-                        listOf(
-                            Diagnostic(
-                                "project.scaffold-dialect",
-                                "error",
-                                "Select a starter that uses the current project's ${inherited.id} dialect.",
-                                null,
-                                null,
-                                null,
-                            ),
-                        ),
-                    )
-                } else {
-                    action()
-                }
-            }
+    override fun reviewModule(selection: ScaffoldModuleSelection): Result<ScaffoldModulePlan> =
+        when (val project = model.current(selection.workspace)) {
+            is Result.Success -> scaffold.reviewModule(project.value, selection)
+            is Result.Failure -> project
+        }
+
+    override fun createModule(approval: ScaffoldModuleApproval): Result<Uri> =
+        when (val project = model.current(approval.selection.workspace)) {
+            is Result.Success -> scaffold.createModule(project.value, approval)
+            is Result.Failure -> project
         }
 }

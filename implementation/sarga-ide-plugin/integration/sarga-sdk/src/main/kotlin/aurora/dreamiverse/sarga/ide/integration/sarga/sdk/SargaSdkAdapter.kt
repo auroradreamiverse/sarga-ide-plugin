@@ -3,7 +3,15 @@ package aurora.dreamiverse.sarga.ide.integration.sarga.sdk
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AnalysisResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunOutcome
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildAction
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReview
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementSet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildOutput
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
@@ -19,6 +27,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationReceiptRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationInstallationRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationStoryboardAccess
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
@@ -27,7 +36,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunSession
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeObservation
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkBuildAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkDebugAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkInspectionAccess
@@ -35,7 +43,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkPipelineAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkProjectAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkRunAccess
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkScaffoldAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkStoryboardReceiptAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SemanticContext
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -44,7 +51,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourcePipelineUse
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StarterFile
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
@@ -64,10 +71,8 @@ class SargaSdkAdapter(
     SdkInspectionAccess,
     SdkStoryboardReceiptAccess,
     AutoCloseable {
-    private val scaffolds = SdkNativeScaffolds(sessions)
     private val presentationBindings = PresentationBindings()
     val presentationStoryboards: PresentationStoryboardAccess = RoutedPresentationStoryboards(presentationBindings)
-    override val nativeScaffolding: SdkScaffoldAccess get() = scaffolds
 
     /** Reports the installed CLI's bundled Gradle repository to the editor composition. */
     fun installedGradleHome(): Path? = sessions.installedGradleHome()
@@ -83,19 +88,53 @@ class SargaSdkAdapter(
         saved.resolve(scope, ref.receiptId, ref.digest).presentationValue()
     }
 
+    override fun buildHierarchy(project: ProjectSnapshot): Result<BuildHierarchy> = SdkBuildHierarchy().read(project)
+
+    override fun reviewBuildItem(
+        project: ProjectSnapshot,
+        query: BuildItemReviewQuery,
+    ): Result<BuildItemReview> =
+        when (val opened = sessions.open(query.target)) {
+            is Result.Failure -> {
+                opened
+            }
+
+            is Result.Success -> {
+                val sdk = opened.value
+                val run = query.runScope
+                val publicRun = run != null && run.stageId == null && "run" in sdk.commands
+                val canRefresh = sdk.advertisesRefresh && (publicRun || (run == null && "compile" in sdk.commands))
+                val scope =
+                    when {
+                        !canRefresh -> null
+                        publicRun -> SdkBuildScope.resolve(query.target).root.toUri()
+                        else -> project.workspace.root
+                    }
+                SdkBuildItemReview(scope, publicRun) { buildItemSource(project, it) }.read(project, query)
+            }
+        }
+
+    override fun buildItemSource(
+        project: ProjectSnapshot,
+        query: BuildItemSourceQuery,
+    ): Result<SourceSpan> = SdkBuildItemSource { sourceRunEntries(it, null) }.read(project, query)
+
+    override fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
+        SdkBuildMeasurements().read(query)
+
     override fun declaredTargets(
         workspace: WorkspaceRef,
         dialect: SourceDialect,
     ): Result<DeclaredProjectTargets> =
         when (val opened = sessions.openInstalled(workspace)) {
             is Result.Failure -> opened
-            is Result.Success -> SdkProjectProvider(opened.value, scaffolds).declaredTargets(workspace, dialect)
+            is Result.Success -> SdkProjectProvider(opened.value).declaredTargets(workspace, dialect)
         }
 
     override fun capabilities(target: TargetRef): Result<CapabilitySet> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
-            is Result.Success -> SdkProjectProvider(opened.value, scaffolds).capabilities(target)
+            is Result.Success -> SdkProjectProvider(opened.value).capabilities(target)
         }
 
     /** Resolves published plan and operation classes against the selected SDK source. */
@@ -129,11 +168,6 @@ class SargaSdkAdapter(
             is Result.Success -> SdkSourcePipelineUses(opened.value).read(source, range, ownsSource)
         }
 
-    override fun prepareScaffold(request: ScaffoldRequest): Result<List<StarterFile>> =
-        SdkProjectStarter.prepare(request.name) { scratch, arguments ->
-            SdkConnection.query(sessions.executable(request.sdk), scratch, arguments)
-        }
-
     override fun analyse(
         source: SourceSnapshot,
         editDocuments: List<SourceSnapshot>?,
@@ -154,7 +188,7 @@ class SargaSdkAdapter(
     private inline fun <T> language(target: TargetRef, run: (SdkLanguageAccess) -> Result<T>): Result<T> =
         when (val opened = sessions.open(target)) {
             is Result.Failure -> opened
-            is Result.Success -> run(SdkProjectProvider(opened.value, scaffolds))
+            is Result.Success -> run(SdkProjectProvider(opened.value))
         }
 
     override fun actions(
@@ -217,6 +251,12 @@ class SargaSdkAdapter(
         when (val opened = sessions.open(plan.request.target)) {
             is Result.Failure -> SdkOperation("run") { opened }
             is Result.Success -> opened.value.runs.launch(plan, grant)
+        }
+
+    override fun runAuthored(request: AuthoredRunRequest): Operation<AuthoredRunOutcome> =
+        when (val opened = sessions.open(request.target)) {
+            is Result.Failure -> SdkOperation("run") { opened }
+            is Result.Success -> SdkAuthoredRun(opened.value, reports).run(request)
         }
 
     override fun stop(run: RunRef): Result<Unit> =
@@ -284,7 +324,7 @@ class SargaSdkAdapter(
 
             is Result.Success -> {
                 val channel = opened.value
-                val project = SdkProjectProvider(channel, scaffolds)
+                val project = SdkProjectProvider(channel)
                 val execution = SdkExecutionProvider(channel, reports)
                 val creative = SdkCreativeProvider(channel)
                 val results = SdkResultProvider(channel)
@@ -310,13 +350,11 @@ class SargaSdkAdapter(
 
     override fun close(workspace: WorkspaceRef) {
         presentationBindings.release(workspace)
-        scaffolds.release(workspace)
         sessions.release(workspace)
     }
 
     override fun close() {
         presentationBindings.close()
-        scaffolds.clear()
         sessions.close()
     }
 }

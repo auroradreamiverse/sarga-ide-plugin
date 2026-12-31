@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.languageserver
 
 import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.CompletionOptions
 import org.eclipse.lsp4j.DidChangeWatchedFilesRegistrationOptions
 import org.eclipse.lsp4j.DocumentFilter
 import org.eclipse.lsp4j.FileSystemWatcher
@@ -8,6 +9,9 @@ import org.eclipse.lsp4j.Registration
 import org.eclipse.lsp4j.RegistrationParams
 import org.eclipse.lsp4j.SemanticTokensLegend
 import org.eclipse.lsp4j.SemanticTokensWithRegistrationOptions
+import org.eclipse.lsp4j.ServerCapabilities
+import org.eclipse.lsp4j.SignatureHelpOptions
+import org.eclipse.lsp4j.TextDocumentClientCapabilities
 import org.eclipse.lsp4j.Unregistration
 import org.eclipse.lsp4j.UnregistrationParams
 import org.eclipse.lsp4j.jsonrpc.messages.Either
@@ -62,7 +66,11 @@ internal class LspCapabilities(
                     Registration(
                         "sarga-completion",
                         "textDocument/completion",
-                        mapOf("documentSelector" to selector, "resolveProvider" to true),
+                        mapOf(
+                            "documentSelector" to selector,
+                            "resolveProvider" to true,
+                            "triggerCharacters" to listOf("."),
+                        ),
                     ),
                 )
             }
@@ -113,6 +121,7 @@ internal class LspCapabilities(
         buildMap {
             put("documentSelector", selector)
             if (name == "codeAction" && supportsOrganizeImportResolve(editor)) put("resolveProvider", true)
+            if (name == "signatureHelp") put("triggerCharacters", listOf("(", ","))
         }
 
     private fun navigationMethods(editor: ClientCapabilities): List<Registration> {
@@ -149,3 +158,39 @@ internal fun supportsOrganizeImportResolve(editor: ClientCapabilities?): Boolean
         ?.resolveSupport
         ?.properties
         ?.contains("edit") == true
+
+internal fun advertiseStaticAuthoring(
+    server: ServerCapabilities,
+    client: TextDocumentClientCapabilities?,
+) {
+    if (client == null) return
+    if (client.completion?.dynamicRegistration == false) {
+        server.completionProvider = CompletionOptions(true, listOf("."))
+    }
+    if (client.signatureHelp?.dynamicRegistration == false) {
+        server.signatureHelpProvider = SignatureHelpOptions(listOf("(", ","))
+    }
+    if (client.semanticTokens?.dynamicRegistration == false) {
+        val legend = SemanticTokensLegend(SargaTextDocumentService.tokenTypes, emptyList())
+        server.semanticTokensProvider = SemanticTokensWithRegistrationOptions(legend, true)
+    }
+    if (client.inlayHint?.dynamicRegistration == false) server.setInlayHintProvider(true)
+    if (client.formatting?.dynamicRegistration == false) server.setDocumentFormattingProvider(true)
+    if (client.rangeFormatting?.dynamicRegistration == false) server.setDocumentRangeFormattingProvider(true)
+    advertiseStaticNavigation(server, client)
+}
+
+private fun advertiseStaticNavigation(
+    server: ServerCapabilities,
+    client: TextDocumentClientCapabilities,
+) {
+    if (client.hover?.dynamicRegistration == false) server.setHoverProvider(true)
+    if (client.declaration?.dynamicRegistration == false) server.setDeclarationProvider(true)
+    if (client.definition?.dynamicRegistration == false) server.setDefinitionProvider(true)
+    if (client.typeDefinition?.dynamicRegistration == false) server.setTypeDefinitionProvider(true)
+    if (client.implementation?.dynamicRegistration == false) server.setImplementationProvider(true)
+    if (client.references?.dynamicRegistration == false) server.setReferencesProvider(true)
+    if (client.documentHighlight?.dynamicRegistration == false) server.setDocumentHighlightProvider(true)
+    if (client.documentSymbol?.dynamicRegistration == false) server.setDocumentSymbolProvider(true)
+    if (client.foldingRange?.dynamicRegistration == false) server.setFoldingRangeProvider(true)
+}

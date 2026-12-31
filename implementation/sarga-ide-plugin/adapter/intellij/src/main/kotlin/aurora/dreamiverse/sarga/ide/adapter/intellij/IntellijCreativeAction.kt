@@ -10,7 +10,6 @@ internal enum class IntellijCreativeAction(
     PIPELINE_RUN("pipeline.run"),
     PIPELINE_STAGE("pipeline.run-stage"),
     PIPELINE_SOURCE_USES("pipeline.source-uses"),
-    ASSET_BROWSE("asset.browse"),
     ASSET_INSPECT("asset.inspect"),
     ASSET_PREVIEW("asset.preview"),
     ASSET_DEPENDENCIES("asset.dependencies"),

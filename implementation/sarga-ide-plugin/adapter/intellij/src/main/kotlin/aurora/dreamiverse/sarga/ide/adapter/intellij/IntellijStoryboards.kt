@@ -2,13 +2,9 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.MediaView
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardAction
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardGroup
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardShot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
@@ -16,15 +12,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.VirtualFile
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
 import java.net.URI
-import java.nio.file.Files
-import java.nio.file.Path
 import java.time.Duration
-import java.util.concurrent.ConcurrentHashMap
 
 @Service(Service.Level.PROJECT)
 internal class IntellijStoryboards(
@@ -34,7 +23,6 @@ internal class IntellijStoryboards(
     private val views get() = project.service<IntellijEvidenceViews>()
     private val scoped get() = project.service<IntellijScopedResults>()
     private val presentation get() = project.service<IntellijPresentationGallery>()
-    private val outputs = ConcurrentHashMap<IntellijStoryboardOrigin, Set<ArtefactRef>>()
 
     suspend fun contextual(
         action: String,
@@ -49,7 +37,7 @@ internal class IntellijStoryboards(
         }
         if (action == "storyboard.open-board") {
             val board = checkNotNull(choice?.workflow?.presentationBoard) { "Select the exact Presentation board." }
-            presentation.open(board)
+            presentation.openPlayer(board)
             return
         }
         if (action == "storyboard.gallery") {
@@ -62,38 +50,12 @@ internal class IntellijStoryboards(
         when (action) {
             "storyboard.open" -> open(evidence.ref)
             "storyboard.open-shot" -> open(evidence.ref, checkNotNull(evidence.shotId))
-            "storyboard.produce" -> reviewProduction(evidence)
             "storyboard.timeline", "storyboard.saved-media" -> {
                 val board = currentBoard(evidence.ref)
                 val selected = shot(board, evidence.shotId)
                 IntellijStoryboardPlayback(requests, views).open(board, selected, action == "storyboard.saved-media")
             }
         }
-    }
-
-    suspend fun gallery(file: VirtualFile?) {
-        if (openPresentation(file, run = false)) return
-        val workspace = project.service<IntellijProjectActions>().currentProject(file).workspace
-        gallery(workspace)
-    }
-
-    suspend fun openPresentation(file: VirtualFile?, run: Boolean): Boolean {
-        val standalone = presentation.workspace(file) ?: return false
-        presentation.gallery(standalone.workspace, run = run, file = file)
-        return true
-    }
-
-    suspend fun authored(file: VirtualFile) {
-        check(!hasUnsavedChanges(file)) { "Save the storyboard source before opening its board." }
-        val path = checkNotNull(file.localPathOrNull()) { "Select a saved local storyboard source." }
-        val standalone = presentation.workspace(file)
-        if (standalone != null) {
-            presentation.gallery(standalone.workspace, source = path.toRealPath().toUri(), file = file)
-            return
-        }
-        val workspace = project.service<IntellijProjectActions>().currentProject(file).workspace
-        val digest = withContext(Dispatchers.IO) { runSourceDigest(Files.readString(path)) }
-        gallery(workspace, source = path.toUri(), sourceDigest = digest)
     }
 
     suspend fun gallery(
@@ -200,44 +162,6 @@ internal class IntellijStoryboards(
         views.storyboard(shot?.title ?: board.title, outline, items[shotId])
     }
 
-    suspend fun chooseProduction(
-        board: StoryboardView,
-        shotId: String?,
-    ) {
-        val current = currentBoard(board.board)
-        check(current.revision == board.revision) { "The selected storyboard changed. Open it again." }
-        val shot = shot(current, shotId)
-        val eligible = storyboardActions(current, shotId)
-        val actions = eligible.filter { it.prerequisites.isEmpty() }
-        check(actions.isNotEmpty()) {
-            eligible
-                .flatMap { it.prerequisites }
-                .joinToString("\n") { it.description() }
-                .ifBlank { "The installed SDK has no production action for this storyboard selection." }
-        }
-        val action =
-            requests.choose("SDK Storyboard Action", actions) {
-                "${it.id} · ${it.profile} · ${it.producingTarget}"
-            } ?: return
-        produce(current, shot, action)
-    }
-
-    suspend fun reviewProduction(choice: IntellijEvidenceChoice) {
-        val offered = checkNotNull(choice.storyboardAction) { "Select an exact SDK storyboard action." }
-        val board = currentBoard(choice.ref)
-        val shot = shot(board, choice.shotId)
-        check(board.revision == offered.boardRevision && offered.shotId == choice.shotId) {
-            "The storyboard or selected shot changed. Open the current storyboard."
-        }
-        val action =
-            checkNotNull(
-                storyboardActions(board, choice.shotId).singleOrNull {
-                    it == offered && it.prerequisites.isEmpty()
-                },
-            ) { "The storyboard production action changed. Review the current SDK action." }
-        produce(board, shot, action)
-    }
-
     private suspend fun currentBoard(ref: ArtefactRef): StoryboardView =
         requests.query<StoryboardView>(ref, SargaWorkflowServer::storyboard).also {
             check(it.board == ref) { "Sarga returned a different storyboard. Open the current gallery." }
@@ -270,7 +194,6 @@ internal class IntellijStoryboards(
             if (IntellijStoryboardPlayback.attachments(board, shot).isNotEmpty()) {
                 put("Preview Saved Media") { openPlayback(board, shot, chooseMedia = true) }
             }
-            put("Storyboard Production") { chooseProduction(board, shot?.id) }
             put("View Results") { results(board, shot?.id) }
         }
 
@@ -330,75 +253,6 @@ internal class IntellijStoryboards(
         }
     }
 
-    private suspend fun storyboardActions(
-        board: StoryboardView,
-        shotId: String?,
-    ): List<StoryboardAction> =
-        requests.query(StoryboardActionQuery(board.board, shotId), SargaWorkflowServer::storyboardActions)
-
-    private suspend fun produce(
-        board: StoryboardView,
-        shot: StoryboardShot?,
-        action: StoryboardAction,
-    ) {
-        val target = checkNotNull(board.board.target) { "Select a storyboard owned by a Sarga target." }
-        check(action.boardRevision == board.revision && action.shotId == shot?.id) {
-            "The selected storyboard action belongs to a different board or shot."
-        }
-        val details =
-            listOfNotNull(
-                board.title,
-                board.revision,
-                shot?.title ?: "Whole board",
-                action.id,
-                action.revision,
-                action.profile,
-                action.producingTarget,
-                action.review?.sequenceId?.let { "Sequence $it" },
-            ) +
-                action.review
-                    ?.entryIds
-                    .orEmpty()
-                    .map { "Entry · $it" }
-        val grant =
-            requests.review(target.workspace, "storyboard.run", target.graphFingerprint, details.joinToString("\n"))
-                ?: return
-        val retained = ConcurrentHashMap.newKeySet<ArtefactRef>()
-        val issues = ConcurrentHashMap.newKeySet<Diagnostic>()
-        try {
-            val result =
-                requests.run<List<ArtefactRef>>(
-                    "Produce Storyboard",
-                    StoryboardProductionRequest(board.board, action, grant),
-                    observe = { event ->
-                        retained += event.outputs
-                        issues += event.diagnostics
-                    },
-                    send = SargaWorkflowServer::produceBoard,
-                )
-            retained += result
-        } finally {
-            if (retained.isNotEmpty() || issues.isNotEmpty()) {
-                val origin = IntellijStoryboardOrigin(board.board, board.revision, shot?.id)
-                outputs.merge(origin, retained.toSet()) { previous, fresh -> previous + fresh }
-                val note =
-                    IntellijEvidenceViews.describe(
-                        board.board,
-                        mapOf(
-                            "Revision" to board.revision,
-                            "Entry" to (shot?.id ?: "Whole board"),
-                            "Action" to action.id,
-                        ),
-                        issues.toList(),
-                        retained.toList(),
-                    )
-                withContext(NonCancellable) {
-                    scoped.present("Storyboard Outputs", retained.map(::storyboardReceipt), listOf(note) + details)
-                }
-            }
-        }
-    }
-
     private suspend fun results(
         board: StoryboardView,
         shotId: String?,
@@ -408,13 +262,6 @@ internal class IntellijStoryboards(
         val shot = shot(current, shotId)
         val refs = if (shot != null) shot.media.orEmpty() else current.outputs.orEmpty()
         val known = refs.filter { it.receiptId != null }.toMutableSet()
-        outputs.forEach { (origin, values) ->
-            if (origin.reference == current.board && origin.revision == current.revision &&
-                (shotId == null || origin.shotId == shotId)
-            ) {
-                known += values
-            }
-        }
         val entries = if (shot == null) current.shots else listOf(shot)
         val previews =
             entries.flatMap { it.savedPreviews.orEmpty() } +
@@ -444,26 +291,17 @@ internal class IntellijStoryboards(
     companion object {
         fun supports(action: String): Boolean = action in actions
 
-        fun supportsSource(file: VirtualFile): Boolean {
-            val path = file.localPathOrNull() ?: return false
-            return !file.isDirectory && file.extension?.lowercase() in sourceExtensions &&
-                path.parent?.any { it.toString().equals("storyboards", ignoreCase = true) } == true
-        }
-
         private val actions =
             setOf(
-                "storyboard.gallery", "storyboard.open-board", "storyboard.open", "storyboard.open-shot", "storyboard.produce",
-                "storyboard.timeline", "storyboard.saved-media",
+                "storyboard.gallery",
+                "storyboard.open-board",
+                "storyboard.open",
+                "storyboard.open-shot",
+                "storyboard.timeline",
+                "storyboard.saved-media",
             )
-        private val sourceExtensions = setOf("sarga", "json", "yaml", "yml")
     }
 }
-
-private data class IntellijStoryboardOrigin(
-    val reference: ArtefactRef,
-    val revision: String,
-    val shotId: String?,
-)
 
 private fun storyboardReceipt(ref: ArtefactRef) =
     ArtefactView(ref, emptyMap(), emptyList(), emptyList(), null, false, emptyList())

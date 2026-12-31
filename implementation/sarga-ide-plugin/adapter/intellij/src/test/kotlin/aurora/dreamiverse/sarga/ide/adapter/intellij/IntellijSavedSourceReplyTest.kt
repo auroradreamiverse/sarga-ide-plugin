@@ -543,7 +543,7 @@ internal class IntellijSavedSourceReplyTest : IntellijNativeReplyTestCase() {
                 Messages.YES
             }) {
                 assertEquals(
-                    "Open Sarga Actions again to review this target after Gradle preparation.",
+                    "Review this target again after Gradle preparation.",
                     fixture.failure(),
                 )
             }

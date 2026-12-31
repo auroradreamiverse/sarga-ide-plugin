@@ -48,8 +48,6 @@ export class VsCodeRunConfigurations implements vscode.DebugConfigurationProvide
                     if (!this.belongsToFolder(entry.reference)) this.temporary.delete(id);
                 }
             }),
-            this.requests.command("sarga.runEntry", () => this.chooseAndLaunch("run")),
-            this.requests.command("sarga.debugEntry", () => this.chooseAndLaunch("debug")),
             this.requests.command("sarga.saveRunConfiguration", () => this.save()),
             this.requests.command("sarga.runSavedConfiguration", () => this.openSaved()),
         ];
@@ -99,7 +97,7 @@ export class VsCodeRunConfigurations implements vscode.DebugConfigurationProvide
                 ? this.launchTemporary(entry, noDebug ? "run" : entry.mode)
                 : Promise.reject(new Error("The temporary Sarga entry expired. Select it from Run and Debug again.")));
         } else {
-            this.startFromNative(this.chooseAndLaunch(noDebug ? "run" : "debug", folder));
+            void vscode.window.showInformationMessage("Select a build item in the Sarga view to run or debug.");
         }
         return undefined;
     }
@@ -110,12 +108,6 @@ export class VsCodeRunConfigurations implements vscode.DebugConfigurationProvide
                 void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
             }
         });
-    }
-
-    private async chooseAndLaunch(mode: EntryMode, folder?: vscode.WorkspaceFolder): Promise<void> {
-        requireTrust();
-        const choice = await this.pickCurrent(mode, folder);
-        if (choice) await this.launchTemporary({ mode: choice.mode, reference: choice.offered.reference }, mode);
     }
 
     private async launchTemporary(entry: NativeEntry, mode: EntryMode): Promise<void> {
@@ -219,19 +211,17 @@ export class VsCodeRunConfigurations implements vscode.DebugConfigurationProvide
         return prepared;
     }
 
-    private async pickCurrent(mode?: EntryMode, folder?: vscode.WorkspaceFolder): Promise<RunEntryChoice | undefined> {
-        let offered = await this.currentEntries(folder);
-        if (!offered.length && !folder && !vscode.window.activeTextEditor && (vscode.workspace.workspaceFolders?.length ?? 0) > 1) {
+    private async pickCurrent(): Promise<RunEntryChoice | undefined> {
+        let offered = await this.currentEntries();
+        if (!offered.length && !vscode.window.activeTextEditor && (vscode.workspace.workspaceFolders?.length ?? 0) > 1) {
             const selected = await vscode.window.showWorkspaceFolderPick();
             if (!selected) return undefined;
             offered = await this.currentEntries(selected);
         }
-        offered = offered.filter(entry => !mode || entry.mode === mode);
         if (!offered.length) {
             void vscode.window.showInformationMessage("Select a runnable Sarga entry or an eligible game target.");
             return undefined;
         }
-        if (offered.length === 1 && mode) return offered[0];
         return (await vscode.window.showQuickPick(offered.map(choice => ({
             label: entryLabel(choice.mode, choice.offered.reference), choice,
         })), { title: "Sarga Run and Debug Entry" }))?.choice;

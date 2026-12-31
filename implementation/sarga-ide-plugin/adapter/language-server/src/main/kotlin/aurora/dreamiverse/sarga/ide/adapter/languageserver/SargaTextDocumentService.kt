@@ -49,7 +49,6 @@ import org.eclipse.lsp4j.SemanticTokens
 import org.eclipse.lsp4j.SemanticTokensParams
 import org.eclipse.lsp4j.SignatureHelp
 import org.eclipse.lsp4j.SignatureHelpParams
-import org.eclipse.lsp4j.SignatureInformation
 import org.eclipse.lsp4j.SymbolInformation
 import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextEdit
@@ -203,9 +202,8 @@ internal class SargaTextDocumentService(
     override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp?> =
         request(params.textDocument.uri, null) { document, evaluation ->
             val offset = document.positions.offset(params.position) ?: return@request null
-            val entries = matches(evaluation, "signatureHelp", offset).map { item ->
-                SignatureInformation(item.label).apply { item.detail?.let(::setDocumentation) }
-            }
+            val signatures = matches(evaluation, "signatureHelp", offset)
+            val entries = signatures.map(::editorSignature)
             SignatureHelp(entries, null, null).takeIf { entries.isNotEmpty() }
         }
 
@@ -250,10 +248,8 @@ internal class SargaTextDocumentService(
     override fun documentSymbol(params: DocumentSymbolParams): CompletableFuture<List<Either<SymbolInformation, DocumentSymbol>>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             evaluation.result.value()?.outline.orEmpty().mapNotNull { symbol ->
-                if (symbol.source.uri != document.sourceUri) return@mapNotNull null
-                val range = mapping.authored(symbol.source, document) ?: return@mapNotNull null
                 val kind = symbolKinds[symbol.kind.lowercase()] ?: SymbolKind.Object
-                Either.forRight(DocumentSymbol(symbol.label, kind, range, range, symbol.detail))
+                mapping.outline(symbol, document, kind)?.let { Either.forRight(it) }
             }
         }
 
@@ -347,6 +343,12 @@ internal class SargaTextDocumentService(
             )?.let { mapping.workspaceEdit(it.changes, document) }
         }
 
+    fun formatModules(request: FormatModulesRequest) =
+        CompletableFutures.computeAsync(executor) { cancelled ->
+            val formatter = WorkspaceModuleFormatting(workspaces, documents, authoring)
+            formatter.preview(request, cancelled::checkCanceled)
+        }
+
     override fun formatting(params: DocumentFormattingParams): CompletableFuture<List<TextEdit>> =
         request(params.textDocument.uri, emptyList()) { document, evaluation ->
             val options = gson.toJson(params.options)
@@ -360,7 +362,7 @@ internal class SargaTextDocumentService(
             if (range.start == range.end) return@request emptyList()
             val options = gson.toJson(params.options)
             val changes = edit(evaluation, "format", null, range, options)?.changes.orEmpty()
-            changes.map { mapping.edit(it, document) ?: return@request emptyList() }
+            sourceRangeEdits(mapping, document, range, changes)
         }
 
     override fun codeAction(params: CodeActionParams): CompletableFuture<List<Either<Command, CodeAction>>> =

@@ -7,11 +7,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CreativeClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQuery
@@ -35,9 +40,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RuntimeCapture
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldPlan
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldStarterQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldModuleSelection
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectApproval
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldProjectSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SharedRunSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardActionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardProductionRequest
@@ -103,22 +109,62 @@ internal class SargaWorkflowRequests(
         }
     }
 
+    @JsonRequest("project/settings")
+    fun projectSettings(workspace: WorkspaceRef) =
+        operations.read {
+            when (val project = workspaces.current(workspace)) {
+                is Result.Failure -> {
+                    project
+                }
+
+                is Result.Success -> {
+                    val inventory = clients.project.buildHierarchy(workspace)
+                    Result.success(projectSettings(project.value, inventory))
+                }
+            }
+        }
+
+    @JsonRequest("project/buildHierarchy")
+    fun buildHierarchy(workspace: WorkspaceRef) = operations.read { clients.project.buildHierarchy(workspace) }
+
+    @JsonRequest("project/buildItemSource")
+    fun buildItemSource(query: BuildItemSourceQuery) = operations.read { clients.project.buildItemSource(query) }
+
+    @JsonRequest("project/measurements")
+    fun measurements(query: BuildMeasurementQuery) = operations.read { clients.project.measurements(query) }
+
     @JsonRequest("project/select")
     fun selectTarget(request: TargetRef) = operations.read { workspaces.select(request) }
 
-    @JsonRequest("project/starters")
-    fun projectStarters(query: ScaffoldStarterQuery) =
-        operations.read { workspace(query.workspace) { clients.project.starters(query) } }
+    @JsonRequest("project/types")
+    fun projectTypes() = operations.read { clients.project.projectTypes }
 
-    @JsonRequest("project/preview")
-    fun previewProject(request: ScaffoldRequest) = operations.read {
-        workspace(request.workspace) { clients.project.preview(request) }
-    }
+    @JsonRequest("project/moduleChoices")
+    fun moduleChoices(workspace: WorkspaceRef) =
+        operations.read {
+            clients.project.moduleChoices(workspace)
+        }
 
-    @JsonRequest("project/create")
-    fun createProject(request: Confirmed<ScaffoldPlan>) = operations.read {
-        workspace(request.selection.workspace) { clients.project.create(request.selection, request.grant) }
-    }
+    @JsonRequest("project/reviewModule")
+    fun reviewModule(selection: ScaffoldModuleSelection) =
+        operations.read {
+            clients.project.reviewModule(selection)
+        }
+
+    @JsonRequest("project/createModule")
+    fun createModule(approval: ScaffoldModuleApproval) = operations.read { clients.project.createModule(approval) }
+
+    @JsonRequest("project/reviewNew")
+    fun reviewNewProject(selection: ScaffoldProjectSelection) =
+        operations.read { clients.project.reviewProject(selection) }
+
+    @JsonRequest("project/createNew")
+    fun createNewProject(approval: ScaffoldProjectApproval) =
+        operations.read { clients.project.createProject(approval) }
+
+    @JsonRequest("build/reviewItem")
+    fun reviewBuildItem(request: BuildItemReviewQuery) =
+        operations.read { target(request.target) { clients.project.buildItemReview.review(request) } }
 
     @JsonRequest("build/actions")
     fun buildActions(request: TargetRef) =
@@ -131,10 +177,50 @@ internal class SargaWorkflowRequests(
         }
 
     @JsonRequest("build/validate")
-    fun validate(request: BuildRequest) = operations.read { target(request.target) { clients.execution.validate(request) } }
+    fun validate(request: BuildRequest) =
+        operations.read { target(request.target) { reviewedBuild(request) { clients.execution.validate(request) } } }
 
     @JsonRequest("build/start")
-    fun build(request: WorkflowRequest<BuildRequest>) = launch(request, { it.target }, clients.execution::build)
+    fun build(request: WorkflowRequest<BuildRequest>) =
+        operations.run(request.progressToken, workspace = request.input.target.workspace) {
+            target(request.input.target) {
+                reviewedBuild(request.input) { Result.success(clients.execution.build(request.input)) }
+            }
+        }
+
+    @JsonRequest("run/reviewItem")
+    fun reviewRunItem(request: BuildItemReviewQuery) =
+        operations.read {
+            target(request.target) {
+                if (request.runScope == null) {
+                    workspaceFailure("run.item-selection", "Select an authored Run scope.")
+                } else {
+                    clients.project.buildItemReview.review(request)
+                }
+            }
+        }
+
+    @JsonRequest("run/authored")
+    fun runAuthored(request: WorkflowRequest<AuthoredRunRequest>) =
+        operations.run(request.progressToken, workspace = request.input.target.workspace) {
+            val selection = request.input
+            target(selection.target) {
+                val review = selection.review
+                when (val current = clients.project.buildItemReview.review(review.query)) {
+                    is Result.Failure -> {
+                        current
+                    }
+
+                    is Result.Success -> {
+                        if (review.query.runScope == null || current.value != review) {
+                            workspaceFailure("run.item-stale", "The authored selection changed. Review it again.")
+                        } else {
+                            Result.success(clients.execution.runAuthored(selection))
+                        }
+                    }
+                }
+            }
+        }
 
     @JsonRequest("run/destinations")
     fun destinations(request: TargetRef) = operations.read { target(request) { clients.execution.destinations(request) } }
@@ -166,6 +252,10 @@ internal class SargaWorkflowRequests(
     fun launchDebug(request: WorkflowRequest<DebugLaunchSelection>) = launch(request, { it.request.build.target }) {
         clients.execution.debugGame(it.request, it.role)
     }
+
+    @JsonRequest("debug/launchSaved")
+    fun launchSavedDebug(request: WorkflowRequest<DebugLaunchRequest>) =
+        launch(request, { it.launch.target }, clients.execution::debugExisting)
 
     @JsonRequest("debug/attach")
     fun attachDebug(request: WorkflowRequest<DebugRequest>) = launch(request, { it.run.build.target }, clients.execution::attach)
@@ -211,7 +301,7 @@ internal class SargaWorkflowRequests(
     @JsonRequest("artefacts/list")
     fun artefacts(request: ArtefactQuery) =
         operations.read {
-            if (request.source != null) {
+            if (request.source != null || request.selection?.sourceSelector != null) {
                 sourceLineage.receipts(request)
             } else {
                 creative(request.target) { it.artefacts(request) }
@@ -280,7 +370,12 @@ internal class SargaWorkflowRequests(
     @JsonRequest("pipelines/run")
     fun runPipeline(request: WorkflowRequest<PipelineRequest>) =
         operations.run(request.progressToken, workspace = request.input.target.workspace) {
-            creative(request.input.target) { Result.success(it.runPipeline(request.input)) }
+            creative(request.input.target) { client ->
+                when (val current = reviewedPipelineRun(request.input)) {
+                    is Result.Failure -> current
+                    is Result.Success -> Result.success(client.runPipeline(request.input))
+                }
+            }
         }
 
     @JsonRequest("pipelines/listRuns")
@@ -463,6 +558,71 @@ internal class SargaWorkflowRequests(
 
     @JsonRequest("operations/cancel")
     fun cancel(request: CancelOperation) = operations.read { operations.cancel(request.id) }
+
+    private fun reviewedPipelineRun(request: PipelineRequest): Result<Unit> {
+        val review = request.itemReview ?: return Result.success(Unit)
+        val stage = review.placement
+        val matchingOrigin =
+            stage?.source?.let { it.uri == request.pipeline.uri && it.contentDigest == request.pipeline.identity } ==
+                true
+        val matchingStage =
+            stage?.let { it.stage.id == request.stageId && it.pipeline.selector == request.registration?.id } == true
+        return if (!matchingOrigin || !matchingStage || review.query.target != request.target) {
+            workspaceFailure("run.item-selection", "Review the same pipeline stage and its inputs.")
+        } else {
+            when (val current = clients.project.buildItemReview.review(review.query)) {
+                is Result.Failure -> {
+                    current
+                }
+
+                is Result.Success -> {
+                    when {
+                        current.value != review -> {
+                            workspaceFailure("run.item-stale", "The authored selection changed. Review it again.")
+                        }
+
+                        review.diagnostics.isNotEmpty() -> {
+                            Result.failure(review.diagnostics)
+                        }
+
+                        else -> {
+                            Result.success(Unit)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private inline fun <T> reviewedBuild(
+        request: BuildRequest,
+        work: () -> Result<T>,
+    ): Result<T> {
+        val review = request.itemReview ?: return work()
+        val current = clients.project.buildItemReview.review(review.query)
+        return when {
+            current is Result.Failure -> {
+                current
+            }
+
+            review.query.target != request.target || review.query.runScope != null ||
+                request.action != "compile" || request.declaredAction != null ||
+                (current as? Result.Success)?.value != review -> {
+                workspaceFailure(
+                    "build.item-stale",
+                    "The declared build item, source or input changed. Review it again.",
+                )
+            }
+
+            review.diagnostics.isNotEmpty() -> {
+                Result.failure(review.diagnostics)
+            }
+
+            else -> {
+                work()
+            }
+        }
+    }
 
     private fun <R, T> launch(
         request: WorkflowRequest<R>,

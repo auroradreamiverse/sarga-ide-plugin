@@ -14,9 +14,11 @@ import { URI } from "vscode-uri";
 import type { CallHierarchyIncomingCall, CallHierarchyItem, Position, Range, WorkspaceEdit } from "vscode-languageclient/node";
 import type { ActionContextResult, ActionContextSelection, ActionSource, PreparedActionContext, SourceEditContext, SourceEditSelection } from "../src/ActionContextProtocol";
 import type { PresentationWorkspaceSnapshot } from "../src/CreativeProtocol";
+import type { BuildHierarchy, BuildItemReview, BuildItemReviewQuery } from "../src/BuildHierarchyProtocol";
+import type { BuildMeasurementSet } from "../src/BuildMeasurementProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
 import { pinRunSource, runEntries, sourceDigest } from "../src/RunEntrySelections";
-import type { ActionGrant, BuildAction, Diagnostic, ProjectSnapshot, ScaffoldPlan, ScaffoldRequest, ScaffoldStarter, ScaffoldStarterQuery, TargetRef } from "../src/SargaProtocol";
+import type { ActionGrant, BuildAction, BuildOutput, BuildRequest, Diagnostic, ProjectSnapshot, ScaffoldProjectCatalogue, TargetRef, WorkspaceInventoryChange } from "../src/SargaProtocol";
 import { requestWorkflow } from "../src/WorkflowRequests";
 import { javaFixture, memberFixture, moveDestinationFixture, peerFixture, refactorFixture, reviewFixture } from "./AuthoringFixtures";
 import { assertDialog, assertWorkbenchNotification, chooseDialogButton, chooseQuickPickItem, fillInputBox, until } from "./local/EditorPrompts";
@@ -73,6 +75,529 @@ after(async () => {
     }
 });
 
+test("reads the bundled project types without opening any SDK workspace", async () => {
+    const catalogue = await requestWorkflow<ScaffoldProjectCatalogue>(
+        connection, "sarga/project/types", undefined, ignoreDiagnostics,
+    );
+    assert.match(catalogue.revision, /^[a-f0-9]{64}$/u);
+    assert.deepEqual(catalogue.projectTypes.map(type => [type.label, type.layouts.map(layout => layout.label)]), [
+        ["Animation", ["Film production", "Product animation"]],
+        ["Game", ["Game"]],
+    ]);
+    const game = catalogue.projectTypes[1].layouts[0];
+    assert.deepEqual(game.dialects, ["kotlin", "java"]);
+    assert.equal(game.folderFields[0].id, "assemblies");
+    assert.equal(game.profiles[0].id, "unreal-desktop");
+
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    const folder = URI.file(sandbox);
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as Parameters<typeof plugin.activate>[0];
+    editor.resetEditor(folder);
+    useLanguageConnection(connection);
+    try {
+        await plugin.activate(context);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
+            event: { added: [{ uri: uri(sandbox), name: "Scaffold fixture" }], removed: [] },
+        });
+        const sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
+        for (const command of ["sarga.newProject", "sarga.newModule", "sarga.newSubmodule"]) {
+            assert.equal(editor.registeredCommand(command), false);
+        }
+        await editor.commands.executeCommand("sarga.newProjectForm");
+        const form = webviewTabs().find(panel => panel.label === "New Sarga Project");
+        assert.ok(form);
+        assert.equal(form.evaluate(`Array.from(document.querySelector("#type").options, option => option.textContent).join(",")`),
+            "Animation,Game");
+        assert.equal(form.evaluate(`Array.from(document.querySelector("#layout").options, option => option.textContent).join(",")`),
+            "Film production,Product animation");
+        assert.equal(form.evaluate(`(() => {
+            const type = document.querySelector("#type");
+            type.value = "game";
+            type.dispatchEvent(new Event("change"));
+            return document.querySelector("#layout-field").hidden && document.querySelector("#layout").value === "game";
+        })()`), true);
+        form.evaluate(`(() => {
+            document.querySelector("#name").value = "Beacon Course";
+            const assemblies = document.querySelector('[data-field="assemblies"]');
+            assemblies.value = "levels";
+            assemblies.dispatchEvent(new Event("input", { bubbles: true }));
+            document.querySelector("#details").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        })()`);
+        await until(() => form.evaluate(`!document.querySelector("#review-panel").hidden &&
+            document.querySelector("#changes").textContent.includes(":levels:course:main")`) ? true : undefined,
+        "review uses the custom owner path");
+        assert.match(String(form.evaluate('document.querySelector("#destination").textContent')), /Beacon Course$/u);
+        await assert.rejects(access(join(sandbox, "Beacon Course")), { code: "ENOENT" });
+        form.evaluate(`(() => {
+            document.querySelector("#back").click();
+            const type = document.querySelector("#type");
+            type.value = "animation";
+            type.dispatchEvent(new Event("change", { bubbles: true }));
+            type.value = "game";
+            type.dispatchEvent(new Event("change", { bubbles: true }));
+        })()`);
+        assert.equal(form.evaluate(`document.querySelector('[data-field="assemblies"]').value`), "levels");
+        assert.equal(form.evaluate(`document.querySelector("#review-tab").disabled`), true);
+
+        form.evaluate(`document.querySelector("#details").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))`);
+        await until(() => form.evaluate(`!document.querySelector("#create").disabled`) ? true : undefined, "fresh creation review");
+        const destination = join(sandbox, "Beacon Course");
+        await mkdir(destination);
+        await writeFile(join(destination, "authored.txt"), "preserve my work");
+        form.evaluate(`document.querySelector("#create").click()`);
+        await until(() => form.evaluate(`document.querySelector("#problem").textContent.includes("already exists")`) ? true : undefined,
+            "destination conflict is visible in the form");
+        assert.equal(await readFile(join(destination, "authored.txt"), "utf8"), "preserve my work");
+
+        form.evaluate(`(() => {
+            const name = document.querySelector("#name");
+            name.value = "Beacon Course local";
+            name.dispatchEvent(new Event("input", { bubbles: true }));
+            document.querySelector("#details").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        })()`);
+        await until(() => form.evaluate(`!document.querySelector("#create").disabled`) ? true : undefined, "review of the new destination");
+        form.evaluate(`document.querySelector("#create").click()`);
+        await until(() => form.evaluate(`document.querySelector("#created-status").textContent.includes("Beacon Course local")`) ? true : undefined,
+            "local project creation finished");
+        const generated = join(sandbox, "Beacon Course local");
+        const declarations = JSON.parse(await readFile(join(generated, "sarga.project.json"), "utf8"));
+        assert.equal(declarations.dialect, "kotlin");
+        assert.ok(declarations.targets.some((target: { id: string }) => target.id === ":levels:course:main"));
+        assert.match(await readFile(join(generated, "sarga.ide.yaml"), "utf8"), /projectType: game/u);
+        await access(join(generated, "levels", "course", "unreal"));
+        await assert.rejects(access(join(generated, ".gradle")), { code: "ENOENT" });
+        await connection.sendNotification("workspace/didChangeWatchedFiles", {
+            changes: [{ uri: uri(join(generated, "sarga.project.json")), type: 1 }],
+        });
+        await until(() => sidebar.evaluate(`document.querySelector("#projects").selectedOptions[0]?.value`)
+            === uri(generated) ? true : undefined, "new project is selected when the existing watcher discovers it");
+    } finally {
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(folder);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
+            event: { added: [], removed: [{ uri: uri(sandbox), name: "Scaffold fixture" }] },
+        });
+    }
+});
+
+test("reviews and creates a module under the selected project parent and reveals it from the workspace watcher", async () => {
+    const chosen = join(sandbox, "Beacon Java Game");
+    const parent = join(chosen, "worlds", "course");
+    await mkdir(parent, { recursive: true });
+    const declaration = JSON.stringify({
+        schemaVersion: 1, dialect: "java",
+        projects: [{ projectPath: ":", directory: "" }, { projectPath: ":worlds:course", directory: "worlds/course" }],
+        targets: [],
+    });
+    await writeFile(join(chosen, "sarga.project.json"), declaration);
+    await writeFile(join(chosen, "gradle.properties"), "sarga.dialect=java\n");
+    const settings = 'rootProject.name = "Beacon"\ninclude(":worlds:course")\n';
+    await writeFile(join(chosen, "settings.gradle.kts"), settings);
+    await writeFile(join(chosen, "sarga.ide.yaml"), "schemaVersion: 1\nprojectType: game\nlayout: game\nlayoutRevision: 1\n");
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    const folder = URI.file(sandbox);
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as Parameters<typeof plugin.activate>[0];
+    editor.resetEditor(folder);
+    useLanguageConnection(connection);
+    const registered = { uri: uri(sandbox), name: "Module fixture" };
+    try {
+        await plugin.activate(context);
+        const sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [registered], removed: [] } });
+        await open(kotlin);
+        await open(chosen);
+        await until(() => sidebar.evaluate(`Array.from(document.querySelector("#projects").options)
+            .some(option => option.value === ${JSON.stringify(uri(chosen))})`) ? true : undefined, "game project choice");
+        sidebar.evaluate(`(() => {
+            const picker = document.querySelector("#projects");
+            picker.value = ${JSON.stringify(uri(chosen))};
+            picker.dispatchEvent(new Event("change", { bubbles: true }));
+        })()`);
+        await until(() => sidebar.evaluate(`!document.querySelector("#new-module").disabled &&
+            document.querySelector("#projects").value === ${JSON.stringify(uri(chosen))}`) ? true : undefined, "game module action");
+        sidebar.evaluate(`document.querySelector("#new-module").click()`);
+        const form = await until(() => webviewTabs().find(panel => panel.label === "New Sarga Module"), "module form");
+        assert.equal(form.evaluate(`document.querySelector("#project-label").textContent`), "Beacon Java Game · Java");
+        assert.equal(form.evaluate(`document.querySelector("#module-dialect").textContent`), "Java · inherited from project");
+        assert.equal(form.evaluate(`Array.from(document.querySelector("#module-parent").options, option => option.value).join(",")`),
+            ":,:worlds:course");
+        assert.equal(form.evaluate(`Array.from(document.querySelector("#module-layout").options)
+            .some(option => option.value === "content-assembly")`), true);
+        form.evaluate(`(() => {
+            const input = document.querySelector("#module-name");
+            const picker = document.querySelector("#module-parent");
+            input.value = "gameplay";
+            input.dispatchEvent(new Event("input"));
+            picker.value = ":worlds:course";
+            picker.dispatchEvent(new Event("change"));
+        })()`);
+        assert.equal(form.evaluate(`document.querySelector("#module-destination").value`), "worlds/course/gameplay");
+        form.evaluate(`document.querySelector("#review-files").click()`);
+        await until(() => form.evaluate(`!document.querySelector("#module-review").hidden`) ? true : undefined, "module file review");
+        assert.equal(form.evaluate(`document.querySelector("#review-gradle-path").textContent`), ":worlds:course:gameplay");
+        assert.ok(String(form.evaluate(`document.querySelector("#module-changes").textContent`)).includes("worlds/course/gameplay/build.gradle.kts"));
+        assert.match(String(form.evaluate(`Array.from(document.querySelectorAll("#module-changes tr"))
+            .find(row => row.textContent.includes("sarga.project.json")).title`)), /Before sha256 [a-f0-9]{64}\s+After sha256 [a-f0-9]{64}/u);
+        form.evaluate(`document.querySelector("#review-back").click()`);
+        await mkdir(join(parent, "occupied"));
+        form.evaluate(`(() => {
+            const input = document.querySelector("#module-name");
+            input.value = "occupied";
+            input.dispatchEvent(new Event("input"));
+            document.querySelector("#review-files").click();
+        })()`);
+        await until(() => form.evaluate(`document.querySelector("#module-error").textContent.includes("already exists")`)
+            ? true : undefined, "occupied module destination is reported on Details");
+        form.evaluate(`document.querySelector("#cancel").click()`);
+        await until(() => !webviewTabs().some(panel => panel.label === "New Sarga Module") ? true : undefined, "module form closes");
+        assert.equal(await readFile(join(chosen, "sarga.project.json"), "utf8"), declaration);
+        assert.equal(await readFile(join(chosen, "settings.gradle.kts"), "utf8"), settings);
+        await assert.rejects(access(join(parent, "gameplay")), { code: "ENOENT" });
+
+        sidebar.evaluate(`document.querySelector("#new-module").click()`);
+        const approved = await until(() => webviewTabs().find(panel => panel.label === "New Sarga Module"), "new module retry");
+        approved.evaluate(`(() => {
+            const input = document.querySelector("#module-name");
+            const picker = document.querySelector("#module-parent");
+            input.value = "gameplay";
+            input.dispatchEvent(new Event("input"));
+            picker.value = ":worlds:course";
+            picker.dispatchEvent(new Event("change"));
+            document.querySelector("#review-files").click();
+        })()`);
+        await until(() => approved.evaluate(`!document.querySelector("#create-module").disabled`) ? true : undefined, "module approval");
+        approved.evaluate(`document.querySelector("#create-module").click()`);
+        await until(() => !webviewTabs().some(panel => panel.label === "New Sarga Module") ? true : undefined, "module creation completes");
+        assert.match(await readFile(join(chosen, "settings.gradle.kts"), "utf8"), /include\(":worlds:course:gameplay"\)/u);
+        assert.equal(await readFile(join(parent, "gameplay", "build.gradle.kts"), "utf8"), "plugins { base }\n");
+        assert.equal(JSON.parse(await readFile(join(chosen, "sarga.project.json"), "utf8")).projects.at(-1).directory,
+            "worlds/course/gameplay");
+        await connection.sendNotification("workspace/didChangeWatchedFiles", {
+            changes: [{ uri: uri(join(chosen, "sarga.project.json")), type: 2 }],
+        });
+        await until(() => sidebar.evaluate(`(() => {
+            const item = document.querySelector('[aria-selected="true"]');
+            return item?.textContent.includes(":worlds:course:gameplay") &&
+                item.parentElement.parentElement.previousElementSibling?.textContent.includes(":worlds:course");
+        })()`) ? true : undefined, "watched module is selected under its declared parent");
+    } finally {
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(folder);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [], removed: [registered] } });
+    }
+});
+
+test("navigates LotusRing pipeline, assembly and component relations with Band measurement variants", async () => {
+    const root = await project("Lotus Ring Hierarchy", "kotlin");
+    const bandSource = join(root, "ring/components/band/src/main/sarga/artwork/lotus/models/band/RingBand.sarga");
+    const bandCode = "package artwork.lotus.models.band\n\nclass RingBand\n";
+    await mkdir(dirname(bandSource), { recursive: true });
+    await writeFile(bandSource, bandCode);
+    await writeFile(join(root, "sarga.project.json"), JSON.stringify({
+        schemaVersion: 1, dialect: "kotlin",
+        projects: [{ projectPath: ":", directory: "" }, { projectPath: ":ring:components:band", directory: "ring/components/band" }],
+        targets: [{ id: ":ring:components:band:main", kind: "LIBRARY",
+            providerClass: "artwork.lotus.models.band.RingBand",
+            libraryCoordinate: { group: "artwork.lotus", module: "lotus-ring-components-band-kotlin", version: "1.0.0" },
+            sourceRoots: [{ id: "main", sargaRoot: "src/main/sarga", kotlinRoot: "src/main/kotlin" }] }],
+    }));
+    const measurementRoot = "ring/components/band/src/main/resources/measurement-sets";
+    const bandInput = (variant: string) => `${measurementRoot}/${variant}/shank-geometry/ring-band-measurements.json`;
+    for (const [variant, width] of [["ring-band", 18.2], ["alternate-band", 19.5]] as const) {
+        const input = join(root, bandInput(variant));
+        await mkdir(dirname(input), { recursive: true });
+        await writeFile(input, JSON.stringify({
+            schema_version: 1, measurement_id: "production", component: { id: "lotus-ring-band", version: "1.0.0" },
+            values: { parameters: { band: { inner_opening: { width_mm: width }, outer_envelope: { width_mm: 21.5 } } } },
+        }));
+    }
+    const registrations = {
+        pipelines: [{ id: ":lotus-m1-ring", source: "lotus-m1-ring.yaml" }],
+        operations: [
+            { role: "assembly", class: "artwork.lotus.assembly.LotusRingAssembly",
+                declaration: { task: ":lotus-ring-assembly-direct", modelTarget: ":ring:assemblies:complete-ring:main" } },
+            { role: "component", class: "artwork.lotus.models.band.RingBand",
+                declaration: { task: ":band", modelTarget: ":ring:components:band:main" }, planInputs: [bandInput("ring-band")] },
+        ],
+    };
+    await writeFile(join(root, "sarga.run.json"), JSON.stringify(registrations));
+    await writeFile(join(root, "lotus-m1-ring.yaml"),
+        "pipeline: lotus-m1-ring\nsteps:\n  - id: band\n    component: band\n" +
+        "    outputs: {component: {path: build/results/band.blend}}\n" +
+        "  - id: assembly\n    assembly: lotus-ring-assembly-direct\n" +
+        "    inputs: {band: {step: band, output: component}}\n");
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    const folder = URI.file(root);
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as Parameters<typeof plugin.activate>[0];
+    const registered = { uri: uri(root), name: "Lotus Ring Hierarchy" };
+    editor.resetEditor(folder);
+    useLanguageConnection(connection);
+    try {
+        await plugin.activate(context);
+        const sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [registered], removed: [] } });
+        const snapshot = await open(root);
+        const graph = await requestWorkflow<import("../src/BuildHierarchyProtocol").BuildHierarchy>(connection,
+            "sarga/project/buildHierarchy", snapshot.workspace, ignoreDiagnostics);
+        const { BuildHierarchyKind } = require("../src/BuildHierarchyProtocol") as typeof import("../src/BuildHierarchyProtocol");
+        assert.equal(graph.items.find(item => item.selector === ":lotus-m1-ring")?.kind, BuildHierarchyKind.Pipeline);
+        if (installedSdk) {
+            assert.ok(snapshot.targets.some(target => target.ref.module === ":ring:components:band"),
+                JSON.stringify(snapshot.problems));
+            const authored = await requestWorkflow<import("../src/ActionContextProtocol").SourceSpan>(connection,
+                "sarga/project/buildItemSource", { workspace: snapshot.workspace, itemId: "operation::band" }, ignoreDiagnostics);
+            assert.equal(authored.uri, pathToFileURL(bandSource).href);
+            assert.ok(bandCode.slice(authored.range.start, authored.range.end).includes("RingBand"));
+        }
+        if (installedSdk) {
+            const owner = snapshot.targets.find(target => target.ref.module === ":ring:components:band");
+            const pipeline = graph.items.find(item => item.selector === ":lotus-m1-ring");
+            assert.ok(owner && pipeline);
+            const declaredInput = bandInput("ring-band");
+            const measured = await requestWorkflow<BuildMeasurementSet>(connection, "sarga/project/measurements",
+                { workspace: snapshot.workspace, itemSelector: ":band", input: declaredInput }, ignoreDiagnostics);
+            const alternate = measured.variants.find(variant => variant.label === "alternate-band")?.binding;
+            assert.ok(alternate);
+            const runReview: BuildItemReviewQuery = {
+                target: owner.ref, itemId: "operation::band", measurements: [alternate],
+                runScope: { pipelineId: pipeline.id, stageId: "band" },
+            };
+            const review = await requestWorkflow<BuildItemReview>(connection, "sarga/run/reviewItem", runReview, ignoreDiagnostics);
+            assert.equal(review.placement?.stage.id, "band");
+            assert.equal(review.placement?.pipeline.selector, ":lotus-m1-ring");
+            assert.match(review.placement?.source.contentDigest ?? "", /^[a-f0-9]{64}$/u);
+            assert.deepEqual(review.measurements, [alternate]);
+            assert.equal(review.publicRun, false);
+            assert.equal(review.refreshScope, undefined);
+            const component = await requestWorkflow<BuildItemReview>(connection, "sarga/run/reviewItem", {
+                target: owner.ref, itemId: "operation::band", measurements: [], runScope: {},
+            }, ignoreDiagnostics);
+            assert.equal(component.publicRun, true);
+            assert.equal(component.refreshScope, pathToFileURL(root + "/").href);
+            const warm = { workspace: snapshot.workspace, action: "run.authored", trusted: true,
+                selectionFingerprint: component.fingerprint, confirmation: "Approved Warm authored Band run." };
+            await assert.rejects(operation("sarga/run/authored", {
+                review: component, grant: warm, refreshScope: component.refreshScope,
+            }), /run\.unapproved/u);
+            const differentProject = pathToFileURL(dirname(root) + "/").href;
+            const forged = { ...warm, selectionFingerprint: createHash("sha256")
+                .update([component.fingerprint, "cold", differentProject].join("\u0000")).digest("hex") };
+            await assert.rejects(operation("sarga/run/authored", {
+                review: component, grant: forged, refreshScope: differentProject,
+            }), /run\.refresh-scope/u);
+            assert.equal(review.diagnostics[0]?.code, "build.measurement-override-unavailable");
+            await assert.rejects(operation("sarga/pipelines/run", {
+                target: owner.ref,
+                pipeline: { target: owner.ref, uri: review.placement!.source.uri, format: "yaml",
+                    identity: review.placement!.source.contentDigest },
+                inputs: [], itemReview: review, stageId: "assembly",
+            }), /run\.item-selection/u);
+            await assert.rejects(requestWorkflow(connection, "sarga/run/reviewItem", {
+                ...runReview, runScope: { pipelineId: pipeline.id, stageId: "assembly" },
+            }, ignoreDiagnostics), /no longer uses this producer/u);
+            await assert.rejects(operation("sarga/build/start", {
+                target: owner.ref, action: "compile", variant: owner.ref.target, role: "client", platform: "jvm", architecture: "any",
+                itemReview: review,
+                grant: { workspace: snapshot.workspace, action: "compile", trusted: true, selectionFingerprint: review.fingerprint,
+                    confirmation: "The Run review cannot authorize compilation." },
+            }), /build\.item-stale/u);
+        }
+        const row = (label: string) => `Array.from(document.querySelectorAll(".tree-row"))
+            .find(item => item.querySelector(".summary")?.textContent === ${JSON.stringify(label)})`;
+        const expand = async (label: string) => {
+            await until(() => sidebar.evaluate(`!!(${row(label)})`) ? true : undefined, label);
+            sidebar.evaluate(`(${row(label)}).querySelector(".disclosure").click()`);
+        };
+        await expand("Pipelines");
+        await expand("lotus-m1-ring");
+        await expand("assembly");
+        await until(() => sidebar.evaluate(`!!(${row("band")})`) ? true : undefined, "Band component");
+        const menu = sidebar.evaluate(`JSON.parse((${row("band")}).dataset.vscodeContext)`) as Record<string, unknown>;
+        assert.equal(menu["sargaItem.open"], true);
+        assert.equal(menu["sargaItem.source"], true);
+        assert.equal("sargaActionable" in menu, false);
+        assert.equal(menu["sargaItem.tests"], undefined);
+        await editor.commands.executeCommand("sarga.projectItem.open", menu);
+        const detail = await until(() => webviewTabs().find(panel => panel.label === "band"), "Band details");
+        assert.equal(detail.evaluate(`document.querySelector("h1").textContent`), "band");
+        assert.equal(detail.evaluate(`Array.from(document.querySelectorAll("button")).some(button =>
+            button.textContent === "lotus-ring-assembly-direct")`), true);
+        detail.evaluate(`Array.from(document.querySelectorAll("button"))
+            .find(button => button.textContent === "lotus-ring-assembly-direct").click()`);
+        await until(() => detail.evaluate(`document.querySelector("h1").textContent === "lotus-ring-assembly-direct"`)
+            ? true : undefined, "assembly consumer details");
+        assert.equal(detail.evaluate(`Array.from(document.querySelectorAll("button")).some(button => button.textContent === "band")`), true);
+        detail.evaluate(`Array.from(document.querySelectorAll("button")).find(button => button.textContent === "band").click()`);
+        detail.evaluate(`document.querySelector("button[data-measurement]").click()`);
+        const measured = await until(() => webviewTabs().find(panel => panel.label === "Shank geometry"), "shank measurements");
+        assert.equal(measured.evaluate(`document.querySelector("#heading").textContent`), "Inner opening");
+        assert.match(String(measured.evaluate(`document.querySelector("#values").textContent`)), /18\.2 mm/u);
+        assert.equal(measured.evaluate(`document.querySelector("#position").textContent`), "1 of 2");
+        measured.evaluate(`document.querySelector("#next").click()`);
+        assert.equal(measured.evaluate(`document.querySelector("#heading").textContent`), "Outer envelope");
+        measured.evaluate(`(() => {
+            const variants = document.querySelector("#variant");
+            variants.selectedIndex = 1;
+            variants.dispatchEvent(new Event("change"));
+        })()`);
+        assert.match(String(measured.evaluate(`document.querySelector("#values").textContent`)), /19\.5 mm/u);
+        await expand("band");
+        await until(() => sidebar.evaluate(`!!(${row("shank-geometry")})`) ? true : undefined, "Band measurement scope");
+        sidebar.evaluate(`(${row("shank-geometry")}).click()`);
+        const reopened = await until(() => webviewTabs().find(panel => panel !== measured && panel.label === "Shank geometry"), "reopened measurement");
+        assert.equal(reopened.evaluate(`document.querySelector("#variant").selectedOptions[0].textContent`), "alternate-band");
+        const measurementRow = row("shank-geometry");
+        const sourceMenu = sidebar.evaluate(`JSON.parse((${measurementRow}).dataset.vscodeContext)`);
+        await editor.commands.executeCommand("sarga.projectItem.source", sourceMenu);
+        const exactInput = pathToFileURL(join(root, bandInput("alternate-band"))).href;
+        assert.equal(editor.explorerSelections.at(-1)?.toString(), exactInput);
+        assert.equal(editor.window.activeTextEditor?.document.uri.toString(), exactInput);
+        assert.equal(sidebar.evaluate(`(${measurementRow}).getAttribute("aria-selected")`), "true");
+        if (installedSdk) {
+            assert.equal(menu["sargaItem.build"], true);
+            await editor.commands.executeCommand("sarga.projectItem.build", menu);
+            const view = await until(() => webviewTabs().find(panel => panel.label === "Sarga Run"), "selected measurement review");
+            assert.match(String(view.evaluate('document.querySelector("article").textContent')),
+                /alternate-band.*ring-band-measurements\.json/u);
+            assert.equal(view.evaluate('document.querySelector("select").value'), "warm");
+            assert.equal(view.evaluate('document.querySelector("button[data-action=build]").disabled'), true);
+            view.evaluate(`(() => {
+                const cache = document.querySelector("#cache");
+                cache.value = "cold";
+                cache.dispatchEvent(new Event("change", { bubbles: true }));
+            })()`);
+            assert.equal(view.evaluate('document.querySelector("#cache").value'), "cold");
+            assert.match(String(view.evaluate('document.body.textContent')), /Refresh project.*Lotus%20Ring%20Hierarchy/u);
+            await editor.commands.executeCommand("sarga.projectItem.run", menu);
+            const run = await until(() => webviewTabs().find(panel => panel.label === "Sarga Run" &&
+                panel.evaluate('document.querySelector("h1")?.textContent === "Run"')), "scoped Run review");
+            assert.match(String(run.evaluate('document.body.textContent')), /lotus-m1-ring › band/u);
+            assert.match(String(run.evaluate('document.body.textContent')), /alternate-band/u);
+            assert.equal(run.evaluate('document.querySelector("select[data-cache]").value'), "warm");
+            assert.equal(run.evaluate('document.querySelector("select[data-cache]").disabled'), true);
+            assert.equal(run.evaluate('document.querySelector("button[data-action=run]").disabled'), true);
+            run.evaluate(`(() => {
+                const variants = document.querySelector("select[data-input]");
+                variants.selectedIndex = 0;
+                variants.dispatchEvent(new Event("change", { bubbles: true }));
+            })()`);
+            await until(() => run.evaluate('!document.querySelector("button[data-action=run]").disabled') ? true : undefined,
+                "the declared measurement becomes runnable again");
+        }
+    } finally {
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(folder);
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", { event: { added: [], removed: [registered] } });
+    }
+});
+
+const lotusBuildFixture = process.env.SARGA_IDE_LOTUS_BUILD_FIXTURE;
+
+test("builds reviewed LotusRing plans with Warm and approved Cold and rejects stale or out-of-scope requests", {
+    skip: !installedSdk || !lotusBuildFixture, timeout: 240_000,
+}, async () => {
+    const root = join(sandbox, "Lotus Ring Build");
+    await cp(lotusBuildFixture!, root, { recursive: true, filter: source => !/(^|[\\/])(?:build|\.git|\.gradle|\.sarga)$/u.test(source) });
+    const snapshot = await open(root);
+    const graph = await requestWorkflow<BuildHierarchy>(connection, "sarga/project/buildHierarchy",
+        snapshot.workspace, ignoreDiagnostics);
+    const band = await reviewedRequest(":band");
+    assert.equal(band.itemReview.measurements.length, 1);
+    const measurement = fileURLToPath(band.itemReview.measurements[0].variant);
+    const contents = await readFile(measurement);
+    await writeFile(measurement, Buffer.concat([contents, Buffer.from("\n")]));
+    try {
+        await assert.rejects(operation("sarga/build/start", band), /build\.item-stale/u);
+    } finally {
+        await writeFile(measurement, contents);
+    }
+    await assertPlan(band);
+    await assertPlan(await reviewedRequest(":lotus-m1-studio-assets"));
+
+    const scope = band.itemReview.refreshScope;
+    assert.equal(scope, uri(root));
+    assert.ok(scope);
+    await assert.rejects(operation("sarga/build/start", { ...band, refreshScope: scope }), /build\.unapproved/u);
+    const cold = (refreshScope: string) => ({
+        ...band, refreshScope,
+        grant: { ...band.grant, selectionFingerprint: createHash("sha256")
+            .update([band.itemReview.fingerprint, "cold", refreshScope].join("\u0000")).digest("hex") },
+    });
+    await assert.rejects(operation("sarga/build/start", cold(uri(dirname(root)))), /build\.cache-scope/u);
+    await assertPlan(cold(scope));
+
+    async function reviewedRequest(selector: string): Promise<BuildRequest & { itemReview: BuildItemReview }> {
+        const item = graph.items.find(candidate => candidate.selector === selector);
+        assert.ok(item, selector);
+        const model = snapshot.targets.find(({ ref }) => {
+            const id = `${ref.module.replace(/:$/u, "")}:${ref.target}`;
+            return item.targetId === id || item.libraryTargets?.includes(id);
+        });
+        assert.ok(model, JSON.stringify(snapshot.problems));
+        const target = model.ref;
+        const query: BuildItemReviewQuery = { target, itemId: item.id, measurements: [] };
+        const itemReview = await requestWorkflow<BuildItemReview>(connection, "sarga/build/reviewItem", query, ignoreDiagnostics);
+        assert.equal(itemReview.item.selector, selector);
+        assert.deepEqual(itemReview.diagnostics, []);
+        assert.match(itemReview.source.contentDigest ?? "", /^[a-f0-9]{64}$/u);
+        return {
+            target, itemReview, action: "compile", variant: target.target, role: "client", platform: "jvm", architecture: "any",
+            grant: { workspace: target.workspace, action: "compile", trusted: true, selectionFingerprint: itemReview.fingerprint,
+                confirmation: "Build this reviewed LotusRing plan" },
+        };
+    }
+
+    async function assertPlan(request: BuildRequest & { itemReview: BuildItemReview }) {
+        const problems = await requestWorkflow<readonly Diagnostic[]>(connection, "sarga/build/validate", request, ignoreDiagnostics);
+        assert.deepEqual(problems, []);
+        const output = await operation<BuildOutput>("sarga/build/start", request);
+        assert.equal(output.request.refreshScope, request.refreshScope);
+        const archive = output.primary;
+        assert.ok(archive);
+        assert.equal(archive.format, "sarga-plan-archive");
+        assert.deepEqual(archive.source, request.itemReview.source);
+        const path = fileURLToPath(archive.uri);
+        assert.equal(archive.identity, createHash("sha256").update(await readFile(path)).digest("hex"));
+        const { stdout } = await execute("unzip", ["-p", path, "META-INF/sarga/plans/index.json"]);
+        const index = JSON.parse(stdout) as { default: string; entries: readonly { target: string; path: string; sha256: string }[] };
+        assert.equal(index.default, request.itemReview.item.selector);
+        const entry = index.entries.find(item => item.target === index.default);
+        assert.ok(entry);
+        const member = await execute("unzip", ["-p", path, entry.path], { encoding: "buffer" });
+        assert.equal(createHash("sha256").update(member.stdout).digest("hex"), entry.sha256);
+    }
+});
+
 test("discovers an independent Presentation workspace and passes its pin diagnostic through the adapter client", async () => {
     const root = join(sandbox, "Standalone Presentation");
     const lockDirectory = join(root, "gradle");
@@ -116,7 +641,7 @@ test("uses the selected Java workspace for contextual actions with a cancellatio
             { workspace: selected.workspace, subject: { resource: uri(java) } }, ignoreDiagnostics, cancellation.token);
         assert.deepEqual(result.scope.workspace, selected.workspace);
         assert.equal(result.scope.resource, uri(java));
-        assert.ok(result.actions.some(action => action.id === "project.new"));
+        assert.ok(!result.actions.some(action => action.id === "project.new"));
         assert.ok(result.actions.some(action => action.id === "project.inspect"));
     } finally {
         cancellation.dispose();
@@ -199,12 +724,10 @@ test("forwards the exact Course Run and Debug choice and rejects a superseded so
     assert.ok(target, "The installed SDK must discover the published Course target.");
     const inventory = new ProjectTreeInventory({
         read: (method, input, cancellation) => requestWorkflow(connection, method, input, ignoreDiagnostics, cancellation),
-    }, () => [], resource => decodeURIComponent(new URL(resource).pathname));
-    const pipelines = await inventory.read("pipelines", target, undefined, CancellationToken.None);
-    const registered = pipelines.items.find(item => item.id === ":course-artefacts")?.actionSubject;
-    assert.ok(registered && "workflow" in registered && "pipeline" in registered.workflow);
-    assert.deepEqual(registered.workflow.pipeline.request.target, target);
-    assert.equal(registered.workflow.pipeline.request.registration?.id, ":course-artefacts");
+    });
+    const pipeline = await inventory.pipeline(target, ":course-artefacts");
+    assert.equal(pipeline?.id, ":course-artefacts");
+    assert.ok(pipeline?.ref);
     const file = join(course, "src/main/sarga/example/Course.sarga");
     const text = await readFile(file, "utf8");
     const authoredPoint = text.indexOf("val calls");
@@ -534,13 +1057,43 @@ test("applies reviewed imports and refactors through the adapter using the insta
     }
 });
 
+test("publishes saved inventory changes on the exact owning workspace", async () => {
+    const [studio, game] = await Promise.all([project("Lotus Ring Live", "kotlin"), project("Beacon Course Live", "java")]);
+    const [animation, course] = await Promise.all([open(studio), open(game)]);
+    const board = join(studio, "ring", "src/main/storyboards/lotus-ring/1.0.0/storyboard.yaml");
+    const pipeline = join(game, "delivery/package/pipeline/beacon-package.yaml");
+    await Promise.all([mkdir(dirname(board), { recursive: true }), mkdir(dirname(pipeline), { recursive: true })]);
+    await Promise.all([
+        writeFile(board, "title: Lotus Ring Production\n"),
+        writeFile(pipeline, "name: Beacon Package\n"),
+    ]);
+    const updates: WorkspaceInventoryChange[] = [];
+    const listener = connection.onNotification("sarga/inventoryChanged", (change: WorkspaceInventoryChange) => updates.push(change));
+    try {
+        await connection.sendNotification("workspace/didChangeWatchedFiles", { changes: [
+            { uri: URI.file(board).toString(), type: 1 },
+            { uri: URI.file(board).toString(), type: 2 },
+            { uri: URI.file(pipeline).toString(), type: 1 },
+        ] });
+        await until(() => updates.length === 2 ? true : undefined, "one inventory event per workspace");
+        assert.deepEqual(updates.find(change => change.workspace.root === animation.workspace.root),
+            { workspace: animation.workspace, sections: ["STORYBOARDS"], sequence: 1 });
+        assert.deepEqual(updates.find(change => change.workspace.root === course.workspace.root),
+            { workspace: course.workspace, sections: ["PIPELINES"], sequence: 1 });
+        await connection.sendNotification("workspace/didChangeWatchedFiles", {
+            changes: [{ uri: URI.file(pipeline).toString(), type: 3 }],
+        });
+        await until(() => updates.length === 3 ? true : undefined, "next inventory sequence");
+        assert.deepEqual(updates.at(-1), { workspace: course.workspace, sections: ["PIPELINES"], sequence: 2 });
+    } finally { listener.dispose(); }
+});
+
 test("binds the production extension to the live language server and clears detached workspaces", async () => {
     registerEditorHost();
     const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
     const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
     const plugin = require("../src/extension") as typeof import("../src/extension");
     type EditorContext = Parameters<typeof plugin.activate>[0];
-    type ProjectTree = import("../src/VsCodeProjectTree").VsCodeProjectTree;
     const [studio, tools] = await Promise.all([project("Adapter Studio", "kotlin"), project("Adapter Tools", "java")]);
     const studioUri = URI.file(studio);
     const toolsUri = URI.file(tools);
@@ -567,53 +1120,55 @@ test("binds the production extension to the live language server and clears deta
         asAbsolutePath: (path: string) => join(process.cwd(), path),
     } as unknown as EditorContext;
     useLanguageConnection(connection);
+    let sidebar: ReturnType<typeof editor.openSidebar>;
     try {
         await plugin.activate(context);
-        const tree = editor.registeredTree("sarga.projects") as ProjectTree | undefined;
-        assert.ok(tree);
-        assert.equal(editor.registeredCommand("sarga.importProject"), true);
-        assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), true);
-        assert.equal(editor.registeredCommand("sarga.debugGame"), true);
+        sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
+        sidebar.evaluate("true");
+        for (const removed of ["sarga.importProject", "sarga.refreshInventory", "sarga.chooseProject"]) {
+            assert.equal(editor.registeredCommand(removed), false);
+        }
+        assert.equal(editor.registeredCommand("sarga.pipelineSourceActions"), false);
+        assert.equal(editor.registeredCommand("sarga.debugGame"), false);
         await open(studio);
         await open(tools);
         await until(() => kotlinDoc.languageId === "sarga-kotlin" ? true : undefined, "Kotlin project recognition");
         const javaDoc = await editor.workspace.openTextDocument(javaFile);
         await until(() => javaDoc.languageId === "sarga-java" ? true : undefined, "Java project recognition");
-        let galleryChanged = false;
-        const galleryUpdates = tree.onDidChangeTreeData(() => { galleryChanged = true; });
-        try {
-            const galleryWorkspace = await requestWorkflow<PresentationWorkspaceSnapshot>(
-                connection, "sarga/project/openPresentation", { root: boardsUri.toString() }, ignoreDiagnostics,
-            );
-            assert.equal(galleryWorkspace.workspace.root, uri(boards));
-            await until(() => galleryChanged ? true : undefined, "standalone Presentation project notification");
-        } finally {
-            galleryUpdates.dispose();
-        }
-        const selectProject = editor.commands.executeCommand("sarga.chooseProject");
-        await chooseQuickPickItem("node-editor", "Select Sarga Project", "Editorial Boards");
-        await selectProject;
-        const projects = await tree.getChildren();
-        assert.deepEqual(projects.map(item => item.label), ["Select Project", "Editorial Boards"]);
-        const galleryProject = projects[1];
-        const gallery = (await tree.getChildren(galleryProject)).find(item => item.label === "View Storyboards");
-        assert.ok(gallery?.command);
-        await editor.commands.executeCommand(gallery.command.command, ...gallery.command.arguments ?? []);
+        const galleryWorkspace = await requestWorkflow<PresentationWorkspaceSnapshot>(
+            connection, "sarga/project/openPresentation", { root: boardsUri.toString() }, ignoreDiagnostics,
+        );
+        assert.equal(galleryWorkspace.workspace.root, uri(boards));
+        await until(() => sidebar?.evaluate(`Array.from(document.querySelectorAll("#projects option"),
+            option => option.textContent).includes("Editorial Boards")`) ? true : undefined, "project dropdown includes Presentation");
+        sidebar.evaluate(`(() => {
+            const select = document.querySelector("#projects");
+            select.value = Array.from(select.options).find(option => option.textContent === "Editorial Boards").value;
+            select.dispatchEvent(new Event("change"));
+        })()`);
+        await until(() => sidebar?.evaluate(`Array.from(document.querySelectorAll(".summary"))
+            .some(row => row.textContent === "View Storyboards")`) ? true : undefined, "storyboard action in selected project");
+        sidebar.evaluate(`Array.from(document.querySelectorAll(".summary"))
+            .find(row => row.textContent === "View Storyboards").click()`);
         await assertWorkbenchNotification("node-editor", "PRESENTATION_PIN_NOT_INSTALLED");
         editor.setFolders([toolsUri]);
         await until(() => kotlinDoc.languageId === "sarga" ? true : undefined, "dialect cleared for detached workspace");
         assert.equal(javaDoc.languageId, "sarga-java");
-        assert.deepEqual((await tree.getChildren()).map(item => item.label), ["Select Project", "Adapter Tools"]);
+        await until(() => sidebar?.evaluate(`document.querySelector("#projects").options.length === 1 &&
+            document.querySelector("#projects").selectedOptions[0].textContent === "Adapter Tools"`) ? true : undefined,
+        "remaining workspace selected");
         assert.equal(await readFile(kotlinFile.fsPath, "utf8"), "val light = 3\n");
     } finally {
+        sidebar?.dispose();
         await plugin.deactivate();
         useLanguageConnection(undefined);
         editor.resetEditor(studioUri);
     }
-    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+    assert.equal(editor.openSidebar("sarga.projects"), undefined);
     assert.equal(editor.registeredCommand("sarga.debugGame"), false);
     await assert.rejects(plugin.activate(context), /needs a live language-server connection/u);
-    assert.equal(editor.registeredTree("sarga.projects"), undefined);
+    assert.equal(editor.openSidebar("sarga.projects"), undefined);
     await plugin.deactivate();
 });
 
@@ -729,60 +1284,6 @@ test("reports the actual Gradle preparation failure and retries the same publish
     assert.deepEqual(prepared.diagnostics, []);
     assert.deepEqual((await open(java)).workspace, unrelated.workspace);
     await assert.rejects(access(join(root, "build/sarga/targets/main/compiled/code.jar")), { code: "ENOENT" });
-});
-
-test("reviews SDK starter digests, cancels cleanly and discovers an empty nested module", {
-    skip: !installedSdk && "Set SARGA_SDK_EXECUTABLE to the installed SDK launcher.",
-    timeout: 120_000,
-}, async () => {
-    const base = await open(sandbox);
-    const plan = async (parent: string, snapshot: ProjectSnapshot, kind: ScaffoldRequest["kind"], name: string,
-        dialect: ScaffoldRequest["dialect"], starterId: string, parentModule?: string) => {
-        const query: ScaffoldStarterQuery = { workspace: snapshot.workspace, parent: uri(parent), kind, sdk: "sarga", dialect };
-        const available = await requestWorkflow<readonly ScaffoldStarter[]>(connection, "sarga/project/starters", query, ignoreDiagnostics);
-        const selectedStarter = available.find(item => item.id === starterId &&
-            (!parentModule || item.parentModuleIds.includes(parentModule)));
-        assert.ok(selectedStarter, `Missing ${starterId} in ${kind} starter catalogue`);
-        assert.equal(selectedStarter.wrapperMode, kind === "project" ? "verified" : "preserve");
-        const request: ScaffoldRequest = { ...query, name, selectedStarter, modules: [], capabilities: [], targets: [],
-            wrapper: kind === "project", parentModule };
-        const result = await requestWorkflow<ScaffoldPlan>(connection, "sarga/project/preview", request, ignoreDiagnostics);
-        assert.deepEqual(result.diagnostics, []);
-        assert.ok(result.review?.files.some(item => item.path.endsWith("/sarga.project.json")));
-        assert.equal(fileURLToPath(result.destination).replace(/\/$/u, ""), join(parent, name));
-        return result;
-    };
-    const apply = async (selection: ScaffoldPlan) => {
-        const grant: ActionGrant = { workspace: selection.workspace, action: "project.create", trusted: true,
-            selectionFingerprint: selection.fingerprint, confirmation: randomUUID() };
-        const created = await requestWorkflow<string>(connection, "sarga/project/create", { selection, grant }, ignoreDiagnostics);
-        const folder = fileURLToPath(created).replace(/\/$/u, "");
-        assert.equal(fileURLToPath(selection.destination).replace(/\/$/u, ""), folder);
-        assert.ok(selection.review?.files.length);
-        for (const { path, after } of selection.review.files) {
-            assert.equal(createHash("sha256").update(await readFile(new URL(path))).digest("hex"), after.digest, path);
-        }
-        return folder;
-    };
-    const declined = await plan(sandbox, base, "project", "unapplied-review", "JAVA", "empty");
-    await assert.rejects(access(new URL(declined.destination)), { code: "ENOENT" });
-    const studio = await apply(await plan(sandbox, base, "project", "review-studio", "KOTLIN", "model-test"));
-    const emptyJava = await apply(await plan(sandbox, base, "project", "review-java", "JAVA", "empty"));
-    const initial = await open(studio);
-    assert.equal(initial.dialect, "KOTLIN");
-    assert.deepEqual(initial.targets.map(item => item.ref.target).sort(), ["main", "smoke"]);
-    const assets = await apply(await plan(studio, initial, "module", "review-assets", "KOTLIN", "empty"));
-    const refreshed = await open(studio);
-    assert.ok(refreshed.declaredModules?.[":review-assets"]);
-    await apply(await plan(assets, refreshed, "submodule", "review-references", "KOTLIN", "empty", ":review-assets"));
-    const nested = await open(studio);
-    assert.deepEqual(Object.keys(nested.declaredModules ?? {}).sort(), [":", ":review-assets", ":review-assets:review-references"]);
-    assert.ok(nested.targets.every(item => item.ref.module === ":"));
-    const javaSnapshot = await open(emptyJava);
-    assert.equal(javaSnapshot.dialect, "JAVA");
-    assert.deepEqual(javaSnapshot.targets, []);
-    await assert.rejects(access(join(studio, ".gradle")), { code: "ENOENT" });
-    await assert.rejects(access(join(emptyJava, ".gradle")), { code: "ENOENT" });
 });
 
 function operation<T>(method: string, input: unknown): Promise<T> {

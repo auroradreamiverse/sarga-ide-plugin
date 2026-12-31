@@ -1,0 +1,11 @@
+package {{package}};
+
+import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeContext;
+import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeModel;
+import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeModelProvider;
+
+public final class StarterModel implements CreativeModelProvider {
+    @Override public CreativeModel buildModel(CreativeContext context) {
+        return context.model("{{moduleName}}", model -> kotlin.Unit.INSTANCE);
+    }
+}

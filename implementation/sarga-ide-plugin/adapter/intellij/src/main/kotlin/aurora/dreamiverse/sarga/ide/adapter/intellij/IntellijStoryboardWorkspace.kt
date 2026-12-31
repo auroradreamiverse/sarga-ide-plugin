@@ -12,6 +12,7 @@ import javax.swing.JComponent
 import javax.swing.JLayeredPane
 import javax.swing.JPanel
 import javax.swing.JSplitPane
+import javax.swing.plaf.basic.BasicSplitPaneUI
 
 /** Keeps the storyboard editor stable while selections and their playback leases change. */
 internal class IntellijStoryboardWorkspace : Disposable {
@@ -66,6 +67,7 @@ internal class IntellijStoryboardWorkspace : Disposable {
             if (on) StoryboardIcon.EXIT_FULL_SCREEN else StoryboardIcon.FULL_SCREEN,
             if (on) "Exit Full Screen" else "Full Screen",
         )
+        splitButton.isVisible = !on
         markFocus()
         player.revalidate()
         player.repaint()
@@ -134,7 +136,7 @@ internal class IntellijStoryboardWorkspace : Disposable {
         val primary = panes[first].view
         val secondary = panes[1 - first].view
         if (split) {
-            val comparison = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, primary, secondary)
+            val comparison = comparisonView(primary, secondary)
             comparison.resizeWeight = 0.5
             panesContainer.add(comparison, BorderLayout.CENTER)
             comparison.setDividerLocation(0.5)
@@ -145,6 +147,24 @@ internal class IntellijStoryboardWorkspace : Disposable {
         panesContainer.revalidate()
         panesContainer.repaint()
     }
+
+    private fun comparisonView(
+        primary: JPanel,
+        secondary: JPanel,
+    ): JSplitPane =
+        object : JSplitPane(HORIZONTAL_SPLIT, primary, secondary) {
+            override fun doLayout() {
+                val full = isStoryboardFullScreen()
+                (ui as? BasicSplitPaneUI)?.divider?.isVisible = !full
+                primary.isVisible = !full || focused == first
+                secondary.isVisible = !full || focused != first
+                if (full) {
+                    panes[focused].view.setBounds(0, 0, width, height)
+                } else {
+                    super.doLayout()
+                }
+            }
+        }
 
     private fun markFocus() {
         panes.forEachIndexed { index, pane ->

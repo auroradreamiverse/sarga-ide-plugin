@@ -133,16 +133,16 @@ internal class IntellijPreparedHandoffReplyTest : IntellijNativeReplyTestCase() 
             )
         for (context in variations) {
             respond(context = context)
-            assertEquals("Open Sarga Actions again to review this target after Gradle preparation.", failure())
+            assertEquals("Review this target again after Gradle preparation.", failure())
         }
         respond(reviewRequired = false)
-        assertEquals("Open Sarga Actions again to review this target after Gradle preparation.", failure())
+        assertEquals("Review this target again after Gradle preparation.", failure())
     }
 
     fun testRefreshRejectsWhenTheSourceChangesBeforeTheProviderReplyArrives() {
         var isCurrent = true
         respond(duringReply = { isCurrent = false })
-        assertEquals("Open Sarga Actions again to review this target after Gradle preparation.", failure { isCurrent })
+        assertEquals("Review this target again after Gradle preparation.", failure { isCurrent })
     }
 
     fun testRefreshedActionDiagnosticTakesPrecedenceOverItsChoices() {

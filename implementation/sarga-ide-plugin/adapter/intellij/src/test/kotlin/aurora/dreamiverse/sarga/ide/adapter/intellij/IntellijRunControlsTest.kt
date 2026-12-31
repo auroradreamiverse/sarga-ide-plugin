@@ -658,19 +658,6 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
         assertTrue(notices.all { it == target })
     }
 
-    fun testRunInventoryShowsTheExactNativeEntryAndFallsBackToTheReportedRole() {
-        val console = snapshotConsole()
-        val withEntry = reviewedRun().copy(entryId = ":course-play", role = "client")
-        val server = reviewedRun().copy(role = "dedicated-server", processId = "611")
-        record(console, runtimeSnapshot(listOf(withEntry, server)))
-        val inventory = IntellijProjectInventory(requests, snapshotControls)
-        val rows = interact { inventory.entries(IntellijInventorySection.RUNS, target) }
-        assertEquals(listOf(":course-play", "dedicated-server"), rows.map { it.title })
-        assertEquals(listOf(withEntry, server), rows.map { (it.selection as IntellijInventorySelection.Run).run })
-        assertTrue(rows[0].detail.orEmpty().contains("process 542"))
-        assertTrue(rows[1].detail.orEmpty().contains("process 611"))
-    }
-
     fun testGlobalAttachWithoutASelectedRunReportsNoEligibleRuntime() {
         val prompts = review(Messages.NO) { interact { controls.attach() } }
         assertEquals(listOf("Sarga returned no eligible selections."), prompts)
@@ -684,13 +671,6 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
     fun testGlobalRerunWithoutASelectedRunDoesNotAskForApproval() {
         val prompts = review(Messages.NO) { interact { controls.rerun() } }
         assertEquals(listOf("Sarga returned no eligible selections."), prompts)
-    }
-
-    fun testGlobalRuntimeCaptureRequiresSelectingAReportedRun() {
-        val consoles = captureConsoles()
-        val prompts = review(Messages.NO) { interact { controls.inspect(null, capture = true) } }
-        assertEquals(listOf("Sarga returned no eligible selections."), prompts)
-        assertEmpty(consoles)
     }
 
     fun testGlobalAttachOffersTheSelectedRolesAndStopsWithoutApprovalWhenDismissed() {
@@ -737,19 +717,6 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
         val prompts = review(Messages.NO) { interact { snapshotControls.stop() } }
         assertEmpty(prompts)
         assertEquals(setOf(first, second), snapshotControls.activeRuns(target).toSet())
-    }
-
-    fun testGlobalInspectionDoesNotOpenViewsForAnUnselectedActiveRole() {
-        val run = reviewedRun()
-        val console = snapshotConsole()
-        record(console, runtimeSnapshot(listOf(run)))
-        val consoles = captureConsoles()
-        select("Sarga Runtime Role", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            labels.single { it.startsWith("editor ·") }
-        }
-        val prompts = review(Messages.NO) { interact { snapshotControls.inspect(null, capture = false) } }
-        assertEmpty(prompts)
-        assertEmpty(consoles)
     }
 
     fun testResultsRequiresAnExactRoleAndItsSdkEvidence() {

@@ -135,7 +135,7 @@ internal class IntellijRuntimeEvidenceReplyTest : IntellijNativeReplyTestCase() 
                 assertEquals(owner, query.target)
             }
             interact { controls.showResults(run, results, project.service<IntellijScopedResults>()) }
-            val shown = evidenceText(window, "Sarga Run Results · client")
+            val shown = evidenceText(window, "Sarga Run")
             assertTrue(shown.contains(run.id))
             assertTrue(shown.contains("Status · completed"))
             assertTrue(shown.contains(issue.description()))
@@ -173,7 +173,7 @@ internal class IntellijRuntimeEvidenceReplyTest : IntellijNativeReplyTestCase() 
                     liveLogs = emptyList(),
                 )
             interact { controls.showResults(run, stale, project.service<IntellijScopedResults>()) }
-            val shown = evidenceText(window, "Sarga Run Results · client")
+            val shown = evidenceText(window, "Sarga Run")
             assertTrue(shown.contains("Sarga did not report a separate native operation for this role."))
             assertTrue(shown.contains("Sarga returned no retained outputs or logs for this role."))
             assertFalse(shown.contains("launch-r8"))

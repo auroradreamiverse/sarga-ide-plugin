@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.ui.ColoredTextContainer
 import com.intellij.xdebugger.XDebuggerUtil
@@ -56,6 +57,16 @@ internal class SargaStackFrame(val threadId: Int, private val frame: StackFrame,
         val file = VirtualFileManager.getInstance().findFileByUrl(uri) ?: return null
         return XDebuggerUtil.getInstance().createPosition(file, (frame.line - 1).coerceAtLeast(0))
     }
+
+    val authoredSource: VirtualFile? get() =
+        sourcePosition?.file?.takeIf { frame.source?.origin == "Authored Sarga source" }
+
+    fun locationLabel(): String =
+        listOfNotNull(
+            frame.source?.origin,
+            frame.name,
+            frame.source?.path?.let { "$it:${frame.line}" },
+        ).joinToString(" · ")
 
     override fun computeChildren(node: XCompositeNode) {
         dap.scopes(ScopesArguments().apply { frameId = frame.id }).whenComplete { reply, failure ->

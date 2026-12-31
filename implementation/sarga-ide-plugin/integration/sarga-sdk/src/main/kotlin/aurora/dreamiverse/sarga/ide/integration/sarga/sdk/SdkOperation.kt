@@ -77,11 +77,12 @@ internal class SdkOperation<T>(
     fun execute(
         connection: SdkConnection,
         arguments: List<String>,
+        onErrorLine: ((String) -> Unit)? = null,
         onStart: (Process) -> Unit = {},
     ): SdkReply {
         check(!isCancelled) { "The Sarga SDK operation was cancelled." }
         val reply =
-            connection.execute(arguments) { child ->
+            connection.execute(arguments, onErrorLine = onErrorLine) { child ->
                 attach(child)
                 onStart(child)
             }
@@ -105,8 +106,20 @@ internal class SdkOperation<T>(
         outputs: List<ArtefactRef> = emptyList(),
         diagnostics: List<Diagnostic> = emptyList(),
         progress: Int? = null,
+        detail: String? = null,
     ) = lock.withLock {
-        if (!done) append(name, phase, snapshot, outputs, diagnostics, terminal = null, progress = progress)
+        if (!done) {
+            append(
+                name,
+                phase,
+                snapshot,
+                outputs,
+                diagnostics,
+                terminal = null,
+                progress = progress,
+                detail = detail,
+            )
+        }
     }
 
     fun finishNative(
@@ -152,9 +165,21 @@ internal class SdkOperation<T>(
         diagnostics: List<Diagnostic>,
         terminal: Result<T>?,
         progress: Int? = null,
+        detail: String? = null,
     ) {
         history +=
-            OperationEvent(id, history.size.toLong(), name, phase, progress, outputs, diagnostics, terminal, snapshot)
+            OperationEvent(
+                id,
+                history.size.toLong(),
+                name,
+                phase,
+                progress,
+                outputs,
+                diagnostics,
+                terminal,
+                snapshot,
+                detail = detail,
+            )
         changed.signalAll()
     }
 

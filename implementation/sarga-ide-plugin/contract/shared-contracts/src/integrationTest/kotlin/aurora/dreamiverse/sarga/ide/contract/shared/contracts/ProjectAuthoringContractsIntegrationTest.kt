@@ -15,68 +15,6 @@ class ProjectAuthoringContractsIntegrationTest {
     lateinit var root: Path
 
     @Test
-    fun keepsExistingGradleContentAndDialectInTheScaffoldPlan() {
-        val settings = Files.writeString(root.resolve("settings.gradle.kts"), "rootProject.name = \"Review\"\n")
-        val workspace = WorkspaceRef("review", root.toUri(), 1L)
-        val request =
-            ScaffoldRequest(
-                workspace = workspace,
-                parent = root.toUri(),
-                name = "preview",
-                kind = "animation",
-                sdk = "sarga",
-                dialect = SourceDialect.KOTLIN,
-                starter = "scene-review",
-                modules = listOf("preview"),
-                capabilities = setOf("authoring", "render"),
-                targets = listOf("desktop"),
-                wrapper = false,
-            )
-        val source = "val review = true\n"
-        val starter = StarterFile("src/main/sarga/Review.sarga", Bytes(source.toByteArray()), executable = false)
-        val destination = root.resolve(request.name)
-        val previousSettings = Files.readAllBytes(settings)
-        val updatedSettings = previousSettings.decodeToString() + "include(\":preview\")\n"
-        val settingsChange = FileChange(settings.toUri(), hash(previousSettings), Bytes(updatedSettings.toByteArray()))
-        val sourceChange =
-            FileChange(destination.resolve(starter.relativePath).toUri(), null, starter.content, starter.executable)
-        val plan =
-            ScaffoldPlan(
-                request.workspace,
-                destination.toUri(),
-                "preview-plan-1",
-                listOf(settingsChange, sourceChange),
-                emptyList(),
-            )
-        val grant = ActionGrant(workspace, "scaffold.create", true, plan.fingerprint, "create-preview")
-
-        assertEquals(plan.fingerprint, grant.selectionFingerprint)
-        assertEquals(hash(Files.readAllBytes(settings)), plan.changes.first().before)
-        assertEquals(
-            updatedSettings,
-            plan.changes
-                .first()
-                .after
-                .toByteArray()
-                .decodeToString(),
-        )
-        assertEquals(
-            source,
-            plan.changes
-                .last()
-                .after
-                .toByteArray()
-                .decodeToString(),
-        )
-        assertNull(plan.changes.last().before)
-        assertEquals(destination.resolve(starter.relativePath).toUri(), plan.changes.last().path)
-        assertEquals(SourceDialect.KOTLIN, request.dialect)
-        assertEquals("scene-review", request.starter)
-        assertTrue(!request.wrapper && plan.changes.none(FileChange::executable))
-        assertEquals("sha256", checkNotNull(plan.changes.first().before).algorithm)
-    }
-
-    @Test
     fun keepsTaskOutputsAndDependenciesWithTheImportedTarget() {
         val source = authoringSource("val preview = true\n")
         val target = source.target

@@ -84,7 +84,7 @@ export async function verifyAuthoringHost(
             "window.dialogStyle": "custom",
             "editor.wordBasedSuggestions": "off",
         })),
-        ...["AuthoringHostEntry.js", "AuthoringFixtures.js", "WorkbenchSelection.js", "verifySourceActions.js", "verifyCreativeWorkflow.js", "verifyBlenderRun.js",
+        ...["AuthoringHostEntry.js", "AuthoringFixtures.js", "WorkbenchSelection.js", "verifySourceActions.js", "verifyCreativeWorkflow.js", "verifySavedBandConfiguration.js",
             "verifyDeliveryRoundTrip.js"].map(file =>
             copyFile(join(__dirname, file), join(companion, file)),
         ),

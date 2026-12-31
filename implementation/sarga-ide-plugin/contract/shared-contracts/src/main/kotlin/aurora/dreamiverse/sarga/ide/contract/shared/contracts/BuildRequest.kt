@@ -9,6 +9,8 @@ import java.util.HexFormat
  * @property declaredAction The SDK catalogue selection approved for a native build.
  * @property inputReceipts The exact saved outputs selected for each SDK-declared input slot.
  * @property destinationId The SDK destination selected before reviewing a Run Game build.
+ * @property itemReview Current source and typed inputs when building an authored producer.
+ * @property refreshScope Exact scope of a reviewed Cold build. Absence means Warm.
  */
 data class BuildRequest(
     val target: TargetRef,
@@ -22,11 +24,14 @@ data class BuildRequest(
     val declaredAction: BuildAction? = null,
     val inputReceipts: Map<String, ArtefactRef>? = null,
     val destinationId: String? = null,
+    val itemReview: BuildItemReview? = null,
+    val refreshScope: Uri? = null,
 ) {
     /** The selection identity includes all saved receipt IDs and digests shown at approval. */
     val approvalFingerprint: String
         get() {
-            val action = declaredAction?.selectionFingerprint ?: target.graphFingerprint
+            val selection = itemReview?.fingerprint ?: declaredAction?.selectionFingerprint ?: target.graphFingerprint
+            val action = cacheApprovalFingerprint(selection, refreshScope)
             val inputs = inputReceipts.orEmpty()
             if (inputs.isEmpty()) return action
             val digest = MessageDigest.getInstance("SHA-256")
@@ -41,4 +46,19 @@ data class BuildRequest(
             }
             return HexFormat.of().formatHex(digest.digest())
         }
+}
+
+/** Binds a Cold execution approval to its exact public CLI cache scope. */
+fun cacheApprovalFingerprint(
+    selection: String,
+    refreshScope: Uri?,
+): String {
+    if (refreshScope == null) return selection
+    val bytes =
+        listOf(
+            selection,
+            "cold",
+            refreshScope.toASCIIString(),
+        ).joinToString("\u0000").toByteArray(Charsets.UTF_8)
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 }

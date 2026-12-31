@@ -149,8 +149,8 @@ class ProjectStoryboardLanguageServerIntegrationTest {
             assertEquals(":", root.scope.module)
             assertEquals(production, root.scope.preferredTarget)
             assertEquals(setOf(design, production), storyboardTargets(root))
-            assertTrue(root.actions.any { it.id == "project.new" })
-            assertTrue(root.actions.any { it.id == "project.add-module" })
+            assertFalse(root.actions.any { it.id == "project.new" })
+            assertFalse(root.actions.any { it.id == "project.add-module" })
 
             val declared = menu(lotus.resolve("sarga.project.json"))
             assertEquals(setOf(design, production), storyboardTargets(declared))
@@ -160,7 +160,7 @@ class ProjectStoryboardLanguageServerIntegrationTest {
             assertEquals(production.module, productionMenu.scope.module)
             assertEquals(production, productionMenu.scope.preferredTarget)
             assertEquals(setOf(production), storyboardTargets(productionMenu))
-            assertTrue(productionMenu.actions.any { it.id == "project.add-submodule" })
+            assertFalse(productionMenu.actions.any { it.id == "project.add-submodule" })
 
             val designMenu = menu(designFolder)
             assertEquals(design.module, designMenu.scope.module)

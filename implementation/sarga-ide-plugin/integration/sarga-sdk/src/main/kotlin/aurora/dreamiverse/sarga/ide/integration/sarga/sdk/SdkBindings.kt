@@ -47,7 +47,9 @@ class SdkBindings : AutoCloseable {
                 "The Sarga SDK did not report its command catalogue."
             }
             val modules = installedModules(executable, root)
-            val connection = SdkConnection(executable, workspace, version.removePrefix("Sarga "), commands, modules)
+            val refresh = help.lineSequence().any { it.startsWith("--refresh ") }
+            val connection =
+                SdkConnection(executable, workspace, version.removePrefix("Sarga "), commands, modules, refresh)
             sessions[selection] = connection
             Result.success(connection)
         } catch (failure: Exception) {
@@ -80,7 +82,7 @@ class SdkBindings : AutoCloseable {
             Files.isDirectory(home.resolve("build-support/maven"))
         }
 
-    internal fun executable(selection: String): Path {
+    private fun executable(selection: String): Path {
         val candidate = Path.of(selection)
         val primary = if (candidate.isAbsolute) {
             if (Files.isDirectory(candidate)) {

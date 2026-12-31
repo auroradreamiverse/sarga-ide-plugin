@@ -14,7 +14,6 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineGraph
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineQuery
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineReceiptLineage
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RenderResult
@@ -57,13 +56,12 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
             val id = checkNotNull(receipt.ref.receiptId)
             val results = project.service<IntellijScopedResults>()
             withResultsWindow { window ->
-                val root = IntellijInventoryNode(studio.workspace.id, studio)
-                val anchor = IntellijActionAnchor(null, root, studio.workspace)
-                interact { project.service<IntellijMenuContext>().invoke(anchor, "results.project") }
-                assertEquals("Sarga Project Results", window.contentManager.selectedContent?.displayName)
+                val rows = interact { results.projectReceipts(studio.workspace) }.items
+                assertTrue(rows.any { it.ref == receipt.ref })
+                val query = ArtefactQuery(target, null, null, null)
+                interact { results.scoped("Results for ${target.module} · ${target.target}", query) }
                 selectReceipt(window, id)
                 assertTrue(selectedText(window).contains(receipt.ref.identity))
-                interact { results.workspace(studio.workspace, target) }
                 assertEquals(
                     "Results for ${target.module} · ${target.target}",
                     window.contentManager.selectedContent?.displayName,
@@ -134,7 +132,8 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
             val graph = output.metadata["workflowGraphRevision"]
             val results = project.service<IntellijScopedResults>()
             withResultsWindow { window ->
-                interact { results.workspace(studio.workspace, receipt.ref.target) }
+                val query = ArtefactQuery(checkNotNull(receipt.ref.target), null, null, null)
+                interact { results.scoped("Saved Results", query) }
                 selectReceipt(window, id)
                 chooseResultAction(window, "View Producing Stage", "Results for $stage")
                 val stageResults = resultNodes(window).map { (it.userObject as IntellijResultRow).artefact }
@@ -260,7 +259,7 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
         withResultsWindow { window ->
             val anchor = IntellijActionAnchor(null, node, beacon.workspace)
             interact { project.service<IntellijMenuContext>().invoke(anchor, "run.results") }
-            assertEquals("Sarga Run Results · ${run.role}", window.contentManager.selectedContent?.displayName)
+            assertEquals("Sarga Run", window.contentManager.selectedContent?.displayName)
             assertTrue(selectedText(window).contains("SDK operation · ${run.nativeOperationId}"))
             assertTrue(resultNodes(window).isEmpty())
             assertTrue(selectedText(window).contains("no retained outputs or logs for this role"))
@@ -609,33 +608,9 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
         withResultsWindow { window ->
             val runtime = IntellijRuntimeInspection(requests, project.service())
             interact { runtime.showResults(role, evidence, scoped) }
-            assertEquals("Sarga Run Results · ${role.role}", window.contentManager.selectedContent?.displayName)
+            assertEquals("Sarga Run", window.contentManager.selectedContent?.displayName)
             verify(window)
         }
-    }
-
-    fun testGameResultsUsesTheExactCandidateTargetAndRetainsItsSavedImport() =
-        withSavedCourseImport { studio, receipt ->
-            val owner = checkNotNull(receipt.ref.target)
-            val action = resultCandidate(receipt.ref)
-            val scope = IntellijActionScope(null, null, null, null, null)
-            withResultsWindow { window ->
-                interact { scoped.contextual("game.results", scope, action) }
-                assertEquals(
-                    "Results for ${owner.module} · ${owner.target}",
-                    window.contentManager.selectedContent?.displayName,
-                )
-                val inventory = displayedRefs(window)
-                assertTrue(inventory.contains(receipt.ref))
-                assertTrue(inventory.all { it.target == owner })
-                assertEquals(studio.workspace, owner.workspace)
-            }
-        }
-
-    fun testResultsRequiresAnOpenProjectBeforeDiscoveringWorkspaceReceipts() {
-        val scope = IntellijActionScope(null, null, null, null, null)
-        val issue = interact { runCatching { scoped.contextual("results.project", scope, null) }.exceptionOrNull() }
-        assertEquals("Select the current Sarga project.", issue?.message)
     }
 
     fun testResultsInspectRequiresAnExactSelectedReceipt() {
@@ -721,10 +696,9 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
                 .single { it.ref.receiptId == id && it.isAvailable() }
                 .ref
         val scope = IntellijActionScope(snapshot.workspace, null, null, null, null)
-        withResultsWindow { window ->
+        withResultsWindow {
             interact { scoped.contextual("results.inspect", scope, resultCandidate(matrix)) }
-            assertEquals("Sarga Test Matrix", window.contentManager.selectedContent?.displayName)
-            val details = selectedText(window)
+            val details = currentTestRunText(project)
             assertTrue(details.contains("Matrix · $id · ${matrix.identity}"))
             assertTrue(details.contains("incorrect-distance"))
             assertTrue(details.contains("failed"))
@@ -734,7 +708,8 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
     fun testOpenResultButtonPreservesTheExactImportReceiptWhenProjectionIsDeclined() =
         withSavedCourseImport { studio, receipt ->
             withResultsWindow { window ->
-                interact { scoped.workspace(studio.workspace, checkNotNull(receipt.ref.target)) }
+                val query = ArtefactQuery(checkNotNull(receipt.ref.target), null, null, null)
+                interact { scoped.scoped("Saved Results", query) }
                 selectReceipt(window, checkNotNull(receipt.ref.receiptId))
                 val reached = CompletableDeferred<Unit>()
                 select("Inspect Saved SDK Receipt", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
@@ -751,7 +726,8 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
     fun testOpenedTargetResultsPreserveTheSelectedLeafWhenItsActionPickerIsDismissed() =
         withSavedCourseImport { studio, receipt ->
             withResultsWindow { window ->
-                interact { scoped.workspace(studio.workspace, checkNotNull(receipt.ref.target)) }
+                val query = ArtefactQuery(checkNotNull(receipt.ref.target), null, null, null)
+                interact { scoped.scoped("Saved Results", query) }
                 selectReceipt(window, checkNotNull(receipt.ref.receiptId))
                 val previous = window.contentManager.selectedContent
                 val reached = CompletableDeferred<Unit>()
@@ -913,48 +889,6 @@ internal class IntellijScopedResultsTest : IntellijSdkPlatformTestCase() {
                 interact { scoped.contextual("results.inspect", scope, resultCandidate(receipt.ref)) }
                 assertEquals("Preview capabilities", window.contentManager.selectedContent?.displayName)
                 assertEquals(wireJson.toJson(projected), selectedText(window))
-            }
-        }
-
-    fun testPipelineLineageCanOpenItsExactPreviouslyPublishedChildReceipt() =
-        withSavedCourseImport { _, receipt ->
-            val id = checkNotNull(receipt.ref.receiptId)
-            val lineage = PipelineReceiptLineage("blender-import", "content", receipt.ref, receipt.dependencyReceiptIds)
-            val full = interact { requests.query<ArtefactView>(receipt.ref, SargaWorkflowServer::artefact) }
-            withResultsWindow { window ->
-                select("Open Pipeline Stage Receipt") { labels ->
-                    assertEquals(1, labels.size)
-                    labels.single().also { label ->
-                        assertTrue(label.contains(id))
-                        assertTrue(label.contains(receipt.ref.identity))
-                    }
-                }
-                interact {
-                    IntellijArtefactProjection(
-                        requests,
-                        project.service(),
-                    ).openPipelineReceipt(listOf(lineage))
-                }
-                assertEquals("content", window.contentManager.selectedContent?.displayName)
-                assertEquals(IntellijEvidenceViews.describeReceipt(full), selectedText(window))
-            }
-        }
-
-    fun testDecliningThePipelineChildReceiptKeepsTheOriginalResultsSelected() =
-        withSavedCourseImport { _, receipt ->
-            val lineage = PipelineReceiptLineage("blender-import", "content", receipt.ref, receipt.dependencyReceiptIds)
-            withResultsWindow { window ->
-                interact { scoped.present("Retained Course assets", listOf(receipt)) }
-                val original = checkNotNull(window.contentManager.selectedContent)
-                select("Open Pipeline Stage Receipt", exit = DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
-                interact {
-                    IntellijArtefactProjection(
-                        requests,
-                        project.service(),
-                    ).openPipelineReceipt(listOf(lineage))
-                }
-                assertSame(original, window.contentManager.selectedContent)
-                assertEquals(listOf(receipt.ref), displayedRefs(window))
             }
         }
 

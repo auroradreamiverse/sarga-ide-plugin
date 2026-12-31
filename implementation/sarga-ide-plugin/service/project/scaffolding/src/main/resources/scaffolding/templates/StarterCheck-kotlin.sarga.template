@@ -1,0 +1,5 @@
+package {{package}}
+
+fun main() {
+    check(java.nio.file.Files.isDirectory(java.nio.file.Path.of("."))) { "The project folder is unavailable." }
+}

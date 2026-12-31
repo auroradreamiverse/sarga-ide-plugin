@@ -109,11 +109,26 @@ internal class ExecutionOperation<T>(
         reject("execution.missing-result", "The provider closed its event stream before returning a result.")
     }
 
-    private fun relay(source: OperationEvent<*>, snapshot: T? = null, terminal: Result<T>? = null) {
-        record(OperationEvent(
-            id, 0, source.stage, source.phase, source.progress, source.outputs,
-            source.diagnostics, terminal, snapshot, source.elapsed,
-        ))
+    private fun relay(
+        source: OperationEvent<*>,
+        snapshot: T? = null,
+        terminal: Result<T>? = null,
+    ) {
+        record(
+            OperationEvent(
+                id,
+                0,
+                source.stage,
+                source.phase,
+                source.progress,
+                source.outputs,
+                source.diagnostics,
+                terminal,
+                snapshot,
+                source.elapsed,
+                source.detail,
+            ),
+        )
     }
 
     private fun finish(result: Result.Failure, phase: OperationPhase = OperationPhase.FAILED) {

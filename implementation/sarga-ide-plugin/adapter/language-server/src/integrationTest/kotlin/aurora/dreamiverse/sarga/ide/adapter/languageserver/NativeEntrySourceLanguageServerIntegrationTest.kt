@@ -52,9 +52,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
             assertTrue(game.candidates.isNotEmpty())
             assertTrue(game.candidates.all { it.target == target })
             assertEquals(catalogue, game.candidates.mapNotNull { it.buildAction })
-            val packages = menu.actions.single { it.id == "game.package" }
-            assertTrue(packages.candidates.isEmpty())
-            assertEquals("actions.prerequisite", packages.diagnostic?.code)
+            assertTrue(menu.actions.none { it.id == "game.package" || it.id == "build.choose-action" })
             for (method in listOf("game.run", "game.debug")) {
                 val entry =
                     menu.actions
@@ -65,12 +63,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
                 assertNull(entry.entryId)
                 assertNotNull(entry.diagnostic)
             }
-            assertTrue(
-                menu.actions
-                    .single { it.id == "game.results" }
-                    .candidates
-                    .any { it.target == target },
-            )
+            assertTrue(menu.actions.none { it.id == "game.results" })
         }
     }
 
@@ -95,12 +88,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
             assertEquals(problem, candidate.diagnostic)
             assertNull(candidate.buildAction)
             assertEquals(problem, build.diagnostic)
-            assertTrue(
-                menu.actions
-                    .single { it.id == "game.package" }
-                    .candidates
-                    .isEmpty(),
-            )
+            assertTrue(menu.actions.none { it.id == "game.package" })
         }
     }
 
@@ -291,11 +279,8 @@ class NativeEntrySourceLanguageServerIntegrationTest {
                     .candidates
                     .map { it.buildAction }
             assertEquals(catalogue, offeredBuilds)
-            val packages = context.actions.single { it.id == "game.package" }.candidates
-            assertEquals(
-                catalogue.filter { it.stages.any(setOf("package", "sign")::contains) },
-                packages.map { it.buildAction },
-            )
+            assertTrue(offeredBuilds.any { it?.stages?.contains("package") == true })
+            assertTrue(context.actions.none { it.id in setOf("game.package", "build.choose-action", "build.target") })
             for (id in listOf("game.run", "game.debug")) {
                 val choices = context.actions.single { it.id == id }.candidates
                 val course =
@@ -342,7 +327,7 @@ class NativeEntrySourceLanguageServerIntegrationTest {
                 val selection = ActionContextSelection(ActionContextSubject(target = target), opened.workspace)
                 val actions = value(server.actionContext(selection)).actions.associateBy { it.id }
                 val packageChoice =
-                    actions.getValue("game.package").candidates.single { it.buildAction?.id == "unreal-package-course" }
+                    actions.getValue("game.build").candidates.single { it.buildAction?.id == "unreal-package-course" }
                 val destination = actions.getValue("game.destination").candidates.single()
                 assertEquals(target, packageChoice.target)
                 assertEquals(target, destination.target)

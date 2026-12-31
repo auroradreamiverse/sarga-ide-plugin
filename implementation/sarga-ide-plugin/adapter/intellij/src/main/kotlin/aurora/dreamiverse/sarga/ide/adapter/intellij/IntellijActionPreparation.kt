@@ -77,7 +77,7 @@ internal class IntellijActionPreparation(
             context != null && action != null && prepared.reviewRequired &&
                 context.scope.workspace == ready.workspace && context.scope.source == invocation.scope.source &&
                 stillCurrent(),
-        ) { "Open Sarga Actions again to review this target after Gradle preparation." }
+        ) { "Review this target again after Gradle preparation." }
         action.diagnostic?.let { error(it.description()) }
         val choices = action.candidates.filter { it.target == ready && !it.requiresGradlePreparation }
         check(choices.isNotEmpty()) { "The prepared Sarga target has no current choice for this action." }

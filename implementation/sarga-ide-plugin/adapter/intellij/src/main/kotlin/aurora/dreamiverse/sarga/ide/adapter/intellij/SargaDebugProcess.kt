@@ -3,11 +3,14 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.intellij.execution.ui.ConsoleViewContentType
+import com.intellij.ide.projectView.ProjectView
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -50,6 +53,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 internal class SargaDebugProcess(
     session: XDebugSession,
@@ -65,12 +69,14 @@ internal class SargaDebugProcess(
             wireJson.toJson(target),
         ).createProcess()
     },
+    private val reportDebugger: IntellijDebuggerObserver? = null,
 ) : XDebugProcess(session),
     IDebugProtocolClient {
     private val project = session.project
     private val executor = Executors.newVirtualThreadPerTaskExecutor()
     private val closed = AtomicBoolean()
     private val detached = AtomicBoolean()
+    private val stopRevision = AtomicLong()
     private val breakpointLock = Any()
     private val breakpoints = linkedMapOf<String, MutableSet<XLineBreakpoint<SargaBreakpointProperties>>>()
     private var breakpointUpdate: CompletableFuture<Void> = CompletableFuture.completedFuture(null)
@@ -89,6 +95,7 @@ internal class SargaDebugProcess(
     }
 
     override fun sessionInitialized() {
+        reportDebugger?.invoke(IntellijDebuggerUpdate(run, "Starting"))
         session.setPauseActionSupported(false)
         session.addSessionListener(
             object : XDebugSessionListener {
@@ -158,28 +165,54 @@ internal class SargaDebugProcess(
     override fun stopped(args: StoppedEventArguments) {
         val server = dap ?: return
         thread = args.threadId
-        server.threads().thenCompose { response ->
-            val stacks = response.threads.map { SargaExecutionStack(it.id, it.name, server) }
-            val active = stacks.firstOrNull { it.threadId == args.threadId } ?: stacks.firstOrNull()
-            if (active == null) return@thenCompose CompletableFuture.completedFuture(Unit)
-            active.loadTopFrame().thenApply {
-                onEdt {
-                    session.positionReached(object : XSuspendContext() {
-                        override fun getActiveExecutionStack(): XExecutionStack = active
-                        override fun getExecutionStacks(): Array<XExecutionStack> = stacks.toTypedArray()
-                    })
+        val stopped = stopRevision.incrementAndGet()
+        server
+            .threads()
+            .thenCompose { response ->
+                val stacks = response.threads.map { SargaExecutionStack(it.id, it.name, server) }
+                val active = stacks.firstOrNull { it.threadId == args.threadId } ?: stacks.firstOrNull()
+                if (active == null) return@thenCompose CompletableFuture.completedFuture(Unit)
+                active.loadTopFrame().thenApply {
+                    onEdt {
+                        if (closed.get() || stopRevision.get() != stopped) return@onEdt
+                        val frame = active.getTopFrame() as? SargaStackFrame
+                        val location = frame?.locationLabel() ?: args.reason
+                        frame?.authoredSource?.let { ProjectView.getInstance(project).select(null, it, false) }
+                        reportDebugger?.invoke(IntellijDebuggerUpdate(run, "Paused", location))
+                        session.positionReached(
+                            object : XSuspendContext() {
+                                override fun getActiveExecutionStack(): XExecutionStack = active
+
+                                override fun getExecutionStacks(): Array<XExecutionStack> = stacks.toTypedArray()
+                            },
+                        )
+                    }
                 }
-            }
-        }.whenComplete { _, problem -> if (problem != null) report(problem) }
+            }.whenComplete { _, problem -> if (problem != null) report(problem) }
     }
 
-    override fun continued(args: ContinuedEventArguments) = onEdt { session.sessionResumed() }
+    override fun continued(args: ContinuedEventArguments) {
+        stopRevision.incrementAndGet()
+        onEdt {
+            if (closed.get()) return@onEdt
+            reportDebugger?.invoke(IntellijDebuggerUpdate(run, "Running"))
+            session.sessionResumed()
+        }
+    }
 
     override fun terminated(args: TerminatedEventArguments) {
         onEdt { session.stop() }
     }
 
     override fun output(args: OutputEventArguments) {
+        val access = args.data as? Map<*, *>
+        if (access?.get("type") == "sarga.debug.access") {
+            val label =
+                listOfNotNull(access["mode"] as? String, (access["reason"] as? String)?.takeIf(String::isNotBlank))
+            reportDebugger?.invoke(IntellijDebuggerUpdate(run, access = label.joinToString(" · ")))
+            return
+        }
+        reportDebugger?.invoke(IntellijDebuggerUpdate(run, log = args.output))
         val error = args.category == "stderr"
         print(args.output, if (error) ConsoleViewContentType.ERROR_OUTPUT else ConsoleViewContentType.NORMAL_OUTPUT)
     }
@@ -206,6 +239,7 @@ internal class SargaDebugProcess(
 
     override fun stop() {
         if (!closed.compareAndSet(false, true)) return
+        reportDebugger?.invoke(IntellijDebuggerUpdate(run, "Disconnected", finished = true))
         val server = dap
         val process = child
         val stop =
@@ -257,17 +291,14 @@ internal class SargaDebugProcess(
 
     private fun queueBreakpoints(url: String) {
         val server = dap ?: return
-        if (!configured) return
         val active = if (session.areBreakpointsMuted()) emptyList() else breakpoints[url].orEmpty().toList()
-        val path =
-            VirtualFileManager
-                .getInstance()
-                .findFileByUrl(url)
-                ?.localPathOrNull()
-                ?.toUri()
-                ?.toString() ?: return
+        val file = VirtualFileManager.getInstance().findFileByUrl(url)?.takeIf { it.isInLocalFileSystem }
+        val path = file?.localPathOrNull()?.toUri()?.toString()
+        if (!configured || file == null || path == null) return
+        val documents = FileDocumentManager.getInstance()
         val args = SetBreakpointsArguments().apply {
             source = Source().apply { this.path = path }
+            sourceModified = documents.getCachedDocument(file)?.let(documents::isDocumentUnsaved) ?: false
             breakpoints = active.map { selected ->
                 SourceBreakpoint().apply {
                     line = selected.line + 1
@@ -322,24 +353,49 @@ internal class SargaDebugProcess(
             project: Project,
             target: TargetRef,
             selection: DebugRequest,
+            source: SourceSpan? = null,
+            report: IntellijDebuggerObserver? = null,
         ) {
             val run = selection.run
             val role = run.nativeBinding?.roleId ?: run.role
             val name = "Sarga ${target.target} · $role · process ${run.processId}"
-            open(project, target, run, name, ownsRun = false) { it.attach(mapOf("sarga" to selection)) }
+            open(
+                project,
+                target,
+                run,
+                name,
+                ownsRun = false,
+                report = report,
+            ) { it.attach(debugArguments(selection, source)) }
         }
 
         suspend fun launch(
             project: Project,
             target: TargetRef,
             request: DebugSessionAdoption,
+            source: SourceSpan? = null,
+            report: IntellijDebuggerObserver? = null,
         ) {
             val run = request.snapshot.run
-            val selection = mapOf("sarga" to request)
-            open(project, target, run, "Sarga ${target.target} · ${run.role}", ownsRun = true) { it.launch(selection) }
+            val selection = debugArguments(request, source)
+            open(project, target, run, "Sarga ${target.target} · ${run.role}", ownsRun = true, report = report) {
+                it.launch(selection)
+            }
         }
 
-        suspend fun detach(project: Project, run: RunRef): Boolean =
+        private fun debugArguments(
+            selection: Any,
+            source: SourceSpan?,
+        ): Map<String, Any> =
+            buildMap {
+                put("sarga", selection)
+                source?.takeIf { it.contentDigest != null }?.let { put("sargaSource", it) }
+            }
+
+        suspend fun detach(
+            project: Project,
+            run: RunRef,
+        ): Boolean =
             withContext(Dispatchers.EDT) {
                 XDebuggerManager.getInstance(project).debugSessions.any {
                     (it.debugProcess as? SargaDebugProcess)?.detachIfRunning(run) == true
@@ -352,12 +408,13 @@ internal class SargaDebugProcess(
             run: RunRef,
             name: String,
             ownsRun: Boolean,
+            report: IntellijDebuggerObserver?,
             start: (IDebugProtocolServer) -> CompletableFuture<Void>,
         ) = withContext(Dispatchers.EDT) {
             val starter =
                 object : XDebugProcessStarter() {
                     override fun start(session: XDebugSession): XDebugProcess =
-                        SargaDebugProcess(session, target, run, ownsRun, start)
+                        SargaDebugProcess(session, target, run, ownsRun, start, reportDebugger = report)
                 }
             XDebuggerManager
                 .getInstance(project)

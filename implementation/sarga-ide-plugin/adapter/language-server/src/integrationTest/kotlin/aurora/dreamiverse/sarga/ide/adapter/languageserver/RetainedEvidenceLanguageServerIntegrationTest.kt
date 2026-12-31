@@ -253,7 +253,8 @@ class RetainedEvidenceLanguageServerIntegrationTest {
                 val menu = value(server.actionContext(selection))
                 assertEquals(game.ref, menu.scope.preferredTarget)
                 val actions = menu.actions.associateBy { it.id }
-                for (id in gameActionIds + setOf("game.build", "game.results")) {
+                assertTrue("game.results" !in actions)
+                for (id in gameActionIds + setOf("game.build")) {
                     val choices = actions.getValue(id).candidates
                     assertTrue(choices.isNotEmpty(), id)
                     assertTrue(choices.all { it.target == game.ref }, id)

@@ -163,7 +163,7 @@ internal class WorkspaceActionContext(
         val options =
             when {
                 isSource -> actions.source(scope, project, candidates, resolved)
-                directory || isProjectFile(path) -> actions.project(scope, project, candidates, directory)
+                directory || isProjectFile(path) -> actions.project(project, candidates)
                 else -> emptyList()
             }
         return if (resolved != null && !sources.isCurrent(resolved)) {

@@ -21,23 +21,16 @@ internal class IntellijScopedResults(
     private val projection get() = IntellijArtefactProjection(requests, views)
     private val media get() = IntellijMediaViews(requests, views)
 
-    suspend fun workspace(
-        workspace: WorkspaceRef,
-        target: TargetRef?,
-    ) {
-        if (target != null) {
-            scoped("Results for ${target.module} · ${target.target}", ArtefactQuery(target, null, null, null))
-        } else {
-            val result = projectReceipts(workspace)
-            present("Sarga Project Results", result.items, result.diagnostics)
-        }
-    }
-
     suspend fun scoped(
         title: String,
         query: ArtefactQuery,
     ) {
-        present(title, readScopedArtefacts(requests, query))
+        val receipts = readScopedArtefacts(requests, query)
+        if (query.selection == null) {
+            present(title, receipts)
+        } else {
+            present(title, receipts, emptyMessage = "No artefacts yet. Run this item to produce artefacts.")
+        }
     }
 
     suspend fun present(
@@ -45,9 +38,10 @@ internal class IntellijScopedResults(
         receipts: List<ArtefactView>,
         notes: List<String> = emptyList(),
         openLogs: (suspend () -> Unit)? = null,
+        emptyMessage: String = "Sarga returned no results for this selection.",
     ) {
         val information =
-            notes + listOfNotNull("Sarga returned no results for this selection.".takeIf { receipts.isEmpty() })
+            notes + listOfNotNull(emptyMessage.takeIf { receipts.isEmpty() })
         views.results(title, receipts, information, openLogs) { command, row ->
             when (command) {
                 IntellijResultCommand.OPEN -> open(row.ref, receipts)
@@ -62,14 +56,12 @@ internal class IntellijScopedResults(
         scope: IntellijActionScope,
         choice: IntellijActionCandidate?,
     ) {
-        if (action == "results.project" || action == "game.results") {
-            val workspace =
-                choice?.target?.workspace ?: checkNotNull(scope.workspace) { "Select the current Sarga project." }
-            workspace(workspace, choice?.target)
-            return
-        }
         val candidate = checkNotNull(choice) { "Select the exact Sarga result." }
         candidate.diagnostic?.let { error(it.description()) }
+        val owner = candidate.target?.workspace
+        check(owner == null || scope.workspace == null || owner == scope.workspace) {
+            "The saved result belongs to a different project."
+        }
         val provenance = candidate.workflow?.sourceReceipts
         if (action == "results.source" && provenance != null) {
             scoped("Results from This Source", provenance)
@@ -136,15 +128,17 @@ internal class IntellijScopedResults(
         val title =
             view.metadata["nativeKind"] ?: if (view.reconstructed) "Reconstructed Artefact" else "Saved Artefact"
         views.show(title, IntellijEvidenceViews.describeReceipt(view))
-        val refs =
-            if (inventory.isEmpty()) {
-                view.ref.target
-                    ?.let { readSavedArtefacts(requests, it).map(ArtefactView::ref) }
-                    .orEmpty()
-            } else {
-                inventory.map(ArtefactView::ref)
-            }
-        if (view.ref.receiptId != null) projection.open(view, refs)
+        if (view.ref.receiptId != null) {
+            val refs =
+                if (inventory.isEmpty()) {
+                    view.ref.target
+                        ?.let { readSavedArtefacts(requests, it).map(ArtefactView::ref) }
+                        .orEmpty()
+                } else {
+                    inventory.map(ArtefactView::ref)
+                }
+            projection.open(view, refs)
+        }
     }
 
     private suspend fun resultContext(ref: ArtefactRef): IntellijActionContext =
@@ -176,6 +170,9 @@ internal class IntellijScopedResults(
                         IntellijEvidenceViews.inputReceipts(opened).isNotEmpty()
                     },
                     IntellijResultChoice("Open Recorded Log", "logs").takeIf { logLocations(opened).isNotEmpty() },
+                    IntellijResultChoice("View Delivery Status", "delivery-status").takeIf {
+                        project.service<IntellijDelivery>().hasStatus(opened.ref)
+                    },
                 )
         val selected =
             requests.choose("Sarga Result Actions", choices) {
@@ -193,6 +190,10 @@ internal class IntellijScopedResults(
 
             "logs" -> {
                 openLog(opened)
+            }
+
+            "delivery-status" -> {
+                project.service<IntellijDelivery>().statusForPackage(opened.ref)
             }
 
             else -> {
@@ -248,7 +249,12 @@ internal class IntellijScopedResults(
                 project.service<IntellijDelivery>().contextual(evidence)
             }
 
-            "results.open-native" -> {
+            "results.open-unreal" -> {
+                val target = checkNotNull(ref.target) { "Select the target that owns this Unreal output." }
+                project.service<IntellijCreativeViews>().openNativeAsset(target, ref)
+            }
+
+            "results.open-native", "results.open-blender" -> {
                 val pinned = checkNotNull(evidence.nativeMedia) { "Select the verified native media receipt." }
                 val target = checkNotNull(pinned.source.target)
                 media.openNative(
@@ -358,10 +364,11 @@ internal class IntellijScopedResults(
                 "results.render",
                 "results.delivery",
                 "results.open-native",
+                "results.open-blender",
+                "results.open-unreal",
             )
 
-        fun supports(action: String): Boolean =
-            action in resultActions || action == "results.project" || action == "game.results"
+        fun supports(action: String): Boolean = action in resultActions
     }
 }
 

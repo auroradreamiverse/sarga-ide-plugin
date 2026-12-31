@@ -75,7 +75,7 @@ internal class IntellijEvidenceViews(
 
     private val galleries = mutableMapOf<URI, SargaEditorFile>()
 
-    private fun openEditor(
+    internal fun openEditor(
         title: String,
         component: JComponent,
         owner: Disposable? = null,
@@ -129,7 +129,9 @@ internal class IntellijEvidenceViews(
                 { requests.action { showLogs() } }
             }
         val panel =
-            IntellijResultsPanel(receipts, notes, logs) { command, row -> requests.action { action(command, row) } }
+            IntellijResultsPanel(receipts, notes, logs, { component, event, row ->
+                showArtefactContextMenu(project, component, event, row.ref)
+            }) { command, row -> requests.action { action(command, row) } }
         tab(title, panel)
     }
 
@@ -574,6 +576,11 @@ internal class IntellijEvidenceViews(
             append(describe(view.ref, view.metadata, view.diagnostics, view.entries))
             view.ref.receiptId?.let { appendLine("Receipt · $it") }
             view.ref.nativeOperationId?.let { appendLine("Operation · $it") }
+            view.ref.launch?.let { launch ->
+                launch.platform?.let { appendLine("Platform · $it") }
+                if (launch.roles.isNotEmpty()) appendLine("Roles · ${launch.roles.joinToString(", ")}")
+                appendLine("Variant · ${launch.variant}")
+            }
             view.ref.buildEvidence?.let {
                 appendLine("Stage · ${it.stageId}")
                 appendLine("Toolchain · ${it.toolchain}")
@@ -628,5 +635,6 @@ internal class SargaToolWindow : ToolWindowFactory {
         content.isCloseable = false
         content.setDisposer(inventory)
         toolWindow.contentManager.addContent(content)
+        toolWindow.setTitleActions(listOf(NewSargaProjectFormAction()))
     }
 }

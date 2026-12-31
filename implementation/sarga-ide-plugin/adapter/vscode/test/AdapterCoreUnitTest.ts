@@ -1,16 +1,14 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { Script } from "node:vm";
 import { CancellationToken } from "vscode-jsonrpc/node";
 import type { ActionContextResult, ActionContextSelection, ContextualActionCandidate } from "../src/ActionContextProtocol";
 import { isCurrentActionSource } from "../src/ActionSourceSelection";
 import { linkedUnrealAssetPipeline, nativeAssetStages } from "../src/AssetPipeline";
-import type { AssetRecipe, AssetView, PipelineEntry, PipelineGraph, PipelineSlot, StoryboardView } from "../src/CreativeProtocol";
+import type { AssetRecipe, AssetView, PipelineEntry, PipelineGraph, PipelineSlot } from "../src/CreativeProtocol";
 import { presentationResource } from "../src/CreativeProtocol";
 import { ProjectTreeInventory } from "../src/ProjectTreeInventory";
-import { pipelineDocument } from "../src/PipelineViewDocument";
 import { OperationPhase } from "../src/SargaProtocol";
-import type { ArtefactSummary, BuildAction, Page, RunDestination, RunRef, TargetRef, TestCaseRef, TestCaseResult } from "../src/SargaProtocol";
+import type { ArtefactSummary, BuildAction, Page, RunDestination, TargetRef, TestCaseRef, TestCaseResult } from "../src/SargaProtocol";
 import { readSavedArtefacts } from "../src/SavedArtefacts";
 import { testOutcome } from "../src/TestOutcome";
 import { parseRunArguments, pinRunSource, restoreRunRange, runEntries, sameRunEntry, sourceDigest } from "../src/RunEntrySelections";
@@ -41,20 +39,6 @@ const directReimport: AssetRecipe = {
         packagePath: beacon.asset.identity, settingsSchema: "sarga.unreal.asset-import",
     },
 };
-
-test("renders the Pipelines stage legend with keyboard focus and the active theme's colors", () => {
-    const markup = pipelineDocument("run-panel-test");
-    for (const role of ["waiting", "running", "succeeded", "reused", "failed", "blocked", "cancelled"]) {
-        assert.ok(markup.includes(`.${role}{color:`));
-        assert.ok(markup.includes(`${role}:[`));
-    }
-    assert.ok(markup.includes("forced-colors:active"));
-    assert.ok(markup.includes("--vscode-focusBorder"));
-    assert.ok(markup.includes('aria-label="Stage status legend"'));
-    const inline = markup.match(/<script nonce="run-panel-test">([\s\S]+)<\/script>/u)?.[1];
-    assert.ok(inline);
-    assert.doesNotThrow(() => new Script(inline));
-});
 
 test("admits only literal loopback Presentation view grants with an allocated port", () => {
     const arrival = presentationResource("http://127.0.0.1:49162/presentation/playback/arrival-lease");
@@ -90,66 +74,21 @@ test("uses a pipeline fallback only for a current native receipt without a direc
     assert.equal(linkedUnrealAssetPipeline({ ...beacon, asset: { ...beacon.asset, receiptId: undefined } }), undefined);
 });
 
-test("keeps the paged pipeline registration and its owning target on the inventory item", async () => {
+test("resolves the exact registered pipeline across scoped SDK pages", async () => {
     const ref = { ...beacon.asset, identity: "course-artefacts", format: "sarga.pipeline.yaml",
         uri: "file:///workspace/Course/pipelines/course-artefacts.yaml", receiptId: undefined };
     const registered: PipelineEntry = { id: ":course-artefacts", name: "Course Artefacts", runnable: true, revision: "pipeline-4", ref };
-    const unavailable: PipelineEntry = { id: ":missing-import", name: "Missing Import", runnable: false, revision: "pipeline-4" };
-    const { inventory, reads } = inventoryFixture({ revision: "catalogue-4", next: "page-3", items: [registered, unavailable] });
-    const page = await inventory.read("pipelines", target, "page-2", CancellationToken.None);
-    assert.deepEqual(reads, [["sarga/pipelines/list", { target, cursor: "page-2" }, CancellationToken.None]]);
-    assert.deepEqual(page, { revision: "catalogue-4", next: "page-3", items: [
-        { id: registered.id, label: registered.name, detail: registered.id, resource: ref.uri, actionSubject: {
-            workflow: { pipeline: { request: { target, pipeline: ref, registration: registered, inputs: [] } } },
-        } },
-        { id: unavailable.id, label: unavailable.name, detail: unavailable.id, resource: undefined, actionSubject: undefined },
-    ] });
-});
-
-test("keeps an authored storyboard distinct from a saved receipt at the same URI", async () => {
-    const authored: StoryboardView = {
-        board: { ...beacon.asset, uri: "file:///workspace/Course/storyboards/Arrival.sarga",
-            identity: ":arrival", format: "sarga.storyboard", receiptId: undefined },
-        title: "Arrival", revision: "board-4", shots: [], diagnostics: [], outputs: [], groups: [],
-    };
-    const retained = { ...authored, revision: "board-3", board: { ...authored.board, receiptId: "arrival-receipt-3" } };
-    const { inventory, reads } = inventoryFixture({ revision: "catalogue-4", items: [authored, retained] });
-    const page = await inventory.read("storyboards", target, undefined, CancellationToken.None);
-    assert.deepEqual(reads, [["sarga/storyboards/list", { target, cursor: undefined }, CancellationToken.None]]);
-    assert.deepEqual(page.items.map(item => [item.id, item.label, item.actionSubject]), [
-        [JSON.stringify([authored.board.uri, authored.board.identity]), "Arrival", { evidence: { storyboard: { board: authored.board } } }],
-        ["arrival-receipt-3", "Arrival", { evidence: { storyboard: { board: retained.board } } }],
-    ]);
-});
-
-test("keeps asset names and availability paired with their exact receipts", async () => {
-    const hero = { ...beacon, metadata: { name: "Beacon Prop", availability: "current" } };
-    const prior = {
-        ...beacon, asset: { ...beacon.asset, uri: "file:///workspace/Course/Beacon%20Proxy.unreal-content", receiptId: "proxy-2" },
-        metadata: { availability: "stale" },
-    };
-    const { inventory, reads } = inventoryFixture({ revision: "assets-4", items: [hero, prior] });
-    const { items } = await inventory.read("assets", target, "before-proxy", CancellationToken.None);
-    assert.deepEqual(reads, [["sarga/assets/search", { target, cursor: "before-proxy", locations: [] }, CancellationToken.None]]);
-    assert.deepEqual(items.map(item => [item.label, item.detail, item.actionSubject]), [
-        ["Beacon Prop", "current", { evidence: { asset: hero.asset } }],
-        ["Beacon Proxy.unreal-content", "stale", { evidence: { asset: prior.asset } }],
-    ]);
-});
-
-test("retains result format and receipt when availability is absent", async () => {
-    const result = { ...beacon.asset, uri: "file:///workspace/Course/results/Final%20Frame.png",
-        format: "image/png", receiptId: "frame-64" };
-    const manifest = { ...beacon.asset, uri: "sarga:workspace", format: "sarga.manifest", receiptId: "manifest-2" };
-    const { inventory, reads } = inventoryFixture({ revision: "results-5", items: [
-        { ref: result, metadata: { availability: "current" } }, { ref: manifest, metadata: {} },
-    ] });
-    const { items } = await inventory.read("results", target, undefined, CancellationToken.None);
-    assert.deepEqual(reads, [["sarga/artefacts/list", { target, cursor: undefined }, CancellationToken.None]]);
-    assert.deepEqual(items.map(item => [item.label, item.detail, item.actionSubject]), [
-        ["Final Frame.png", "image/png · current", { evidence: { result } }],
-        ["workspace", "sarga.manifest", { evidence: { result: manifest } }],
-    ]);
+    const reads: unknown[] = [];
+    const inventory = new ProjectTreeInventory({
+        async read<T>(method: string, input: unknown): Promise<T> {
+            assert.equal(method, "sarga/pipelines/list");
+            reads.push(input);
+            return (reads.length === 1 ? { revision: "catalogue-4", next: "page-2", items: [] }
+                : { revision: "catalogue-4", items: [registered] }) as T;
+        },
+    });
+    assert.deepEqual(await inventory.pipeline(target, registered.id), registered);
+    assert.deepEqual(reads, [{ target, cursor: undefined }, { target, cursor: "page-2" }]);
 });
 
 test("groups SDK tests by suite without losing cases with the same local ID", async () => {
@@ -160,9 +99,8 @@ test("groups SDK tests by suite without losing cases with the same local ID", as
     } };
     const other = { ...main, suite: "Nightly" };
     const { inventory, reads } = inventoryFixture([main, extra, other]);
-    const { items, revision } = await inventory.read("tests", target, undefined, CancellationToken.None);
+    const items = await inventory.tests(target, CancellationToken.None);
     assert.deepEqual(reads, [["sarga/tests/discover", target, CancellationToken.None]]);
-    assert.equal(revision, target.graphFingerprint);
     assert.deepEqual(items.map(item => [JSON.parse(item.id), item.actionSubject]), [
         [["suite", "Smoke"], { workflow: { test: { test: main, suite: true } } }],
         [["suite", "Nightly"], { workflow: { test: { test: other, suite: true } } }],
@@ -173,24 +111,7 @@ test("groups SDK tests by suite without losing cases with the same local ID", as
     assert.equal(items[3].resource, extra.native.source);
 });
 
-test("targets each active native run role by its exact process", async () => {
-    const editor: RunRef = { id: "course-9", build: beacon.asset, entryId: ":course-play", destinationId: "desktop-packaged",
-        role: "editor", processId: "51432" };
-    const server = { ...editor, role: "server", entryId: undefined, processId: "51433" };
-    const { inventory, reads } = inventoryFixture(undefined, selected => {
-        assert.deepEqual(selected, target);
-        return [editor, server];
-    });
-    const { items, revision } = await inventory.read("runs", target, undefined, CancellationToken.None);
-    assert.deepEqual(reads, []);
-    assert.equal(revision, target.graphFingerprint);
-    assert.deepEqual(items.map(item => [JSON.parse(item.id), item.label, item.detail, item.actionSubject]), [
-        [["course-9", "editor"], ":course-play", "editor · desktop-packaged · process 51432", { workflow: { run: editor } }],
-        [["course-9", "server"], "server", "server · desktop-packaged · process 51433", { workflow: { run: server } }],
-    ]);
-});
-
-function inventoryFixture(reply: unknown, activeRuns: (selection: TargetRef) => readonly RunRef[] = () => []) {
+function inventoryFixture(reply: unknown) {
     const reads: unknown[][] = [];
     // Supply inventory data at the request boundary so projection tests need no native build.
     const inventory = new ProjectTreeInventory({
@@ -198,7 +119,7 @@ function inventoryFixture(reply: unknown, activeRuns: (selection: TargetRef) => 
             reads.push(request);
             return reply as T;
         },
-    }, activeRuns, resource => decodeURIComponent(new URL(resource).pathname));
+    });
     return { inventory, reads };
 }
 

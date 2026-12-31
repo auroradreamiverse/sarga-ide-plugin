@@ -1,12 +1,14 @@
 package aurora.dreamiverse.sarga.ide.client.execution
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ActionGrant
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildActionAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildPort
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CaptureRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugCommand
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugLaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ExecutionClientApi
@@ -39,6 +41,8 @@ class ExecutionClient(
     override fun buildAndRun(request: BuildRunRequest) =
         if (request.debugGrant == null) launchFlow.buildAndRun(request) else debugging.runForAttach(request)
 
+    override fun runAuthored(request: AuthoredRunRequest) = runs.runAuthored(request)
+
     override fun runExisting(request: LaunchRequest) = launchFlow.exact(request)
 
     override fun rerun(
@@ -52,6 +56,9 @@ class ExecutionClient(
 
     override fun stop(run: RunRef) = runs.stop(run)
     override fun debugGame(request: BuildRunRequest, role: String) = debugging.start(request, role)
+
+    override fun debugExisting(request: DebugLaunchRequest) = debugging.startExisting(request)
+
     override fun attach(request: DebugRequest) = debugging.attach(request)
     override fun observeDebug(session: DebugSessionRef) = debugging.observe(session)
     override fun debug(command: DebugCommand) = debugging.command(command)

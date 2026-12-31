@@ -68,15 +68,8 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
     const unrelated = { ref: { ...receipt, receiptId: "unrelated-material" }, metadata: { ...current.metadata, pipelineRef: "bake-dock" } };
     const noGraph = { ref: { ...receipt, receiptId: "unknown-graph" }, metadata: { ...current.metadata, workflowGraphRevision: undefined } };
     const sourceReceipts = { target, source };
-    const projectPage = { revision: "course-results", items: [current], next: "older-page", targetDiagnostics: [] };
-    const projectRequest = { method: "sarga/artefacts/projectResults", input: { workspace: target.workspace, cursor: undefined }, result: projectPage };
     const opened = { ...current, entries: [], diagnostics: [], reconstructed: false, sources: [file.toString()], dependencyReceiptIds: [] };
     const sdk = sdkReviews(target, [
-        projectRequest,
-        { ...projectRequest, input: { workspace: target.workspace, cursor: "older-page" }, result: {
-            ...projectPage, items: [historical], next: undefined,
-            targetDiagnostics: [{ target, diagnostics: [{ code: "MISSING_LOG", severity: "warning", message: "Earlier log unavailable." }] }],
-        } },
         { method: "sarga/artefacts/list", input: { ...sourceReceipts, cursor: undefined },
             result: { revision: "source-results", items: [current] } },
         { method: "sarga/artefacts/list", input: { target, stageId: "material", cursor: undefined },
@@ -89,9 +82,7 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
             result: { before: receipt, after: prior, differences: { digest: "beacon-material-v2 → beacon-material-v1" }, diagnostics: [] } },
     ]);
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({
-        activeTarget: async () => target, workspaceFor: async () => target.workspace,
-    }, sdk.requests, views);
+    const creative = new VsCodeCreativeViews(sdk.requests, views);
     const openedReceipts: ArtefactRef[] = [];
     const handlers = new Map(creative.contextualHandlers(async ref => { openedReceipts.push(ref); }));
     const invoke = (id: string, candidate?: ContextualActionInvocation["candidate"]) => handlers.get(id)!({
@@ -100,11 +91,7 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
     });
     const choice = { target, label: target.target, requiresGradlePreparation: false };
     try {
-        const project = invoke("results.project");
-        await chooseQuickPickItem(portFile, "Sarga Results", "PreviousBeaconMaterial.blend");
-        await project;
-        const listing = vscode.window.activeTextEditor?.document.getText() ?? "";
-        assert.ok(listing.includes("current") && listing.includes("replaced") && listing.includes("Earlier log unavailable."));
+        assert.equal(handlers.has("results.project"), false);
         const scoped = invoke("results.source", {
             ...choice, workflow: { sourceReceipts, artefacts: [], logUris: [] },
         });
@@ -123,7 +110,7 @@ export async function verifyScopedResults(root: vscode.Uri, portFile: string): P
         assert.ok(stageListing.includes("Selected graph · beacon-graph-v2") && stageListing.includes("material-blend"));
         assert.ok(stageListing.includes("do not report a graph revision") && !stageListing.includes("unknown-graph"));
         assert.ok(!stageListing.includes("beacon-material-prior"));
-        assert.deepEqual(openedReceipts, [prior, receipt]);
+        assert.deepEqual(openedReceipts, [receipt]);
 
         await invoke("results.source", { ...choice, evidence: { ref: receipt } });
         const editor = vscode.window.activeTextEditor;
@@ -175,8 +162,7 @@ async function verifySourceProvenance(root: vscode.Uri, port: string, target: Ta
         { ...open, result: { ...record, ref: { ...record.ref, uri: "file://untrusted-host/share/beacon.blend" } } },
     ]);
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({ activeTarget: async () => target, workspaceFor: async () => workspace },
-        sdk.requests, views);
+    const creative = new VsCodeCreativeViews(sdk.requests, views);
     const published: ArtefactRef[] = [];
     const handlers = new Map(creative.contextualHandlers(async ref => { published.push(ref); }));
     const candidate = { label: "Bake Beacon", target, requiresGradlePreparation: false };
@@ -246,7 +232,7 @@ async function verifyComparisonKinds(root: vscode.Uri, port: string, target: Tar
             result: { before: ref, after: prior, differences: { Result: `${kind} comparison displayed` }, diagnostics: [] } },
     ]));
     const views = new ReadOnlyViews();
-    const creative = new VsCodeCreativeViews({ activeTarget: async () => target, workspaceFor: async () => target.workspace }, sdk.requests, views);
+    const creative = new VsCodeCreativeViews(sdk.requests, views);
     try {
         for (const { kind, ref, prior } of scenarios) {
             const comparison = creative.inspectSaved(ref);

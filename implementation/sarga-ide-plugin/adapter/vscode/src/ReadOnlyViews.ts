@@ -45,9 +45,10 @@ export class ReadOnlyViews implements vscode.Disposable {
         }
     }
 
-    async openSource(resource: string, source?: SourceSpan): Promise<void> {
+    async openSource(resource: string, source?: SourceSpan, revealInExplorer = false): Promise<void> {
         const uri = vscode.Uri.parse(resource);
         if (uri.scheme !== "file" || uri.authority) throw new Error("Sarga did not report a local producing source.");
+        if (revealInExplorer) await vscode.commands.executeCommand("revealInExplorer", uri);
         const document = await vscode.workspace.openTextDocument(uri);
         const digest = source?.contentDigest;
         const current = !document.isDirty && (!digest ||
@@ -146,9 +147,10 @@ window.addEventListener("message", event => {
     iconAction(fullScreen, state.fullScreen ? "Exit Full Screen" : "Full Screen", state.fullScreen ? "exit" : "full", state.fullScreen);
     iconAction(split, state.split ? "Single view" : "Split view", state.split ? "single" : "split", state.split);
     split.dataset.action = state.split ? "single" : "split";
+    split.hidden = state.fullScreen;
     panes.forEach((pane, index) => {
         pane.style.order = index === state.first ? 0 : 1;
-        pane.hidden = !state.split && index !== state.first;
+        pane.hidden = state.fullScreen ? index !== state.focused : !state.split && index !== state.first;
         pane.classList.toggle("focused", index === state.focused);
         const focus = pane.querySelector("header button");
         focus.hidden = !state.split;
@@ -259,6 +261,17 @@ document.addEventListener("click", event => {
         host.postMessage({ action });
     }
 });
+document.addEventListener("contextmenu", event => {
+    const row = event.target.closest('button[data-action^="result:"]');
+    if (!row) return;
+    event.preventDefault();
+    host.postMessage({ action: "result-menu:" + row.dataset.action.slice("result:".length) });
+});
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && document.querySelector(".run-result-menu")) {
+        host.postMessage({ action: "result-menu-close" });
+    }
+});
 ${clientScript}
 </script>` : "";
         panel.webview.html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -297,7 +310,6 @@ button:hover { background: var(--vscode-button-secondaryHoverBackground); }
 }
 #storyboard-player.full-screen .storyboard-panes { height: 100%; gap: 2px; min-height: 0; }
 #storyboard-player.full-screen .storyboard-pane { padding: 0; border-radius: 0; border-width: 0; min-height: 0; }
-#storyboard-player.full-screen.comparison .storyboard-pane.focused { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 #storyboard-player.full-screen .storyboard-pane header { display: none; }
 #storyboard-player.full-screen .storyboard-content { height: 100%; display: grid; grid-template-rows: minmax(0, 95%) 5%; }
 #storyboard-player.full-screen .storyboard-content h1 { display: none; }

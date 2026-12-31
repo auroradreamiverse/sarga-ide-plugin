@@ -1,0 +1,10 @@
+package {{package}}
+
+import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeContext
+import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeModel
+import aurora.dreamiverse.sarga.libraries.foundation.model.CreativeModelProvider
+
+class StarterModel : CreativeModelProvider {
+    override fun buildModel(context: CreativeContext): CreativeModel =
+        context.model("{{moduleName}}") {}
+}

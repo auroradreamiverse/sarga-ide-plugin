@@ -93,26 +93,13 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
         )
     }
 
-    fun testEmptyProjectResultsKeepAllOwnerDiagnosticsAndDisableReceiptCommands() {
-        page(null, emptyList(), null, issues = listOf(IntellijProjectTargetDiagnostic(target, listOf(revise))))
-        withEvidenceWindow { window ->
-            interact { results.contextual("game.results", scope, null) }
-            val text = evidenceText(window, "Sarga Project Results")
-            assertTrue(text.contains(revise.description()))
-            assertTrue(text.contains("Sarga returned no results for this selection."))
-            for (command in IntellijResultCommand.entries) {
-                assertFalse(button(window, command).isEnabled)
-            }
-        }
-    }
-
     fun testTargetResultsUseSdkReceiptScopeWithoutFallingBackToTheProjectInventory() {
         val tablet = target.copy(target = "tablet")
         val row = row("tablet-build", tablet)
         val query = ArtefactQuery(tablet, null, null, null)
         scoped(query, listOf(row))
         withEvidenceWindow { window ->
-            interact { results.contextual("results.project", scope, candidate(row.ref).copy(target = tablet)) }
+            interact { results.scoped("Results for :course · tablet", query) }
             assertEquals("Results for :course · tablet", window.contentManager.selectedContent?.displayName)
             assertEquals(listOf(row.ref), displayed(window))
         }
@@ -446,28 +433,6 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
             }
         }
 
-    fun testProjectAndGameResultsCannotInferAnOwnerFromTheCurrentIDEFile() {
-        val missing = IntellijActionScope(null, null, null, null, null)
-        for (command in listOf("results.project", "game.results")) {
-            for (choice in listOf(null, candidate(receipt.ref).copy(target = null))) {
-                assertEquals(
-                    "Select the current Sarga project.",
-                    fails { results.contextual(command, missing, choice) },
-                )
-            }
-        }
-    }
-
-    fun testGameResultsUsesThePreparedTargetEvenWhenTheMenuWasOpenedFromAnotherWorkspace() =
-        withEvidenceWindow { window ->
-            val foreign = WorkspaceRef("foreign", URI("file:///foreign/"), 9)
-            val selected = candidate(receipt.ref)
-            scoped(ArtefactQuery(target, null, null, null), listOf(receipt))
-            interact { results.contextual("game.results", scope.copy(workspace = foreign), selected) }
-            assertEquals(listOf(receipt.ref), displayed(window))
-            assertEquals("Results for ${target.module} · ${target.target}", window.title())
-        }
-
     fun testOpenResultsUsesTheExactEligiblePreviewAndDisplaysItsLocalImage() =
         withFiles("course-render") { files ->
             withEvidenceWindow { window ->
@@ -659,7 +624,7 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
         }
 
     fun testResultInspectionOpensTheExactRetainedMatrixThroughItsOwnTestView() =
-        withEvidenceWindow { window ->
+        withEvidenceWindow {
             val matrix = receipt.copy(ref = receipt.ref.copy(format = "sarga-test-matrix"))
             reopen(matrix)
             nativeReply(
@@ -669,7 +634,7 @@ internal class IntellijScopedResultReplyTest : IntellijNativeReplyTestCase() {
                 assertEquals(matrix.ref, decode<ArtefactRef>(it))
             }
             interact { results.contextual("results.inspect", scope, candidate(matrix.ref)) }
-            val summary = evidenceText(window, "Sarga Test Matrix")
+            val summary = currentTestRunText(project)
             assertTrue(summary.contains(checkNotNull(matrix.ref.receiptId)))
             assertTrue(summary.contains(matrix.ref.identity))
             assertTrue(summary.contains(matrix.ref.uri.toString()))

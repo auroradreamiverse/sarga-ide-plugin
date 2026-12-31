@@ -1,11 +1,8 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.CapabilitySet
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardView
@@ -21,6 +18,7 @@ import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.EditorFactory
@@ -57,7 +55,7 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
     private val anchor = IntellijActionAnchor(null, node, workspace)
     private val exact = candidate(target)
     private val other = candidate(tablet)
-    private val action = IntellijContextualAction("results.project", "Sarga Results", listOf(exact, other), null)
+    private val action = IntellijContextualAction("storyboard.gallery", "View Storyboards", listOf(exact, other), null)
     private val pending = Diagnostic("NOT_READY", "error", "Publish the sdk result first.", null, null, null)
     private val replaced = Diagnostic("TARGET_REPLACED", "error", "Select the existing target.", null, null, null)
 
@@ -65,16 +63,17 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         withEvidenceWindow { window ->
             answer(scope, listOf(action))
             answer(scope, listOf(action.copy(candidates = listOf(other, exact))))
-            nativeReply("artefacts", Page<ArtefactView>(emptyList(), null, "results-r9")) {
-                assertEquals(ArtefactQuery(tablet, null, null, null), decode<ArtefactQuery>(it))
+            val page = IntellijProjectViewPage<StoryboardView>(emptyList(), null, "boards-r9", emptyList())
+            nativeReply("projectStoryboards", page) {
+                assertEquals(IntellijProjectViewQuery(workspace, tablet), decode<IntellijProjectViewQuery>(it))
             }
             pick(other)
             interact { controls.invoke(anchor, action.id) }
             assertTrue(
                 evidenceText(
                     window,
-                    "Results for :course · tablet",
-                ).contains("Sarga returned no results for this selection."),
+                    "Sarga Storyboards",
+                ).contains("Sarga reported no storyboards for this selection."),
             )
         }
 
@@ -176,7 +175,7 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
-    fun testExplicitTargetAtWorkspaceRootDoesNotUseTheWholeProjectResultsShortcut() {
+    fun testExplicitTargetAtWorkspaceRootKeepsTheScopedGallery() {
         val root = scope.copy(resource = workspace.root)
         answer(root, listOf(action.copy(candidates = listOf(exact), diagnostic = pending)))
         assertEquals(pending.description(), failure())
@@ -227,154 +226,6 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
-    fun testNativeMenuShowsSdkFailureOnTheBackgroundUpdateThread() {
-        val menu = SargaContextMenu()
-        assertEquals(ActionUpdateThread.BGT, menu.actionUpdateThread)
-        val event = popup()
-        nativeReject("actionContext", replaced) {
-            assertEquals(
-                IntellijActionSelection(IntellijActionSubject(target = target), workspace),
-                decode<IntellijActionSelection>(it),
-            )
-        }
-        val failed =
-            awaitMenu(
-                menu,
-                event,
-            ) {
-                it.templatePresentation.text
-                    .orEmpty()
-                    .contains(replaced.message)
-            }.single()
-        assertEquals(IntellijMenuState.Failure(replaced.description()), controls.cached(anchor))
-        val update = menuEvent(event.dataContext)
-        failed.update(update)
-        assertFalse(update.presentation.isEnabled)
-        assertEquals(ActionUpdateThread.BGT, failed.actionUpdateThread)
-        failed.actionPerformed(update)
-    }
-
-    fun testNativeTargetMenuKeepsExactCandidateDiagnosticAndIgnoresUnimplementedCommands() {
-        val menu = SargaContextMenu()
-        val event = popup()
-        val blocked = action.copy(candidates = listOf(exact.copy(diagnostic = pending)))
-        val unavailable = action.copy(id = "game.preview-platform", label = "Unregistered launch")
-        answer(scope, listOf(blocked, unavailable))
-        val displayed = awaitMenu(menu, event) { it.templatePresentation.text == blocked.label }
-        assertEquals(listOf(blocked.label), displayed.map { it.templatePresentation.text })
-        val update = menuEvent(event.dataContext)
-        displayed.single().update(update)
-        assertFalse(update.presentation.isEnabled)
-        assertEquals(pending.description(), update.presentation.description)
-        assertEquals(ActionUpdateThread.BGT, displayed.single().actionUpdateThread)
-    }
-
-    fun testNativeWorkspaceMenuCanOpenOverallResultsDespiteOneTargetsDiagnostic() =
-        withEvidenceWindow { window ->
-            val menu = SargaContextMenu()
-            val root = node.copy(target = null)
-            val rootScope = scope.copy(resource = workspace.root)
-            val event = popup(root)
-            val partlyBlocked = action.copy(diagnostic = pending)
-            repeat(2) {
-                nativeReply("actionContext", IntellijActionContext(rootScope, listOf(partlyBlocked))) {
-                    val selection = decode<IntellijActionSelection>(it)
-                    assertEquals(workspace, selection.workspace)
-                    assertNull(selection.subject.target)
-                }
-            }
-            nativeReply(
-                "projectResults",
-                IntellijProjectViewPage<ArtefactView>(emptyList(), null, "project-results", emptyList()),
-            ) {
-                assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
-            }
-            val results = awaitMenu(menu, event) { it.templatePresentation.text == action.label }.single()
-            val state = menuEvent(event.dataContext)
-            results.update(state)
-            assertTrue(state.presentation.isEnabled)
-            assertNull(state.presentation.description)
-            val noProject = menuEvent(DataContext.EMPTY_CONTEXT)
-            results.actionPerformed(noProject)
-            results.actionPerformed(state)
-            awaitResults(window, "Sarga Project Results")
-        }
-
-    fun testWorkspaceStoryboardMenuPreservesThePresentationSelectionAndItsDiagnostic() =
-        withEvidenceWindow { window ->
-            val root = node.copy(target = null)
-            val rootScope = scope.copy(resource = workspace.root)
-            val rootAnchor = IntellijActionAnchor(null, root, workspace)
-            val workflow =
-                decode<IntellijWorkflowChoice>(
-                    wireJson.toJsonTree(
-                        mapOf(
-                            "presentationWorkspace" to workspace,
-                            "artefacts" to emptyList<ArtefactRef>(),
-                            "logUris" to emptyList<URI>(),
-                        ),
-                    ),
-                )
-            val selection = exact.copy(label = "Presentation", target = null, workflow = workflow)
-            val offered = IntellijContextualAction("storyboard.gallery", "View Storyboards", listOf(selection), null)
-            val blocked = offered.copy(diagnostic = pending)
-            val menu = SargaContextMenu()
-            val event = popup(root)
-            nativeReply("actionContext", IntellijActionContext(rootScope, listOf(blocked)))
-            val item = awaitMenu(menu, event) { it.templatePresentation.text == offered.label }.single()
-            val state = menuEvent(event.dataContext)
-            item.update(state)
-            assertFalse(state.presentation.isEnabled)
-            assertEquals(pending.description(), state.presentation.description)
-
-            nativeReply("actionContext", IntellijActionContext(rootScope, listOf(offered))) {
-                val query = decode<IntellijActionSelection>(it)
-                assertEquals(workspace, query.workspace)
-                assertNull(query.subject.target)
-            }
-            nativeReply(
-                "projectStoryboards",
-                IntellijProjectViewPage<StoryboardView>(emptyList(), null, "presentation-r9", emptyList()),
-            ) {
-                assertEquals(IntellijProjectViewQuery(workspace), decode<IntellijProjectViewQuery>(it))
-            }
-            interact { controls.invoke(rootAnchor, offered.id) }
-            awaitResults(window, "Sarga Storyboards")
-        }
-
-    fun testMenuCacheCannotPublishAnOldTargetReplyAfterMovingToAnotherNode() {
-        val menu = SargaContextMenu()
-        val waiting = CompletableDeferred<IntellijActionSelection>()
-        val pending = CompletableFuture<com.google.gson.JsonObject>()
-        nativeExchange("actionContext") {
-            waiting.complete(decode<IntellijActionSelection>(it))
-            pending
-        }
-        controls.cached(anchor)
-        val old = interact(15_000) { withTimeout(12_000) { waiting.await() } }
-        assertEquals(IntellijActionSelection(IntellijActionSubject(target = target), workspace), old)
-        val next = node.copy(title = "Tablet", target = tablet)
-        val current = action.copy(label = "View Tablet Results", candidates = listOf(other))
-        nativeReply("actionContext", IntellijActionContext(scope.copy(preferredTarget = tablet), listOf(current))) {
-            assertEquals(tablet, decode<IntellijActionSelection>(it).subject.target)
-        }
-        val second = popup(next)
-        val newSelection = checkNotNull(IntellijActionAnchor.capture(second))
-        assertEquals(tablet, newSelection.node?.target)
-        assertSame(IntellijMenuState.Loading, controls.cached(newSelection))
-        pending.complete(reply(IntellijActionContext(scope, listOf(action))))
-        val latest =
-            awaitMenu(menu, second) { row ->
-                assertFalse(
-                    "The previous target must never be shown for the current node.",
-                    row.templatePresentation.text == action.label,
-                )
-                row.templatePresentation.text == current.label
-            }
-        assertEquals(listOf(current.label), latest.map { it.templatePresentation.text })
-        assertEquals(listOf(current.label), menu.getChildren(second).map { it.templatePresentation.text })
-    }
-
     fun testMenuInvocationRejectsAnEditedBufferBeforeItCanDispatchTheSdkReply() {
         val root = Files.createTempDirectory("sarga-menu-authoring-").toRealPath()
         val path = Files.writeString(root.resolve("Course.sarga"), "fun lighting() = 8\n")
@@ -413,65 +264,13 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         }
     }
 
-    fun testSavedPipelineDefinitionMenuPreservesTheDigestAndFiltersUnknownSdkActions() {
-        val content = "schema: sarga.pipeline/v1\nid: arrival\n"
-        withMenuFile("arrival.yaml", content) { file ->
-            val expected =
-                aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection(
-                    file.toNioPath().toUri(),
-                    runSourceDigest(content),
-                )
-            val inspect = IntellijContextualAction("pipeline.open-definition", "Open definition", emptyList(), null)
-            val unsupported = inspect.copy(id = "pipeline.legacy-private", label = "Legacy private action")
-            nativeReply("actionContext", IntellijActionContext(scope, listOf(unsupported, inspect))) {
-                val selection = decode<IntellijActionSelection>(it)
-                assertEquals(expected, selection.subject.workflow?.pipelineSource)
-                assertNull(selection.workspace)
-            }
-            select("Saved Pipeline Definition", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf(inspect.label), labels)
-                labels.single()
-            }
-            interact { controls.definition(file) }
-            assertEquals(content, Files.readString(file.toNioPath()))
-        }
-    }
-
-    fun testSavedPipelineDefinitionMenuCannotDispatchAfterItsEditorBufferChanges() {
-        val content = "schema: sarga.pipeline/v1\nid: arrival\n"
-        withMenuFile("arrival.yaml", content) { file ->
-            val docs =
-                com.intellij.openapi.fileEditor.FileDocumentManager
-                    .getInstance()
-            val document = checkNotNull(docs.getDocument(file))
-            val selected = IntellijContextualAction("pipeline.open-definition", "Open definition", emptyList(), null)
-            nativeReply("actionContext", IntellijActionContext(scope, listOf(selected)))
-            select("Saved Pipeline Definition") { labels ->
-                WriteCommandAction.runWriteCommandAction(project) { document.insertString(0, "# changed\n") }
-                labels.single()
-            }
-            val error = interact { runCatching { controls.definition(file) }.exceptionOrNull() }
-            assertEquals("The Sarga selection changed. Open the menu again.", error?.message)
-            assertTrue(document.text.startsWith("# changed\n"))
-            assertEquals(content, Files.readString(file.toNioPath()))
-            WriteCommandAction.runWriteCommandAction(project) { document.setText(content) }
-        }
-    }
-
-    fun testRemovedSelectedResourceCannotInvokeAnAlreadyCachedContextAction() =
-        withMenuFile("Course.sarga", "val arrival = 8") { file ->
-            val resource = IntellijActionAnchor(file, node, workspace)
-            val ready = IntellijActionContext(scope, listOf(action))
-            answer(scope, listOf(action))
-            controls.cached(resource)
-            interact {
-                withTimeout(8_000) {
-                    while (controls.cached(resource) != IntellijMenuState.Ready(ready)) delay(20)
-                }
-            }
-            WriteCommandAction.runWriteCommandAction(project) { file.delete(this) }
-            val failure = interact { runCatching { controls.invoke(resource, action.id) }.exceptionOrNull() }
-            assertEquals("The Sarga selection changed. Open the menu again.", failure?.message)
+    fun testRemovedSelectedResourceCannotInvokeAContextAction() =
+        withMenuFile("Retired.sarga", "val retired = 1\n") { file ->
+            val resource = IntellijActionAnchor(file, null, null)
+            file.refresh(false, false)
+            runWriteAction { file.delete(this) }
+            val error = interact { runCatching { controls.invoke(resource, action.id) }.exceptionOrNull() }
+            assertTrue(error?.message.orEmpty().contains("selection changed"))
         }
 
     private fun withMenuFile(
@@ -488,45 +287,6 @@ internal class IntellijMenuReviewReplyTest : IntellijNativeReplyTestCase() {
         } finally {
             Files.deleteIfExists(path)
             Files.delete(root)
-        }
-    }
-
-    private fun popup(selection: IntellijInventoryNode = node): AnActionEvent =
-        menuEvent(
-            SimpleDataContext
-                .builder()
-                .add(CommonDataKeys.PROJECT, project)
-                .add(inventoryNodeKey, selection)
-                .build(),
-        )
-
-    private fun menuEvent(data: DataContext) =
-        AnActionEvent.createFromDataContext(ActionPlaces.TOOLWINDOW_POPUP, null, data)
-
-    private fun awaitMenu(
-        menu: SargaContextMenu,
-        event: AnActionEvent,
-        match: (AnAction) -> Boolean,
-    ): List<AnAction> =
-        interact {
-            withTimeout(8_000) {
-                var options = withContext(Dispatchers.EDT) { menu.getChildren(event).toList() }
-                while (options.none(match)) {
-                    delay(20)
-                    options = withContext(Dispatchers.EDT) { menu.getChildren(event).toList() }
-                }
-                options
-            }
-        }
-
-    private fun awaitResults(
-        window: ToolWindow,
-        title: String,
-    ) {
-        interact {
-            withTimeout(8_000) {
-                while (window.contentManager.selectedContent?.displayName != title) delay(20)
-            }
         }
     }
 

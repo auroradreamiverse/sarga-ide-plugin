@@ -4,12 +4,16 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import java.security.MessageDigest
 import java.util.HexFormat
 
-/** Keeps the SDK's opaque cursor bound to the local source filter. */
+/** Keeps the SDK's opaque cursor bound to the local producer and source filters. */
 internal class SourceReceiptCursor(
     query: ArtefactQuery,
 ) {
     private val prefix: String? =
-        query.source?.let { source ->
+        if (query.source == null && query.selection == null) {
+            null
+        } else {
+            val source = query.source
+            val producer = query.selection
             val scope = query.target.workspace
             val parts =
                 listOf(
@@ -19,11 +23,25 @@ internal class SourceReceiptCursor(
                     query.target.module,
                     query.target.target,
                     query.target.graphFingerprint,
-                    source.uri.toASCIIString(),
-                    source.revision,
-                    source.contentDigest,
-                    source.range.start,
-                    source.range.end,
+                    source?.uri?.toASCIIString(),
+                    source?.revision,
+                    source?.contentDigest,
+                    source?.range?.start,
+                    source?.range?.end,
+                    producer != null,
+                    producer?.pipelineRef,
+                    producer?.graphRevision,
+                    producer?.entryId,
+                    producer?.sourceSelector,
+                    producer?.singleSourceDeclaration,
+                    query.stageId,
+                    query.operationId,
+                    query.format,
+                    query.producer,
+                    query.producerId,
+                    query.variantId,
+                    query.toolchainId,
+                    query.limit,
                 )
             val bytes = parts.joinToString("\u0000").toByteArray(Charsets.UTF_8)
             HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)) + ":"

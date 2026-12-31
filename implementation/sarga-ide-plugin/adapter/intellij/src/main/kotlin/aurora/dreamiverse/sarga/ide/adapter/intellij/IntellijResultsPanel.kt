@@ -29,6 +29,7 @@ internal class IntellijResultsPanel(
     receipts: List<ArtefactView>,
     private val notes: List<String>,
     openLogs: (() -> Unit)? = null,
+    private val showMenu: ((Tree, MouseEvent, ArtefactView) -> Unit)? = null,
     private val action: (IntellijResultCommand, ArtefactView) -> Unit,
 ) : JPanel(BorderLayout()) {
     private val root = DefaultMutableTreeNode("Results")
@@ -64,9 +65,20 @@ internal class IntellijResultsPanel(
         tree.addTreeSelectionListener { updateSelection() }
         tree.addMouseListener(
             object : MouseAdapter() {
+                override fun mousePressed(event: MouseEvent) = popup(event)
+
+                override fun mouseReleased(event: MouseEvent) = popup(event)
+
+                private fun popup(event: MouseEvent) {
+                    if (!event.isPopupTrigger) return
+                    val path = tree.getPathForLocation(event.x, event.y) ?: return
+                    tree.selectionPath = path
+                    selected()?.takeIf(ArtefactView::isAvailable)?.let { showMenu?.invoke(tree, event, it) }
+                }
+
                 override fun mouseClicked(event: MouseEvent) {
                     if (event.clickCount == 2 && tree.getPathForLocation(event.x, event.y) == tree.selectionPath) {
-                        selected()?.let { action(IntellijResultCommand.OPEN, it) }
+                        selected()?.takeIf(ArtefactView::isAvailable)?.let { action(IntellijResultCommand.OPEN, it) }
                     }
                 }
             },
@@ -105,7 +117,7 @@ internal class IntellijResultsPanel(
                     )
             ).joinToString("\n\n")
         detail.caretPosition = 0
-        buttons.values.forEach { it.isEnabled = current != null }
+        buttons.values.forEach { it.isEnabled = current?.isAvailable() == true }
     }
 
     private fun resultGroup(view: ArtefactView): String =

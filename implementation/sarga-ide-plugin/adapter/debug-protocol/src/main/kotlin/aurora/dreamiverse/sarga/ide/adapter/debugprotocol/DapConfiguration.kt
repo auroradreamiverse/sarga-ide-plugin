@@ -4,6 +4,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DebugSessionAdoption
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
@@ -42,6 +43,19 @@ internal class DapConfiguration(
             "Attach to the selected target and exact running build."
         }
         return request
+    }
+
+    fun reviewedSource(arguments: Map<String, Any>): SourceSpan? {
+        val provided = arguments["sargaSource"] ?: return null
+        val source = decode(mapOf("sarga" to provided), SourceSpan::class.java)
+        val uri = requireNotNull(source.uri) { "Select a local source file for the Debug review." }
+        require(
+            uri.scheme == "file" && uri.authority == null &&
+                source.contentDigest?.matches(Regex("[a-f0-9]{64}")) == true,
+        ) {
+            "Use the verified saved source revision from the Debug review."
+        }
+        return source
     }
 
     private fun <T> decode(

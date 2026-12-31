@@ -3,13 +3,13 @@ package aurora.dreamiverse.sarga.ide.service.authoring.analysis
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.EditorActionSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SdkLanguageAccess
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.InstalledSdkInputs
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -32,7 +32,7 @@ class AnalysisServiceIntegrationTest {
     @Test
     fun reportsDiagnosticsAgainstTheLatestUnsavedDocument() {
         SargaSdkAdapter().use { sdk ->
-            val saved = starter(sdk)
+            val saved = authoredSource()
             val source = saved.copy(version = 3, text = saved.text + "\nfun unfinishedPreview(")
             val service = AnalysisService(sdk)
             val action = SourceQuery(source, "definition", 4, null, null, null)
@@ -59,7 +59,7 @@ class AnalysisServiceIntegrationTest {
     @Test
     fun completesNavigatesAndPreviewsARenameUsingTheSameUnsavedSource() {
         SargaSdkAdapter().use { sdk ->
-            val saved = starter(sdk)
+            val saved = authoredSource()
             val text = saved.text + "\nfun shadeValue() = 1\nfun frameShade() = shadeValue()\n"
             val source = saved.copy(version = 8, text = text)
             val offset = text.lastIndexOf("shadeValue") + 2
@@ -96,7 +96,7 @@ class AnalysisServiceIntegrationTest {
     @Test
     fun dropsARealSdkAnalysisWhenItsBufferClosesBeforeTheResponseIsDelivered() {
         SargaSdkAdapter().use { sdk ->
-            val source = starter(sdk)
+            val source = authoredSource()
             val received = CountDownLatch(1)
             val deliver = CountDownLatch(1)
             val language =
@@ -131,7 +131,7 @@ class AnalysisServiceIntegrationTest {
     @Test
     fun preservesTheConnectionDiagnosticWhenTheSelectedSdkIsUnavailable() {
         SargaSdkAdapter().use { sdk ->
-            val saved = starter(sdk)
+            val saved = authoredSource()
             val missing = root.resolve("missing-sdk")
             val source = saved.copy(target = saved.target.copy(sdk = missing.toString()))
             val result = AnalysisService(sdk).update(source)
@@ -145,7 +145,7 @@ class AnalysisServiceIntegrationTest {
     @Test
     fun reviewsAGameplayMemberUsingTheLatestUnsavedInterfaceFromTheSameTarget() {
         SargaSdkAdapter().use { sdk ->
-            val saved = starter(sdk)
+            val saved = authoredSource()
             val source =
                 saved.copy(
                     version = 7,
@@ -188,30 +188,13 @@ class AnalysisServiceIntegrationTest {
         }
     }
 
-    private fun starter(sdk: SargaSdkAdapter): SourceSnapshot {
+    private fun authoredSource(): SourceSnapshot {
         val directory = root.toRealPath()
         val binary = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
         val workspace = WorkspaceRef("gallery", directory.toUri(), 1)
-        val request =
-            ScaffoldRequest(
-                workspace,
-                directory.toUri(),
-                "gallery",
-                "project",
-                binary,
-                SourceDialect.KOTLIN,
-                "default",
-                emptyList(),
-                emptySet(),
-                emptyList(),
-                wrapper = true,
-            )
-        for (file in value(sdk.prepareScaffold(request))) {
-            val path = directory.resolve(file.relativePath)
-            Files.createDirectories(path.parent)
-            Files.write(path, file.content.toByteArray())
-        }
-        val path = directory.resolve("src/main/sarga/example/Main.sarga")
+        val inputs = InstalledSdkInputs(binary)
+        inputs.writeIdentity(directory)
+        val path = inputs.copySample(directory, "src/main/sarga/example/Main.sarga")
         val target = TargetRef(workspace, ":", "main", binary, "gallery-graph", SourceDialect.KOTLIN)
         return SourceSnapshot(target, path.toUri(), 1, Files.readString(path))
     }

@@ -65,9 +65,9 @@ internal class IntellijGameSelectionTest : IntellijSdkPlatformTestCase() {
                     .single { it.entryId == ":course-play" }
             val pack =
                 context.actions
-                    .single { it.id == "game.package" }
+                    .single { it.id == "game.build" }
                     .candidates
-                    .single()
+                    .single { it.buildAction?.id == "unreal-package-course" }
             val role = checkNotNull(run.role)
             assertEquals("unreal-package-course", run.buildAction?.id)
             assertEquals("unreal-package-course", pack.buildAction?.id)

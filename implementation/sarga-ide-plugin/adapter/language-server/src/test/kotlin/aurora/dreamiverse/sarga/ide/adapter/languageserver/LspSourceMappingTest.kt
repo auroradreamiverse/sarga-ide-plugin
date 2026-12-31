@@ -9,15 +9,21 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceMatch
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import org.eclipse.lsp4j.CompletionCapabilities
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.InsertTextFormat
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.SemanticTokensCapabilities
+import org.eclipse.lsp4j.ServerCapabilities
+import org.eclipse.lsp4j.SignatureHelpCapabilities
 import org.eclipse.lsp4j.SymbolKind
+import org.eclipse.lsp4j.TextDocumentClientCapabilities
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -271,6 +277,87 @@ class LspSourceMappingTest {
         val mapped = LspSourceMapping(documents).semantic(tokens, document, listOf("function", "property"))
         assertEquals(listOf(0, 0, 4, 0, 0, 1, 0, 4, 1, 0), mapped.data)
         assertEquals("3", mapped.resultId)
+    }
+
+    @Test
+    fun `uses native semantic scopes only for SDK reported build roles`() {
+        val uri = root.resolve("Studio.sarga").toUri()
+        val document = LspDocuments()
+        val source = document.open(uri, 7, "Ring Studio Delivery")
+        val tokens =
+            listOf(
+                SourceMatch("Ring", "sarga.component", SourceSpan(uri, 7, SourceRange(0, 4)), null),
+                SourceMatch("Studio", "sarga.assembly", SourceSpan(uri, 7, SourceRange(5, 11)), null),
+                SourceMatch("Delivery", "sarga.pipeline", SourceSpan(uri, 7, SourceRange(12, 20)), null),
+            )
+        val encoded = LspSourceMapping(document).semantic(tokens, source, listOf("class", "struct", "namespace"))
+        assertEquals(listOf(0, 0, 4, 0, 0, 0, 5, 6, 1, 0, 0, 7, 8, 2, 0), encoded.data)
+        assertEquals("function", declaredRoleToken("function"))
+    }
+
+    @Test
+    fun `negotiates native completion signature help and semantic tokens for a static client`() {
+        val server = ServerCapabilities()
+        val capabilities =
+            TextDocumentClientCapabilities().apply {
+                completion = CompletionCapabilities().apply { dynamicRegistration = false }
+                signatureHelp = SignatureHelpCapabilities().apply { dynamicRegistration = false }
+                semanticTokens = SemanticTokensCapabilities().apply { dynamicRegistration = false }
+            }
+        advertiseStaticAuthoring(server, capabilities)
+        assertEquals(listOf("."), server.completionProvider.triggerCharacters)
+        assertEquals(listOf("(", ","), server.signatureHelpProvider.triggerCharacters)
+        assertEquals(SargaTextDocumentService.tokenTypes, server.semanticTokensProvider.legend.tokenTypes)
+    }
+
+    @Test
+    fun `uses the compiler declaration extent and keeps the selected name inside it`() {
+        val uri = root.resolve("Studio.sarga").toUri()
+        val documents = LspDocuments()
+        val opened = documents.open(uri, 5, "class Studio {\n    val lights = 4\n}")
+        val name = SourceSpan(uri, 5, SourceRange(6, 12))
+        val extent = SourceSpan(uri, 5, SourceRange(0, opened.text.length))
+        val symbol = SourceMatch("Studio", "class", name, null, declaration = extent)
+        val mapper = LspSourceMapping(documents)
+        val outline = checkNotNull(mapper.outline(symbol, opened, SymbolKind.Class))
+        assertEquals(Range(Position(0, 6), Position(0, 12)), outline.selectionRange)
+        assertEquals(Range(Position(0, 0), Position(2, 1)), outline.range)
+        val stale = symbol.copy(declaration = extent.copy(revision = 4))
+        assertEquals(outline.selectionRange, mapper.outline(stale, opened, SymbolKind.Class)?.range)
+        val detached = symbol.copy(source = name.copy(revision = 4))
+        assertNull(mapper.outline(detached, opened, SymbolKind.Class))
+    }
+
+    @Test
+    fun `rejects the whole formatting response if an edit crosses the reviewed selection`() {
+        val uri = root.resolve("Studio.sarga").toUri()
+        val documents = LspDocuments()
+        val document = documents.open(uri, 5, "  studio(1)\n  publish()")
+        val mapper = LspSourceMapping(documents)
+        val selection = SourceRange(2, 11)
+        val inside = SourceEdit(SourceSpan(uri, 5, SourceRange(9, 10)), "2")
+        val outside = SourceEdit(SourceSpan(uri, 5, SourceRange(13, 14)), "")
+        assertEquals(1, sourceRangeEdits(mapper, document, selection, listOf(inside)).size)
+        assertTrue(sourceRangeEdits(mapper, document, selection, listOf(inside, outside)).isEmpty())
+    }
+
+    @Test
+    fun `presents SDK signature parameters and ignores an invalid active index`() {
+        val uri = root.resolve("Render.sarga").toUri()
+        val source = SourceSpan(uri, 5, SourceRange(0, 11))
+        val signature =
+            SourceMatch(
+                "renderStill(output, frame)",
+                "signatureHelp",
+                source,
+                null,
+                parameters = listOf("output", "frame"),
+                activeParameter = 1,
+            )
+        val mapped = editorSignature(signature)
+        assertEquals(listOf("output", "frame"), mapped.parameters.map { it.label.left })
+        assertEquals(1, mapped.activeParameter)
+        assertNull(editorSignature(signature.copy(activeParameter = 2)).activeParameter)
     }
 
     @Test

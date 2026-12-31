@@ -4,7 +4,27 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 /** Exposes the open, import, target selection and creation interactions. */
-interface ProjectClientApi {
+interface ProjectClientApi : ProjectScaffoldingClientApi {
+    /** Reviews the current declared producer and its exact authored inputs. */
+    val buildItemReview: BuildItemReviewer get() = BuildItemReviewer.Unavailable
+
+    /** Resolves the canonical authored source for the selected build item. */
+    fun buildItemSource(query: BuildItemSourceQuery): Result<SourceSpan> =
+        Result.failure(
+            listOf(Diagnostic("project.item-source", "error", "Authored source is unavailable.", null, null, null)),
+        )
+
+    /** Reads the measurement set declared by the selected build item. */
+    fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
+        Result.failure(
+            listOf(
+                Diagnostic("project.measurement-set", "error", "Measurement sets are unavailable.", null, null, null),
+            ),
+        )
+
+    /** Reads the current published build-item hierarchy without invoking a build. */
+    fun buildHierarchy(workspace: WorkspaceRef): Result<BuildHierarchy> = Result.success(BuildHierarchy(emptyList()))
+
     fun openPresentation(root: Uri): Result<PresentationWorkspaceSnapshot> =
         Result.failure(listOf(Diagnostic("PRESENTATION_PROJECT_UNAVAILABLE", "error",
             "The workspace does not expose a Presentation project.", null, null, null)))
@@ -27,11 +47,6 @@ interface ProjectClientApi {
     fun current(workspace: WorkspaceRef): Result<ProjectSnapshot>
     fun forSource(workspace: WorkspaceRef, uri: Uri): Result<List<TargetModel>>
 
-    /** Lists starters in the current workspace for the selected creation context. */
-    fun starters(query: ScaffoldStarterQuery): Result<List<ScaffoldStarter>>
-
-    fun preview(request: ScaffoldRequest): Result<ScaffoldPlan>
-    fun create(plan: ScaffoldPlan, grant: ActionGrant): Result<Uri>
     fun close(workspace: WorkspaceRef): Unit
 
     companion object {

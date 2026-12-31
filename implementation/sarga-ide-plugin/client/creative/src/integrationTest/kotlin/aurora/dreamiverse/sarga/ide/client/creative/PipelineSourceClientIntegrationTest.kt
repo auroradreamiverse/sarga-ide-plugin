@@ -8,10 +8,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceClie
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.InstalledSdkInputs
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import aurora.dreamiverse.sarga.ide.service.creative.artefacts.ArtefactService
 import aurora.dreamiverse.sarga.ide.service.creative.assets.AssetService
@@ -45,7 +45,7 @@ class PipelineSourceClientIntegrationTest {
         val output = project.resolve("ActingPreview.sarga")
 
         SargaSdkAdapter().use { adapter ->
-            writeIdentity(adapter, workspace, sdk)
+            InstalledSdkInputs(sdk).writeIdentity(Path.of(workspace.root))
             val service = PipelineService(success(adapter.pipelineSources(workspace, sdk)))
             val client: PipelineSourceClientApi = PipelineSourceClient(service)
             assertTrue(success(client.validatePipelineSource(input)).none { it.severity == "error" })
@@ -111,7 +111,7 @@ class PipelineSourceClientIntegrationTest {
         )
 
         SargaSdkAdapter().use { adapter ->
-            writeIdentity(adapter, workspace, sdk)
+            InstalledSdkInputs(sdk).writeIdentity(Path.of(workspace.root))
             val providers = success(adapter.bind(target))
             val boards = StoryboardService(providers.storyboards)
             val media = MediaService(providers.media)
@@ -150,29 +150,6 @@ class PipelineSourceClientIntegrationTest {
         val authoring = reference.resolve("examples/blender/acting/pipelines/preview.yaml")
         val source = Files.copy(authoring, project.resolve("preview.yaml"))
         return PipelineSourceSelection(source.toUri(), digest(source))
-    }
-
-    private fun writeIdentity(
-        adapter: SargaSdkAdapter,
-        workspace: WorkspaceRef,
-        sdk: String,
-    ) {
-        val request =
-            ScaffoldRequest(
-                parent = workspace.root,
-                workspace = workspace,
-                name = "preview-studio",
-                kind = "project",
-                sdk = sdk,
-                dialect = SourceDialect.KOTLIN,
-                starter = "default",
-                modules = emptyList(),
-                capabilities = emptySet(),
-                targets = emptyList(),
-                wrapper = true,
-            )
-        val identity = success(adapter.prepareScaffold(request)).single { it.relativePath == "sarga.build.json" }
-        Files.write(Path.of(workspace.root).resolve(identity.relativePath), identity.content.toByteArray())
     }
 
     private fun digest(file: Path): String =

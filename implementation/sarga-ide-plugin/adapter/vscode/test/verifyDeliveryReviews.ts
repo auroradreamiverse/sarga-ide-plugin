@@ -6,7 +6,8 @@ import { ReadOnlyViews } from "../src/ReadOnlyViews";
 import type { ArtefactRef, TargetRef } from "../src/SargaProtocol";
 import { VsCodeDeliveryViews } from "../src/VsCodeDeliveryViews";
 import { sdkReviews } from "./SdkReviewFixture";
-import { chooseDialogButton, chooseQuickPickItem, dismissQuickInput, fillInputBox } from "./WorkbenchSelection";
+import { chooseDialogButton } from "./WorkbenchSelection";
+import { assertWebview } from "./local/EditorWebviews";
 
 export async function verifyDeliveryReviews(context: vscode.ExtensionContext, root: vscode.Uri, portFile: string): Promise<void> {
     const target: TargetRef = {
@@ -18,8 +19,6 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         formats: ["sarga.artifact.uri"], capabilities: { available: ["submit"], unavailable: {}, revision: "course-provider-1" },
         actions: ["application", "patch"], prerequisites: [], variantId: "development",
     };
-    const unavailable: DeliveryChannel = { ...channel, id: "channel-unavailable", destination: undefined, label: "Unconfigured channel",
-        prerequisites: [{ severity: "error", code: "PROVIDER_UNAVAILABLE", message: "Configure the private delivery provider." }] };
     const patch: ArtefactRef = {
         target, uri: vscode.Uri.joinPath(root, "CoursePatch.zip").toString(),
         identity: "course-patch-digest", receiptId: "course-patch", format: "sarga.artifact.uri",
@@ -44,7 +43,7 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         id: "course-qa-receipt", idempotencyKey: "course-patch-review", providerReceiptId: "provider-qa-id", destination: "Course QA",
     } };
     const current: DeliveryReceipt = { ...submitted, status: "published", receipt: patch };
-    const readOnly: DeliveryChannel = { ...channel, id: "local-package-review", label: "Local package review",
+    const readOnly: DeliveryChannel = { ...channel, id: "local-package-review", label: "Local package review", kind: "local-review",
         destination: undefined, formats: [], actions: [], variantId: undefined,
         capabilities: { ...channel.capabilities, available: [] } };
     const reviewOnly: DeliveryPlan = {
@@ -54,115 +53,55 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
         approvalFingerprint: "course-local-package-review",
         diagnostics: [{ severity: "warning", code: "LOCAL_REVIEW", message: "Only a local package review is available." }],
     };
-    const channels = { method: "sarga/delivery/channels", input: target, result: [channel, unavailable, readOnly] };
-    const outputs = { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined }, result: {
-        revision: "patch-inventory", items: [
-            { ref: { ...patch, receiptId: "stale-patch" }, metadata: { availability: "stale", variantId: "development" } },
-            { ref: { ...patch, receiptId: "shipping-patch" }, metadata: { availability: "current", variantId: "shipping" } },
-            { ref: { ...patch, receiptId: "log-output", format: "text/plain" }, metadata: { availability: "current", variantId: "development" } },
-            { ref: { ...patch, receiptId: undefined }, metadata: { availability: "current", variantId: "development" } },
-            { ref: patch, metadata: { availability: "current", variantId: "development" } },
-        ],
-    } };
     const prepare = { method: "sarga/delivery/prepare", input: plan.request, result: plan };
+    const wrongPackage = { ...patch, identity: "other-package-digest" };
+    const unrelated = { ...current, plan: { ...plan, request: { ...plan.request, outputs: [wrongPackage] } } };
     const sdk = sdkReviews(target, [
-        channels,
-        channels,
-        outputs,
         prepare,
         { method: "sarga/delivery/submit", input: { selection: plan }, grantAction: "delivery.submit",
             grantFingerprint: plan.approvalFingerprint, result: submitted },
         { method: "sarga/delivery/status", input: { target, receipt: submitted }, result: current },
-        channels,
-        { method: "sarga/artefacts/list", input: { target, format: undefined, cursor: undefined }, result: {
-            revision: "local-inventory", items: [{ ref: patch, metadata: { availability: "current" } }],
-        } },
+        { method: "sarga/delivery/status", input: { target, receipt: current }, result: unrelated },
         { method: "sarga/delivery/prepare", input: reviewOnly.request, result: reviewOnly },
-        channels,
-        channels,
-        channels, outputs,
-        channels, outputs, prepare,
         prepare,
     ]);
     const storage = context.workspaceState;
     const views = new ReadOnlyViews();
-    let activeTarget: TargetRef | undefined = target;
-    const projects = { activeTarget: async () => activeTarget };
-    let delivery = new VsCodeDeliveryViews(projects, sdk.requests, views, storage);
-    let bindings = delivery.bind();
+    let delivery = new VsCodeDeliveryViews(sdk.requests, views, storage);
     try {
-        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.deliveryStatus", root)),
-            /no retained delivery receipts/u);
-        const rejected = vscode.commands.executeCommand("sarga.reviewDelivery", root);
-        await chooseQuickPickItem(portFile, "Distribution channel", unavailable.label);
-        await rejected;
-        assertEvidence("Configure the private delivery provider.");
+        assert.equal(delivery.hasStatus(patch), false);
+        await assert.rejects(delivery.statusForPackage(patch), /no retained delivery receipt/u);
 
-        const review = vscode.commands.executeCommand("sarga.reviewDelivery", root);
-        await fillInputBox(portFile, "Distribution channel", channel.label);
-        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
-        await chooseQuickPickItem(portFile, "Delivery action", "patch");
-        await chooseQuickPickItem(portFile, "Exact delivery outputs", "CoursePatch.zip", true);
-        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
+        const review = delivery.reviewSelection(plan.request);
         await assertManifest();
         await chooseDialogButton(portFile, "Submit the reviewed outputs?", "Approve");
         await review;
         assertEvidence("queued", "provider-qa-id");
 
-        bindings.forEach(binding => binding.dispose());
-        delivery = new VsCodeDeliveryViews(projects, sdk.requests, views, storage);
-        bindings = delivery.bind();
-        const reopening = vscode.commands.executeCommand("sarga.deliveryStatus", root);
-        await chooseQuickPickItem(portFile, "Retained Sarga delivery", "Course private channel · queued");
-        await reopening;
+        delivery = new VsCodeDeliveryViews(sdk.requests, views, storage);
+        assert.equal(delivery.hasStatus(patch), true);
+        assert.equal(delivery.hasStatus(wrongPackage), false);
+        assert.equal(delivery.hasStatus({ ...patch, target: { ...target,
+            workspace: { ...target.workspace, id: "another-workspace-at-the-same-path" },
+        } }), false);
+        await assert.rejects(delivery.statusForPackage(wrongPackage), /no retained delivery receipt/u);
+        await delivery.statusForPackage(patch);
         assertEvidence("published", "provider-qa-id", patch.uri);
+        await assert.rejects(delivery.statusForPackage(patch), /different delivery receipt/u);
 
-        const preview = vscode.commands.executeCommand("sarga.reviewDelivery", root);
-        await fillInputBox(portFile, "Distribution channel", readOnly.label);
-        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
-        await chooseQuickPickItem(portFile, "Exact delivery outputs", "CoursePatch.zip", true);
-        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
-        await preview;
-        assertEvidence("Only a local package review is available.", readOnly.label);
+        await delivery.reviewSelection(reviewOnly.request);
+        await assertWebview(portFile, "Sarga delivery review",
+            'document.body.textContent.includes("Ready for manual handoff") && ' +
+            'document.body.textContent.includes("Only a local package review is available.") && ' +
+            'document.querySelector("button")?.textContent === "Reveal Package"');
 
-        const cancel = vscode.commands.executeCommand("sarga.reviewDelivery", root);
-        await dismissQuickInput(portFile, "Distribution channel");
-        await cancel;
-
-        const cancelAction = vscode.commands.executeCommand("sarga.reviewDelivery", root);
-        await chooseQuickPickItem(portFile, "Distribution channel", channel.label);
-        await dismissQuickInput(portFile, "Delivery action");
-        await cancelAction;
-        const cancelPackage = vscode.commands.executeCommand("sarga.reviewDelivery", root);
-        await chooseQuickPickItem(portFile, "Distribution channel", channel.label);
-        await chooseQuickPickItem(portFile, "Delivery action", "patch");
-        await dismissQuickInput(portFile, "Exact delivery outputs");
-        await cancelPackage;
-        const cancelApproval = vscode.commands.executeCommand("sarga.reviewDelivery", root);
-        await chooseQuickPickItem(portFile, "Distribution channel", channel.label);
-        await chooseQuickPickItem(portFile, "Delivery action", "patch");
-        await chooseQuickPickItem(portFile, "Exact delivery outputs", "CoursePatch.zip", true);
-        await vscode.commands.executeCommand("workbench.action.acceptSelectedQuickOpenItem");
-        await chooseDialogButton(portFile, "Submit the reviewed outputs?", "Cancel");
-        await cancelApproval;
-
-        const cancelStatus = vscode.commands.executeCommand("sarga.deliveryStatus", root);
-        await dismissQuickInput(portFile, "Retained Sarga delivery");
-        await cancelStatus;
-        activeTarget = { ...target, target: "another-package" };
-        await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.deliveryStatus", root)),
-            /no retained delivery receipts/u);
-        activeTarget = undefined;
-        await vscode.commands.executeCommand("sarga.reviewDelivery", root);
-        await vscode.commands.executeCommand("sarga.deliveryStatus", root);
-        const exactPackage = delivery.reviewSelection(plan.request);
+        const cancelApproval = delivery.reviewSelection(plan.request);
         await assertManifest();
         assertEvidence("Digest course-patch-digest");
         await chooseDialogButton(portFile, "Submit the reviewed outputs?", "Cancel");
-        await exactPackage;
+        await cancelApproval;
         sdk.verify();
     } finally {
-        bindings.forEach(binding => binding.dispose());
         views.dispose();
     }
 }
@@ -170,7 +109,8 @@ export async function verifyDeliveryReviews(context: vscode.ExtensionContext, ro
 async function assertManifest(): Promise<void> {
     for (let attempt = 0; attempt < 100; attempt++) {
         const document = vscode.window.activeTextEditor?.document;
-        if (document?.uri.scheme === "sarga-evidence" && document.uri.path === "/Sarga delivery review") {
+        if (document?.uri.scheme === "sarga-evidence" && document.uri.path === "/Sarga delivery review" &&
+            document.getText().includes("patch-manifest")) {
             assertEvidence("patch-manifest", "Base receipt · base-manifest · base-digest",
                 "Chunk course-props · 512 bytes", "Dependencies · course-terrain");
             return;

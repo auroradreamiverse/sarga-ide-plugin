@@ -88,7 +88,7 @@ class IntellijLaunchBindingTest {
         assertNull(IntellijRunEntry.from(candidate.copy(target = null), "game.run", null))
         assertNull(IntellijRunEntry.from(candidate.copy(entryId = null), "game.run", null))
         assertNull(IntellijRunEntry.from(candidate.copy(diagnostic = failure), "game.run", null))
-        assertNull(IntellijRunEntry.from(candidate, "game.package", null))
+        assertNull(IntellijRunEntry.from(candidate, "game.build", null))
         val operation =
             checkNotNull(
                 IntellijRunEntry.from(

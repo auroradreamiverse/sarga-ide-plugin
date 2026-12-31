@@ -1,3 +1,4 @@
+import type { BuildItemReview } from "./BuildHierarchyProtocol";
 import type { SourceSpan } from "./ActionContextProtocol";
 import type { PresentationWorkspaceSnapshot } from "./CreativeProtocol";
 
@@ -25,6 +26,7 @@ export interface Diagnostic {
     readonly message: string;
     readonly sourceLocation?: { readonly file: string; readonly line?: number; readonly column?: number };
     readonly logReferences?: readonly string[];
+    readonly log?: ArtefactRef;
 }
 
 export interface CapabilitySet {
@@ -52,6 +54,7 @@ export interface TargetModel {
     readonly resourceOnly?: boolean;
     readonly buildActions: readonly BuildAction[];
     readonly buildActionDiagnostics: readonly Diagnostic[];
+    readonly gameTarget?: { readonly engine: string; readonly engineBaseline: string; readonly target: GameTarget };
 }
 
 export interface ProjectSnapshot {
@@ -62,6 +65,12 @@ export interface ProjectSnapshot {
     readonly problems: readonly Diagnostic[];
     readonly declaredModules?: Readonly<Record<string, string>>;
     readonly presentation?: PresentationWorkspaceSnapshot;
+}
+
+export interface WorkspaceInventoryChange {
+    readonly workspace: WorkspaceRef;
+    readonly sections: readonly ("PIPELINES" | "STORYBOARDS" | "ASSETS" | "RESULTS" | "TESTS")[];
+    readonly sequence: number;
 }
 
 export interface ProjectChange {
@@ -99,6 +108,8 @@ export enum OperationPhase {
 }
 
 export interface WorkflowProgress {
+    readonly detail?: string;
+    readonly elapsed?: string;
     readonly operationId: string;
     readonly sequence: number;
     readonly stage: string;
@@ -127,6 +138,7 @@ export interface ArtefactRef {
     readonly source?: SourceSpan;
     readonly receiptId?: string;
     readonly nativeOperationId?: string;
+    readonly buildEvidence?: { readonly stageId: string; readonly toolchain: string };
     readonly launch?: {
         readonly entries: readonly string[];
         readonly roles: readonly string[];
@@ -185,6 +197,8 @@ export interface BuildRequest {
     readonly declaredAction?: BuildAction;
     readonly inputReceipts?: Readonly<Record<string, ArtefactRef>>;
     readonly destinationId?: string;
+    readonly itemReview?: BuildItemReview;
+    readonly refreshScope?: string;
 }
 
 export interface BuildOutput {
@@ -279,6 +293,7 @@ export interface RunSession {
 }
 
 export interface RuntimeObservation {
+    readonly run?: RunRef;
     readonly mode: string;
     readonly sequence: number;
     readonly revision?: string;
@@ -319,10 +334,12 @@ export interface TestCaseRef {
     readonly target: TargetRef;
     readonly roles: readonly string[];
     readonly gradleTask?: string;
+    readonly source?: SourceSpan;
     readonly native?: {
         readonly catalogueRevision?: string;
         readonly modes: readonly string[];
         readonly destinationIds: readonly string[];
+        readonly eligibleBuildIds?: readonly string[];
         readonly cellChoices: readonly NativeTestChoice[];
         readonly destinations: readonly RunDestination[];
         readonly source?: string;
@@ -371,41 +388,6 @@ export interface TestRunResult {
     readonly diagnostics: readonly Diagnostic[];
 }
 
-export interface ScaffoldRequest {
-    readonly workspace: WorkspaceRef;
-    readonly parent: string;
-    readonly name: string;
-    readonly kind: "project" | "module" | "submodule";
-    readonly sdk: string;
-    readonly dialect: SourceDialect;
-    readonly starter?: "default" | "empty";
-    readonly modules: readonly string[];
-    readonly capabilities: readonly string[];
-    readonly targets: readonly string[];
-    readonly wrapper: boolean;
-    readonly parentModule?: string;
-    readonly selectedStarter?: ScaffoldStarter;
-    readonly gameSelection?: GameStarterSelection;
-}
-
-export type ScaffoldStarterQuery = Pick<ScaffoldRequest, "workspace" | "parent" | "kind" | "sdk" | "dialect"> & {
-    readonly targetIds?: readonly string[];
-};
-
-export interface ScaffoldStarter {
-    readonly id: string;
-    readonly revision: number;
-    readonly toolchainId: string;
-    readonly wrapperMode: string;
-    readonly parentModuleIds: readonly string[];
-    readonly targetIds: readonly string[];
-    readonly prerequisites: readonly Diagnostic[];
-    readonly catalogueRevision?: string;
-    readonly toolchain?: ScaffoldToolchain;
-    readonly targetFilter?: readonly string[];
-    readonly gameCombinations?: readonly StarterGameCombination[];
-}
-
 export interface GameTarget {
     readonly targetId: string;
     readonly role: string;
@@ -415,60 +397,88 @@ export interface GameTarget {
     readonly toolProfileRevision: string;
 }
 
-export interface GameStarterSelection {
-    readonly combinationId: string;
-    readonly engine: string;
-    readonly engineBaseline: string;
-    readonly moduleIds: readonly string[];
-    readonly targets: readonly GameTarget[];
-}
-
-export interface StarterGameCombination {
-    readonly selection: GameStarterSelection;
-    readonly dialects: readonly SourceDialect[];
-    readonly prerequisites: readonly Diagnostic[];
-}
-
-export interface ScaffoldToolchain {
-    readonly sdkRevision: string;
-    readonly releaseDigest: string;
-    readonly gradleVersion: string;
-    readonly compilerVersion: string;
-    readonly jvmTarget: number;
-}
-
-export interface ScaffoldPlan {
+export interface ScaffoldModuleContext {
     readonly workspace: WorkspaceRef;
+    readonly dialect: SourceDialect;
+    readonly catalogueRevision: string;
+    readonly declarationRevision: string;
+    readonly parents: readonly ScaffoldModuleParent[];
+    readonly layouts: readonly { readonly id: string; readonly label: string }[];
+}
+
+export interface ScaffoldModuleParent {
+    readonly id: string;
+    readonly directory: string;
+}
+
+export interface ScaffoldModuleSelection {
+    readonly workspace: WorkspaceRef;
+    readonly catalogueRevision: string;
+    readonly declarationRevision: string;
+    readonly parent: ScaffoldModuleParent;
+    readonly layoutId: string;
+    readonly name: string;
+}
+
+interface ScaffoldModuleFingerprint {
+    readonly algorithm: string;
+    readonly digest: string;
+}
+
+export interface ScaffoldModulePlan {
+    readonly selection: ScaffoldModuleSelection;
+    readonly module: { readonly id: string; readonly directory: string; readonly targetId?: string; readonly targetKind?: string };
     readonly destination: string;
-    readonly fingerprint: string;
-    readonly changes: readonly {
-        readonly path: string;
-        readonly before?: { readonly algorithm: string; readonly digest: string };
-        readonly after: { readonly content: readonly number[] };
-        readonly executable: boolean;
+    readonly directories: readonly string[];
+    readonly files: readonly { readonly relativePath: string; readonly before?: ScaffoldModuleFingerprint;
+        readonly after: ScaffoldModuleFingerprint }[];
+    readonly revision: string;
+}
+
+export interface ScaffoldProjectCatalogue {
+    readonly revision: string;
+    readonly projectTypes: readonly ScaffoldProjectType[];
+    readonly sharedModuleLayouts: readonly ScaffoldLayoutOption[];
+}
+
+export interface ScaffoldProjectType {
+    readonly id: string;
+    readonly label: string;
+    readonly layouts: readonly ScaffoldLayoutOption[];
+}
+
+export interface ScaffoldLayoutOption {
+    readonly id: string;
+    readonly label: string;
+    readonly revision: number;
+    readonly dialects: readonly ("kotlin" | "java")[];
+    readonly folderFields: readonly { readonly id: string; readonly label: string; readonly suggestedName: string;
+        readonly dialects: readonly ("kotlin" | "java")[] }[];
+    readonly profiles: readonly { readonly id: string; readonly label: string; readonly revision: number }[];
+}
+
+export interface ScaffoldProjectSelection {
+    readonly catalogueRevision: string;
+    readonly typeId: string;
+    readonly layoutId: string;
+    readonly projectName: string;
+    readonly location: string;
+    readonly dialect: "kotlin" | "java";
+    readonly folderNames: Readonly<Record<string, string>>;
+    readonly profileId?: string;
+}
+
+export interface ScaffoldProjectReview {
+    readonly selection: ScaffoldProjectSelection;
+    readonly destination: string;
+    readonly directories: readonly string[];
+    readonly files: readonly string[];
+    readonly modules: readonly {
+        readonly id: string;
+        readonly directory: string;
+        readonly targetId?: string;
+        readonly targetKind?: string;
+        readonly dependencies: readonly string[];
     }[];
-    readonly diagnostics: readonly Diagnostic[];
-    readonly review?: {
-        readonly selection?: {
-            readonly kind: string;
-            readonly dialect: SourceDialect;
-            readonly starter: ScaffoldStarter;
-            readonly parentModuleId?: string;
-            readonly gameSelection?: GameStarterSelection;
-        };
-        readonly files: readonly {
-            readonly path: string;
-            readonly before?: { readonly algorithm: string; readonly digest: string };
-            readonly after: { readonly algorithm: string; readonly digest: string };
-        }[];
-        readonly registrations: readonly {
-            readonly moduleId: string;
-            readonly targetIds: readonly string[];
-            readonly gameTargets?: readonly {
-                readonly engine: string;
-                readonly engineBaseline: string;
-                readonly target: GameTarget;
-            }[];
-        }[];
-    };
+    readonly revision: string;
 }

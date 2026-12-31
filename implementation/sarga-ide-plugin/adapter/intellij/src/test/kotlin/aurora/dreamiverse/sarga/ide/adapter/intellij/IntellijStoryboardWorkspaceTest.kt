@@ -2,6 +2,7 @@ package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.util.Disposer
+import com.intellij.util.ui.UIUtil
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -10,6 +11,8 @@ import org.junit.jupiter.api.Test
 import java.awt.Container
 import javax.swing.JButton
 import javax.swing.JLabel
+import javax.swing.JRootPane
+import javax.swing.JSplitPane
 import javax.swing.SwingUtilities
 
 class IntellijStoryboardWorkspaceTest {
@@ -64,4 +67,35 @@ class IntellijStoryboardWorkspaceTest {
             else if (item is Container) listOfNotNull(runCatching { button(item, text) }.getOrNull()).asSequence()
             else emptySequence()
         }.first()
+
+    @Test
+    fun fullScreenUsesOnlyTheFocusedPaneAndRestoresTheSameComparisonComponents() {
+        SwingUtilities.invokeAndWait {
+            val player = IntellijStoryboardWorkspace()
+            val left = JLabel("Left board")
+            val right = JLabel("Right board")
+            player.replace(player.begin()) { left to null }
+            button(player.component, "Split view").doClick()
+            player.replace(player.begin()) { right to null }
+            val root = JRootPane().apply { contentPane.add(player.component) }
+            val comparison = checkNotNull(UIUtil.findComponentOfType(player.component, JSplitPane::class.java))
+            comparison.setSize(1_200, 800)
+            val firstPane = comparison.leftComponent
+            val secondPane = comparison.rightComponent
+
+            root.putClientProperty(STORYBOARD_FULL_SCREEN, true)
+            comparison.doLayout()
+            assertFalse(firstPane.isVisible)
+            assertTrue(secondPane.isVisible)
+            assertEquals(1_200, secondPane.width)
+            assertEquals(800, secondPane.height)
+
+            root.putClientProperty(STORYBOARD_FULL_SCREEN, false)
+            comparison.doLayout()
+            assertTrue(firstPane.isVisible)
+            assertTrue(secondPane.isVisible)
+            assertEquals(listOf(left, right), labels(comparison))
+            Disposer.dispose(player)
+        }
+    }
 }

@@ -17,10 +17,10 @@ import javax.swing.ImageIcon
 
 internal class IntellijBlenderMediaTest : IntellijSdkPlatformTestCase() {
     fun testApprovedRenderShowsThePublishedFrameAndReopensItsReceipt() =
-        withMedia("SARGA_BLENDER_RENDER_SOURCE_RECEIPT", "sarga.blender.native-asset-bundle") { request, _, window ->
-            val root = checkNotNull(VfsUtil.findFile(Path.of(request.target.workspace.root), true))
-            val creative = project.service<IntellijCreativeViews>()
-            select("Sarga Media Source") { labels -> labels.single { it.endsWith(request.source.uri.toString()) } }
+        withMedia(
+            "SARGA_BLENDER_RENDER_SOURCE_RECEIPT",
+            "sarga.blender.native-asset-bundle",
+        ) { request, media, window ->
             select("Sarga Render Product and Profile") { labels ->
                 labels.single { it == "main · sarga.blender.render-tool · beauty" }
             }
@@ -36,7 +36,7 @@ internal class IntellijBlenderMediaTest : IntellijSdkPlatformTestCase() {
                     assertTrue(prompt.contains("within 0:0"))
                     "0:0"
                 }) {
-                    interact(720_000) { creative.media(root, render = true) }
+                    interact(720_000) { media.render(request) }
                 }
             } finally {
                 TestDialogManager.setTestDialog(previous)
@@ -59,8 +59,7 @@ internal class IntellijBlenderMediaTest : IntellijSdkPlatformTestCase() {
                 }
             assertNotNull(output.ref.receiptId)
 
-            select("Sarga Media Source") { labels -> labels.single { it.endsWith(output.ref.uri.toString()) } }
-            withInput({ frameInput(it, "0") }) { interact { creative.media(root, render = false) } }
+            withInput({ frameInput(it, "0") }) { interact { media.preview(request.copy(source = output.ref)) } }
             val panel = checkNotNull(window.contentManager.selectedContent)
             assertEquals("Sarga Media", panel.displayName)
             val image = checkNotNull(UIUtil.findComponentOfType(panel.component, JBLabel::class.java))

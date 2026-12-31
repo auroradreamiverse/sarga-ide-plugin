@@ -19,9 +19,43 @@ internal class SourceLineageReader(
     private val clients: SargaClientComposition,
 ) {
     fun receipts(query: ArtefactQuery): Result<Page<ArtefactView>> =
-        selected(query.target, query.source) { _, _ ->
-            clients.useClients(query.target) { it.creative.artefacts(query) }
+        if (query.selection?.sourceSelector == null) {
+            selected(query.target, query.source) { _, _ ->
+                clients.useClients(query.target) { it.creative.artefacts(query) }
+            }
+        } else {
+            producerReceipts(query)
         }
+
+    private fun producerReceipts(query: ArtefactQuery): Result<Page<ArtefactView>> {
+        val pinned = query.source
+        val producer = checkNotNull(query.selection)
+        val file = pinned?.uri?.let(::localPath)?.let(sources::saved)
+        if (pinned == null || file == null || pinned.contentDigest != file.span.contentDigest) return stale()
+        return selected(query.target, file.span) { _, source ->
+            when (val declarations = clients.sourceRunEntries(source.snapshot(query.target), null)) {
+                is Result.Failure -> {
+                    declarations
+                }
+
+                is Result.Success -> {
+                    val entry =
+                        declarations.value.singleOrNull {
+                            it.selector == producer.sourceSelector && it.declaration.range == pinned.range
+                        }
+                    if (entry == null) {
+                        stale()
+                    } else {
+                        val exact = source.pin(entry.declaration)
+                        val scope = producer.copy(singleSourceDeclaration = declarations.value.size == 1)
+                        clients.useClients(query.target) {
+                            it.creative.artefacts(query.copy(source = exact, selection = scope))
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fun sourceFingerprint(
         workspace: WorkspaceRef,

@@ -1,11 +1,9 @@
-import { posix } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
-import { DeliveryChannel, DeliveryPackageManifest, DeliveryPlan, DeliveryReceipt } from "./CreativeProtocol";
-import { ReadOnlyViews } from "./ReadOnlyViews";
-import { TargetRef } from "./SargaProtocol";
+import { type ArtefactView, type DeliveryChannel, DeliveryPackageManifest, DeliveryPlan, DeliveryReceipt } from "./CreativeProtocol";
+import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
+import { ArtefactRef, TargetRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
-import { readSavedArtefacts } from "./SavedArtefacts";
-import { VsCodeProjectActions } from "./VsCodeProjectActions";
 
 const receiptStore = "sarga.deliveryReceipts";
 
@@ -13,8 +11,7 @@ export class VsCodeDeliveryViews {
     private readonly retained = new Map<string, DeliveryReceipt>();
 
     constructor(
-        private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
-        private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
+        private readonly requests: Pick<SargaRequests, "read" | "run">,
         private readonly views: ReadOnlyViews,
         private readonly storage: vscode.Memento,
     ) {
@@ -23,50 +20,19 @@ export class VsCodeDeliveryViews {
         }
     }
 
-    bind(): vscode.Disposable[] {
-        return [
-            this.requests.command("sarga.reviewDelivery", location => this.review(location)),
-            this.requests.command("sarga.deliveryStatus", location => this.status(location)),
-        ];
-    }
-
-    private async review(location: unknown): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        if (!target) return;
-        const channels = await this.requests.read<readonly DeliveryChannel[]>("sarga/delivery/channels", target);
-        const channel = (await vscode.window.showQuickPick(channels.map(item => ({
-            label: item.label,
-            description: item.destination ?? item.kind,
-            detail: [...item.formats, ...item.prerequisites.map(diagnostic => diagnostic.message)].join(" · "),
-            item,
-        })), { title: "Distribution channel" }))?.item;
-        if (!channel) return;
-        if (channel.prerequisites.some(diagnostic => diagnostic.severity === "error")) {
-            await this.views.open(channel.label, channel.prerequisites.map(diagnostic => diagnostic.message).join("\n"));
-            return;
-        }
-        const action = channel.actions.length > 1
-            ? await vscode.window.showQuickPick([...channel.actions], { title: "Delivery action" })
-            : channel.actions[0];
-        if (channel.actions.length && !action) return;
-        const refs = (await readSavedArtefacts(this.requests, target))
-            .filter(({ metadata, ref }) => (!metadata.availability || metadata.availability === "current") &&
-                (!channel.variantId || metadata.variantId === channel.variantId) &&
-                (!channel.formats.length || channel.formats.includes(ref.format)) &&
-                (!channel.actions.length || !!ref.receiptId)).map(({ ref }) => ref);
-        const picked = await vscode.window.showQuickPick(refs.map(ref => ({
-            label: posix.basename(vscode.Uri.parse(ref.uri).path) || ref.format,
-            description: ref.format, detail: [ref.receiptId ?? ref.identity, ref.uri].join(" · "), ref,
-        })), { title: "Exact delivery outputs", canPickMany: true });
-        if (!picked?.length) return;
-        await this.reviewSelection({ target, channelId: channel.id, outputs: picked.map(item => item.ref), actionId: action });
-    }
-
-    async reviewSelection(selection?: DeliveryPlan["request"]): Promise<void> {
+    async reviewSelection(selection?: DeliveryPlan["request"], expected?: DeliveryChannel): Promise<void> {
         if (!selection?.outputs.length) throw new Error("Select the exact saved package and delivery destination.");
         const plan = await this.requests.read<DeliveryPlan>("sarga/delivery/prepare", selection);
+        if (!isDeepStrictEqual(plan.request, selection) || plan.channel.id !== selection.channelId ||
+            (expected && (expected.kind !== plan.channel.kind || expected.destination !== plan.channel.destination ||
+                expected.requirementsRevision !== plan.channel.requirementsRevision ||
+                expected.capabilities.revision !== plan.channel.capabilities.revision))) {
+            throw new Error("Sarga returned a different delivery selection. Review the current channel.");
+        }
         const detail = [
-            plan.channel.destination ?? plan.channel.label,
+            plan.channel.label, plan.channel.destination,
+            ...new Set(plan.request.outputs.flatMap(ref => ref.launch
+                ? [ref.launch.platform && `Platform · ${ref.launch.platform}`, `Build variant · ${ref.launch.variant}`] : [])),
             plan.native && `Action · ${plan.native.actionId} · Build variant · ${plan.native.variantId}`,
             ...plan.request.outputs.map(ref => {
                 const artifact = plan.native?.packages.find(item => item.receiptId === ref.receiptId);
@@ -75,7 +41,12 @@ export class VsCodeDeliveryViews {
             }),
             ...(plan.native?.packageManifests ?? []).map(manifestDetails),
         ].filter(Boolean).join("\n");
-        await this.views.open("Sarga delivery review", [detail, ...plan.diagnostics.map(item => item.message)].join("\n"));
+        const description = [detail, ...plan.diagnostics.map(item => item.message)].join("\n");
+        if (plan.channel.kind === "local-review" && !plan.diagnostics.some(item => item.severity === "error")) {
+            this.showManualHandoff(plan, description);
+            return;
+        }
+        await this.views.open("Sarga delivery review", description);
         if (!plan.channel.capabilities.available.includes("submit") || plan.diagnostics.some(item => item.severity === "error")) return;
         const grant = await reviewGrant(selection.target.workspace, "delivery.submit", plan.approvalFingerprint, "Submit the reviewed outputs?", detail);
         if (!grant) return;
@@ -83,23 +54,61 @@ export class VsCodeDeliveryViews {
         await Promise.all([this.remember(receipt), this.show(receipt)]);
     }
 
-    private async status(location: unknown): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        if (!target) return;
-        const choices = [...this.retained.values()]
-            .filter(receipt => sameTarget(receipt.plan.request.target, target))
-            .reverse()
-            .map(receipt => ({
-                label: `${receipt.plan.channel.label} · ${receipt.status}`,
-                description: receipt.native?.destination,
+    private showManualHandoff(plan: DeliveryPlan, detail: string): void {
+        const files = plan.request.outputs;
+        const buttons = files.map((ref, index) => {
+            const label = ref.format === "sarga-delivery-manifest" ? "Reveal Manifest" : "Reveal Package";
+            return `<button data-action="reveal:${index}">${label}</button>`;
+        }).join("");
+        this.views.presentationPanel("Sarga delivery review",
+            `<h1>Ready for manual handoff</h1><pre>${escapeHtml(detail)}</pre>${buttons}`, [], true, event => {
+                if (!/^reveal:\d+$/u.test(event)) return;
+                const ref = files[Number(event.slice("reveal:".length))];
+                if (ref) void this.reveal(ref).catch((failure: unknown) =>
+                    vscode.window.showErrorMessage(failure instanceof Error ? failure.message : String(failure)));
+            });
+    }
+
+    private async reveal(ref: ArtefactRef): Promise<void> {
+        const current = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
+        const uri = vscode.Uri.parse(current.ref.uri);
+        if (!isDeepStrictEqual(current.ref, ref) || uri.scheme !== "file" || uri.authority) {
+            throw new Error("Sarga returned a different saved package or manifest.");
+        }
+        await vscode.commands.executeCommand("revealFileInOS", uri);
+    }
+
+    hasStatus(ref: ArtefactRef): boolean {
+        return this.receiptsForPackage(ref).length > 0;
+    }
+
+    async statusForPackage(ref: ArtefactRef): Promise<void> {
+        const target = ref.target;
+        const choices = this.receiptsForPackage(ref);
+        if (!target || !choices.length) throw new Error("This saved package has no retained delivery receipt.");
+        const selected = choices.length === 1 ? choices[0] :
+            (await vscode.window.showQuickPick(choices.map(receipt => ({
+                label: receipt.plan.channel.label,
+                description: receipt.status,
                 detail: receipt.native?.id,
                 receipt,
-            }));
-        if (!choices.length) throw new Error("This target has no retained delivery receipts in this workspace.");
-        const selected = await vscode.window.showQuickPick(choices, { title: "Retained Sarga delivery" });
+            })), { title: "Delivery receipts for this package" }))?.receipt;
         if (!selected) return;
-        const current = await this.requests.read<DeliveryReceipt>("sarga/delivery/status", { target, receipt: selected.receipt });
+        const current = await this.requests.read<DeliveryReceipt>("sarga/delivery/status", { target, receipt: selected });
+        if (current.native?.id !== selected.native?.id || !this.matchesPackage(current, ref)) {
+            throw new Error("The provider returned a different delivery receipt.");
+        }
         await Promise.all([this.remember(current), this.show(current)]);
+    }
+
+    private receiptsForPackage(ref: ArtefactRef): DeliveryReceipt[] {
+        return [...this.retained.values()].filter(receipt => this.matchesPackage(receipt, ref)).reverse();
+    }
+
+    private matchesPackage(receipt: DeliveryReceipt, ref: ArtefactRef): boolean {
+        return !!ref.target && !!ref.receiptId && sameTarget(receipt.plan.request.target, ref.target) &&
+            receipt.plan.request.outputs.some(output => output.receiptId === ref.receiptId &&
+                output.identity === ref.identity && output.uri === ref.uri && output.format === ref.format);
     }
 
     private async remember(receipt: DeliveryReceipt): Promise<void> {
@@ -141,6 +150,7 @@ function manifestDetails(manifest: DeliveryPackageManifest): string {
 }
 
 function sameTarget(left: TargetRef, right: TargetRef): boolean {
-    return left.workspace.root === right.workspace.root && left.module === right.module && left.target === right.target &&
+    return left.workspace.root === right.workspace.root && left.workspace.id === right.workspace.id &&
+        left.module === right.module && left.target === right.target &&
         left.moduleRoot === right.moduleRoot && left.sdk === right.sdk && left.dialect === right.dialect;
 }

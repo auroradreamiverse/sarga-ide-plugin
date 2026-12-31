@@ -162,6 +162,12 @@ internal class SdkIdeRequests(
 internal const val SDK_IDE_SCHEMA = 1
 internal val sdkIdeJson: ObjectMapper = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
 
+internal fun JsonNode.items(field: String): JsonNode =
+    required(field).also { require(it.isArray) { "Sarga did not return a valid $field list." } }
+
+internal fun JsonNode.strings(field: String): List<String> =
+    items(field).map { checkNotNull(it.textValue()) { "Sarga returned a non-text value in $field." } }
+
 internal fun sdkIdeText(
     node: JsonNode,
     field: String,

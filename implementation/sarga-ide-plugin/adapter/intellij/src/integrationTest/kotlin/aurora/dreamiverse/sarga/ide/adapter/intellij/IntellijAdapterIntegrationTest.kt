@@ -120,33 +120,11 @@ class IntellijAdapterIntegrationTest {
     }
 
     @Test
-    @EnabledIfEnvironmentVariable(named = "SARGA_SDK_EXECUTABLE", matches = ".+")
-    fun packagedIntellijServerDiscoversStartersFromThePinnedSdk() {
-        val root = project("ring-workshop", "kotlin")
-        val location = root.toUri().toString()
-        val sdk = Path.of(checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))).toRealPath()
+    fun packagedIntellijServerReadsTheLocalProjectCatalogue() {
         withPackagedServer(PACKAGED_NATIVE_TIMEOUT_SECONDS) { input, output ->
-            val opened =
-                request(input, output, 2, "sarga/project/open", JsonObject().apply { addProperty("root", location) })
-                    .asJsonObject
-            val selection =
-                JsonObject().apply {
-                    add("workspace", opened.getAsJsonObject("workspace"))
-                    addProperty("parent", location)
-                    addProperty("kind", "project")
-                    addProperty("dialect", "KOTLIN")
-                    addProperty("sdk", sdk.toString())
-                }
-            val choices = request(input, output, 3, "sarga/project/starters", selection).asJsonArray
-            assertTrue(
-                choices.any {
-                    it.asJsonObject
-                        .get("toolchainId")
-                        ?.asString
-                        ?.isNotBlank() == true
-                },
-                "The installed archive must discover a toolchain-backed starter from the exact selected SDK",
-            )
+            val catalogue = request(input, output, 2, "sarga/project/types", JsonObject()).asJsonObject
+            val types = catalogue.getAsJsonArray("projectTypes")
+            assertEquals(listOf("Animation", "Game"), types.map { it.asJsonObject.get("label").asString })
         }
     }
 

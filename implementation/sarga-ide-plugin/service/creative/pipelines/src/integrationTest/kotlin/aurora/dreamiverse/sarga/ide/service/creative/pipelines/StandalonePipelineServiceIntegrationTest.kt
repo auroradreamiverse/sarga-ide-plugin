@@ -5,9 +5,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceFormat
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PipelineSourceSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ScaffoldRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.InstalledSdkInputs
 import aurora.dreamiverse.sarga.ide.integration.sarga.sdk.SargaSdkAdapter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -104,22 +104,7 @@ class StandalonePipelineServiceIntegrationTest {
         val project = root.toRealPath()
         val workspace = WorkspaceRef("acting-preview", project.toUri(), 1)
         val executable = checkNotNull(System.getenv("SARGA_SDK_EXECUTABLE"))
-        val starter =
-            ScaffoldRequest(
-                workspace = workspace,
-                parent = project.toUri(),
-                name = "preview-studio",
-                kind = "project",
-                sdk = executable,
-                dialect = SourceDialect.KOTLIN,
-                starter = "default",
-                modules = emptyList(),
-                capabilities = emptySet(),
-                targets = emptyList(),
-                wrapper = true,
-            )
-        val identity = success(sdk.prepareScaffold(starter)).single { it.relativePath == "sarga.build.json" }
-        Files.write(project.resolve(identity.relativePath), identity.content.toByteArray())
+        InstalledSdkInputs(executable).writeIdentity(project)
         val reference = Path.of(checkNotNull(System.getenv("SARGA_REFERENCE_CHECKOUT")))
         val authored = reference.resolve("examples/blender/acting/pipelines/preview.yaml")
         val source = Files.copy(authored, project.resolve("preview.yaml"))

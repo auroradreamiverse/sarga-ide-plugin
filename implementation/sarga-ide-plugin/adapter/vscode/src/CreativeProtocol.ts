@@ -108,6 +108,7 @@ interface PipelineReceiptLineage {
 }
 
 export interface PipelineRun {
+    readonly graph?: PipelineGraph;
     readonly states: Readonly<Record<string, string>>;
     readonly stageReceipts?: Readonly<Record<string, readonly ArtefactRef[]>>;
     readonly receiptLineage?: readonly PipelineReceiptLineage[];
@@ -427,6 +428,7 @@ export interface DeliveryChannel {
     readonly actions: readonly string[];
     readonly prerequisites: readonly Diagnostic[];
     readonly variantId?: string;
+    readonly requirementsRevision?: string;
 }
 
 export interface DeliveryPlan {

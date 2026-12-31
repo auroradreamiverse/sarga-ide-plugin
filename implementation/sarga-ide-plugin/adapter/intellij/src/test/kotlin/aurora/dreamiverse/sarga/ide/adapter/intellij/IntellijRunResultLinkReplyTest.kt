@@ -66,13 +66,13 @@ internal class IntellijRunResultLinkReplyTest : IntellijNativeReplyTestCase() {
                     withTimeout(12_000) {
                         while (withContext(Dispatchers.EDT) {
                                 window.contentManager.selectedContent?.displayName
-                            } != "Sarga Run Results · client"
+                            } != "Sarga Run"
                         ) {
                             delay(20)
                         }
                     }
                 }
-                val report = evidenceText(window, "Sarga Run Results · client")
+                val report = evidenceText(window, "Sarga Run")
                 assertTrue(report.contains("Run · client-run · client · desktop-packaged"))
                 assertTrue(report.contains(capture.receiptId.orEmpty()))
                 assertTrue(report.contains(capture.identity))

@@ -381,7 +381,6 @@ internal class IntellijCreativeCatalogueReplyTest : IntellijNativeReplyTestCase(
                 IntellijCreativeAction.PIPELINE_RUN to "Select the Sarga pipeline target.",
                 IntellijCreativeAction.PIPELINE_STAGE to "Select the Sarga pipeline target.",
                 IntellijCreativeAction.PIPELINE_SOURCE_USES to "Select the producing or consuming source.",
-                IntellijCreativeAction.ASSET_BROWSE to "Select the Sarga asset target.",
                 IntellijCreativeAction.ASSET_SOURCE to "Select an exact saved Sarga asset.",
                 IntellijCreativeAction.ASSET_PREVIEW to "Select an exact saved Sarga asset.",
             )

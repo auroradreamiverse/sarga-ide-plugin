@@ -1,11 +1,13 @@
 package aurora.dreamiverse.sarga.ide.service.creative.artefacts
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProducerSelection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjection
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactProjectionQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildReceiptEvidence
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchArtefact
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
@@ -241,6 +243,66 @@ class ArtefactFormatResolverTest {
     private fun assertScopeFailure(result: Result<*>) {
         val problem = assertInstanceOf(Result.Failure::class.java, result).diagnostics.single()
         assertEquals("artefact.scope", problem.code)
+    }
+
+    @Test
+    fun producerReceiptsKeepTheExactPipelineGraphAndChangedOutput() {
+        val target = target()
+        val ref = plan.copy(target = target, receiptId = "studio-scene")
+        val pedigree =
+            mapOf(
+                "pipelineRef" to ":lotus-m1-studio-assets",
+                "workflowGraphRevision" to "studio-r9",
+                "stageId" to "studio",
+                "availability" to "replaced",
+            )
+        val exact = ArtefactView(ref, pedigree, emptyList(), emptyList(), null, false, emptyList())
+        val sameStep = exact.copy(metadata = pedigree + ("pipelineRef" to ":lotus-m1-ring"))
+        val earlier = exact.copy(metadata = pedigree + ("workflowGraphRevision" to "studio-r8"))
+        val sessionOnly = exact.copy(ref = ref.copy(receiptId = null))
+        val page = Page(listOf(exact, sameStep, earlier, sessionOnly), "next", "receipt-r9")
+        val scope = ArtefactProducerSelection(pipelineRef = ":lotus-m1-studio-assets", graphRevision = "studio-r9")
+        val query = ArtefactQuery(target, null, null, null, stageId = "studio", selection = scope)
+        assertEquals(Result.Success(page.copy(items = listOf(exact))), resolver.reviewPage(query, page))
+        val cursor = SourceReceiptCursor(query).wrap("next")
+        assertEquals("next", SourceReceiptCursor(query).unwrap(cursor))
+        assertNull(SourceReceiptCursor(query.copy(selection = scope.copy(graphRevision = "studio-r8"))).unwrap(cursor))
+    }
+
+    @Test
+    fun producerSourceRequiresAnExactDeclarationWhenMoreThanOneCanOwnTheFile() {
+        val target = target()
+        val source = SourceSpan(URI("file:///course/src/Band.sarga"), null, Range(90, 110), "a".repeat(64))
+        val ref = plan.copy(target = target, receiptId = "band-render", source = source)
+        val exact = ArtefactView(ref, emptyMap(), emptyList(), emptyList(), null, false, emptyList())
+        val sibling = exact.copy(ref = ref.copy(source = source.copy(range = Range(180, 200))))
+        val fileOnly = exact.copy(ref = ref.copy(source = null), sources = listOf(source.uri))
+        val consumed = fileOnly.copy(metadata = mapOf("pipelineRef" to ":lotus-m1-studio-assets"))
+        val scope = ArtefactProducerSelection(sourceSelector = ":band")
+        val query = ArtefactQuery(target, null, null, null, source = source, selection = scope)
+        val page = Page(listOf(exact, sibling, fileOnly, consumed), null, "receipt-r9")
+        assertEquals(Result.Success(page.copy(items = listOf(exact))), resolver.reviewPage(query, page))
+        val single = query.copy(selection = scope.copy(singleSourceDeclaration = true))
+        assertEquals(Result.Success(page.copy(items = listOf(exact, fileOnly))), resolver.reviewPage(single, page))
+    }
+
+    @Test
+    fun targetAndEntryShareTheInventoryButOnlyTheNamedEntryGetsItsLaunchablePackage() {
+        val target = target()
+        val launch =
+            LaunchArtefact(listOf(":course-play"), listOf("client"), "development", "desktop", platform = "macos")
+        val game = plan.copy(target = target, receiptId = "course-package", launch = launch)
+        val exact = ArtefactView(game, emptyMap(), emptyList(), emptyList(), null, false, emptyList())
+        val servant = launch.copy(entries = listOf(":serve"))
+        val server = exact.copy(ref = game.copy(receiptId = "course-server", launch = servant))
+        val map = exact.copy(ref = game.copy(receiptId = "course-map", launch = null))
+        val page = Page(listOf(exact, server, map), null, "receipt-r9")
+        val query = ArtefactQuery(target, null, null, null, selection = ArtefactProducerSelection())
+        assertEquals(Result.Success(page), resolver.reviewPage(query, page))
+        assertEquals(
+            Result.Success(page.copy(items = listOf(exact))),
+            resolver.reviewPage(query.copy(selection = ArtefactProducerSelection(entryId = ":course-play")), page),
+        )
     }
 
     private fun target(): TargetRef {
