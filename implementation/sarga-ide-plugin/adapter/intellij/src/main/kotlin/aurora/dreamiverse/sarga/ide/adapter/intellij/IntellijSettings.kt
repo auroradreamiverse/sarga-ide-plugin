@@ -1,17 +1,26 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettings
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettingsRecord
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.ComboBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import javax.swing.BoxLayout
 import javax.swing.ButtonGroup
+import javax.swing.JButton
 import javax.swing.JPanel
 import javax.swing.JToggleButton
 
@@ -22,11 +31,12 @@ internal class IntellijSettings(
     private val fileEditor get() = FileEditorManager.getInstance(owner)
     private var file: SargaEditorFile? = null
     private var view: SettingsView? = null
+    private var sequence = 0
 
     fun open(project: ProjectSnapshot?) {
         val existing = file
         if (existing != null && fileEditor.isFileOpen(existing)) {
-            view?.update(project)
+            select(project)
             fileEditor.openFile(existing, true)
             return
         }
@@ -35,16 +45,43 @@ internal class IntellijSettings(
         file = editor
         view = panel
         fileEditor.openFile(editor, true)
+        load(panel, project)
     }
 
     fun select(project: ProjectSnapshot?) {
-        if (file?.let(fileEditor::isFileOpen) == true) view?.update(project)
+        val current = view ?: return
+        if (file?.let(fileEditor::isFileOpen) != true) return
+        if (current.update(project)) load(current, project)
+    }
+
+    private fun load(
+        panel: SettingsView,
+        project: ProjectSnapshot?,
+    ) {
+        val request = ++sequence
+        val workspace = project?.workspace ?: return
+        val requests = owner.service<IntellijRequests>()
+        requests.action {
+            val result =
+                runCatching {
+                    val model = requests.read { it.projectSettings(workspace) }
+                    check(model.workspace == workspace) { "Sarga returned another project revision." }
+                    model
+                }.onFailure { if (it is CancellationException || it is Error) throw it }
+            withContext(Dispatchers.EDT) {
+                if (request == sequence && file?.let(fileEditor::isFileOpen) == true) panel.accept(result)
+            }
+        }
     }
 }
 
 private class SettingsView(
     private var project: ProjectSnapshot?,
 ) {
+    private var model: ProjectSettings? = null
+    private var page = 0
+    private var issue: String? = null
+    private var record: String? = null
     private val heading = JBLabel()
     private val settings =
         JPanel().apply {
@@ -84,8 +121,21 @@ private class SettingsView(
         render()
     }
 
-    fun update(project: ProjectSnapshot?) {
+    fun update(project: ProjectSnapshot?): Boolean {
+        val previous = this.project?.workspace
+        if (previous != project?.workspace) {
+            model = null
+            issue = null
+            if (previous?.root != project?.workspace?.root) record = null
+        }
         this.project = project
+        if (projectScope.isSelected) render()
+        return previous != project?.workspace
+    }
+
+    fun accept(result: Result<ProjectSettings>) {
+        model = result.getOrNull()
+        issue = result.exceptionOrNull()?.message
         if (projectScope.isSelected) render()
     }
 
@@ -101,23 +151,74 @@ private class SettingsView(
             if (current == null) {
                 settings.add(JBLabel("Open a Sarga project to see its settings."))
             } else {
-                val dialect = if (current.dialect == SourceDialect.JAVA) "Java" else "Kotlin"
-                field("Source syntax", dialect, "Project declaration")
-                val sdk = current.active?.sdk
-                field("Active SDK", sdk ?: "Default SDK", if (sdk == null) "Sarga default" else "Project target")
+                renderProject(current)
             }
         }
         settings.revalidate()
         settings.repaint()
     }
 
+    private fun renderProject(project: ProjectSnapshot) {
+        val pages = model?.pages.orEmpty()
+        val current = pages.getOrNull(page)
+        if (current == null) {
+            val dialect = if (project.dialect == SourceDialect.JAVA) "Java" else "Kotlin"
+            field("Source syntax", dialect, "Project declaration")
+            val sdk = project.active?.sdk
+            field("Active SDK", sdk ?: "Default SDK", if (sdk == null) "Sarga default" else "Project target")
+            issue?.let { settings.add(JBLabel(it)) }
+            return
+        }
+        val sections = JPanel(FlowLayout(FlowLayout.LEADING))
+        for ((index, section) in pages.withIndex()) {
+            val tab =
+                JButton(section.title).apply {
+                    isEnabled = index != page
+                    addActionListener {
+                        page = index
+                        record = null
+                        render()
+                    }
+                }
+            sections.add(tab)
+        }
+        settings.add(sections)
+        val selected = current.records.firstOrNull { it.id == record } ?: current.records.firstOrNull()
+        if (current.records.size > 1) {
+            val choose = ComboBox(current.records.map(ProjectSettingsRecord::label).toTypedArray())
+            choose.accessibleContext.accessibleName = "Selection"
+            choose.selectedIndex = current.records.indexOf(selected)
+            choose.addActionListener {
+                record = current.records.getOrNull(choose.selectedIndex)?.id
+                render()
+            }
+            settings.add(choose)
+        }
+        if (selected == null) settings.add(JBLabel("No declarations in this scope."))
+        selected?.fields?.forEach { field(it.label, it.values.ifEmpty { listOf("Unavailable") }, it.source) }
+        current.reason?.let { settings.add(JBLabel(it)) }
+    }
+
     private fun field(
         name: String,
         value: String,
         source: String,
+    ) = field(name, listOf(value), source)
+
+    private fun field(
+        name: String,
+        values: List<String>,
+        source: String,
     ) {
         settings.add(JBLabel(name))
-        settings.add(JBLabel(value).apply { accessibleContext.accessibleName = "$name, $source" })
+        values.forEach { value ->
+            settings.add(
+                JBLabel(value).apply {
+                    accessibleContext.accessibleName =
+                        "$name, $source"
+                },
+            )
+        }
         settings.add(JBLabel(source).apply { foreground = JBUI.CurrentTheme.Label.disabledForeground() })
     }
 }

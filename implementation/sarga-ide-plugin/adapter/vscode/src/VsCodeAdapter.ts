@@ -40,7 +40,7 @@ export class VsCodeAdapter {
     private readonly contextual: VsCodeContextualActions;
     private readonly presentation: VsCodePresentationActivation;
     private readonly views = new ReadOnlyViews();
-    private readonly settings = new VsCodeSettings(this.views);
+    private readonly settings: VsCodeSettings;
     private readonly bindings: vscode.Disposable[] = [];
     private stopping?: Promise<void>;
 
@@ -49,6 +49,7 @@ export class VsCodeAdapter {
         this.source = new VsCodeSourceFeatures(context, this.output);
         const requests = new SargaRequests(this.source.client, this.output);
         this.projects = new VsCodeProjectActions(this.source, requests);
+        this.settings = new VsCodeSettings(this.views, requests);
         this.targetDetails = new VsCodeTargetDetails(this.source, requests, this.views);
         const resultActions = this.buildResultActions(requests);
         this.execution = new VsCodeRunDebugViews(context, requests, this.output, this.views, undefined, resultActions);

@@ -100,14 +100,35 @@ test("uses one Settings editor for the current project and global defaults", asy
     const { ReadOnlyViews } = require("../src/ReadOnlyViews") as typeof import("../src/ReadOnlyViews");
     const { assertWebview, webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
     const views = new ReadOnlyViews();
-    const settings = new VsCodeSettings(views);
+    const settings = new VsCodeSettings(views, {
+        read: async <T>(method: string, input: unknown): Promise<T> => {
+            assert.equal(method, "sarga/project/settings");
+            const workspace = input as { id: string; root: string; revision: number };
+            return { workspace, pages: [
+                { title: "Project", records: [{ id: "project", label: "Project", fields: [
+                    { label: "Source syntax", values: [workspace.id === "beacon-run" ? "Java" : "Kotlin"], source: "Project declaration" },
+                ] }] },
+                { title: "Targets", records: [{ id: "editor", label: "Editor", fields: [
+                    { label: "Platform", values: ["macOS"], source: "Sarga game target" },
+                ] }] },
+            ] } as T;
+        },
+    });
     const kotlin = project(target("lotus-ring"));
-    const java = { ...project(target("beacon-run")), dialect: "JAVA" as const };
+    const beacon = target("beacon-run");
+    const java = project({ ...beacon, dialect: "JAVA", workspace: { ...beacon.workspace, id: "beacon-run", revision: 2 } });
     try {
         settings.open(kotlin);
         await assertWebview(local, "Sarga Settings", 'document.querySelector("output")?.textContent === "Kotlin"');
         settings.select(java);
         await assertWebview(local, "Sarga Settings", 'document.querySelector("output")?.textContent === "Java"');
+        await assertWebview(local, "Sarga Settings", `(() => {
+            const targets = document.querySelector('[data-action="page:1"]');
+            if (!targets) return false;
+            targets.click();
+            return true;
+        })()`);
+        await assertWebview(local, "Sarga Settings", 'document.querySelector("output")?.textContent === "macOS"');
         await assertWebview(local, "Sarga Settings", `(() => {
             document.querySelector('[data-action="global"]').click();
             return true;

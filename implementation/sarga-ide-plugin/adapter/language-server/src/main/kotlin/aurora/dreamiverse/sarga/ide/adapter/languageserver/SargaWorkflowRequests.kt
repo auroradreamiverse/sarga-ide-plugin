@@ -109,6 +109,21 @@ internal class SargaWorkflowRequests(
         }
     }
 
+    @JsonRequest("project/settings")
+    fun projectSettings(workspace: WorkspaceRef) =
+        operations.read {
+            when (val project = workspaces.current(workspace)) {
+                is Result.Failure -> {
+                    project
+                }
+
+                is Result.Success -> {
+                    val inventory = clients.project.buildHierarchy(workspace)
+                    Result.success(projectSettings(project.value, inventory))
+                }
+            }
+        }
+
     @JsonRequest("project/buildHierarchy")
     fun buildHierarchy(workspace: WorkspaceRef) = operations.read { clients.project.buildHierarchy(workspace) }
 

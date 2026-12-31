@@ -8,6 +8,10 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.LaunchRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Page
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSetting
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettings
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettingsPage
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettingsRecord
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunRef
@@ -71,6 +75,7 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
                 UIUtil
                     .findComponentsOfType(view, JButton::class.java)
                     .single { it.toolTipText == "Settings" }
+            settingsInventory(workspace, "Kotlin")
             gear.doClick()
             val editors = FileEditorManager.getInstance(project)
             val file = editors.selectedFiles.single { it.name == "Sarga Settings" }
@@ -78,9 +83,13 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
 
             fun labels() = UIUtil.findComponentsOfType(content, JBLabel::class.java).map(JBLabel::getText)
 
-            assertContainsElements(labels(), "Kotlin")
+            await { "Kotlin" in labels() && "Targets" in settingsButtons(content) }
+            settingsInventory(beacon.workspace, "Java")
             picker.selectedIndex = (0 until picker.itemCount).single { picker.getItemAt(it).toString() == "beacon" }
-            assertContainsElements(labels(), "Java", "beacon")
+            await { "Java" in labels() && "Targets" in settingsButtons(content) }
+            val targets = UIUtil.findComponentsOfType(content, JButton::class.java).single { it.text == "Targets" }
+            targets.doClick()
+            assertContainsElements(labels(), "macOS", "Sarga game target")
             val global =
                 UIUtil
                     .findComponentsOfType(content, JToggleButton::class.java)
@@ -92,6 +101,24 @@ internal class IntellijInventoryLifecycleReplyTest : IntellijNativeReplyTestCase
             assertEquals(listOf(file), tabs)
             editors.closeFile(file)
         }
+
+    private fun settingsInventory(
+        workspace: WorkspaceRef,
+        syntax: String,
+    ) {
+        val dialect = ProjectSetting("Source syntax", listOf(syntax), "Project declaration")
+        val platform = ProjectSetting("Platform", listOf("macOS"), "Sarga game target")
+        val overview =
+            ProjectSettingsPage("Project", listOf(ProjectSettingsRecord("project", "Project", listOf(dialect))))
+        val targets =
+            ProjectSettingsPage("Targets", listOf(ProjectSettingsRecord("editor", "Editor", listOf(platform))))
+        nativeRead("projectSettings", ProjectSettings(workspace, listOf(overview, targets))) {
+            assertEquals(workspace, decode<WorkspaceRef>(it))
+        }
+    }
+
+    private fun settingsButtons(content: javax.swing.JComponent): List<String> =
+        UIUtil.findComponentsOfType(content, JButton::class.java).map(JButton::getText)
 
     fun testSelectedProjectHasOneStoryboardSectionAcrossAStandaloneTransition() =
         withInventory { fixture ->
