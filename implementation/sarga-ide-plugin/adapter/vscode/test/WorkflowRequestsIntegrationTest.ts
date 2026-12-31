@@ -587,7 +587,7 @@ test("publishes saved inventory changes on the exact owning workspace", async ()
     const [studio, game] = await Promise.all([project("Lotus Ring Live", "kotlin"), project("Beacon Course Live", "java")]);
     const [animation, course] = await Promise.all([open(studio), open(game)]);
     const board = join(studio, "ring", "src/main/storyboards/lotus-ring/1.0.0/storyboard.yaml");
-    const pipeline = join(game, "pipelines/beacon-package.yaml");
+    const pipeline = join(game, "delivery/package/pipeline/beacon-package.yaml");
     await Promise.all([mkdir(dirname(board), { recursive: true }), mkdir(dirname(pipeline), { recursive: true })]);
     await Promise.all([
         writeFile(board, "title: Lotus Ring Production\n"),

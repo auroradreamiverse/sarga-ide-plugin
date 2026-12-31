@@ -29,6 +29,7 @@ object WorkspaceWatchedInputs {
                 "**/*.versions.toml",
                 "**/dependency-locks/*.lockfile",
                 "**/$PRESENTATION_LOCK",
+                "**/pipeline/**/*.{sarga,yaml,yml}",
                 "**/pipelines/**/*.{sarga,yaml,yml}",
                 "**/*.pipeline.{yaml,yml}",
                 "**/src/test/sarga/**/*.sarga",
@@ -87,5 +88,8 @@ object WorkspaceWatchedInputs {
         folders: String,
     ): Boolean =
         name.endsWith(".pipeline.yaml") || name.endsWith(".pipeline.yml") ||
-            ("/pipelines/" in folders && name.substringAfterLast('.') in setOf("sarga", "yaml", "yml"))
+            (
+                listOf("/pipeline/", "/pipelines/").any(folders::contains) &&
+                    name.substringAfterLast('.') in setOf("sarga", "yaml", "yml")
+            )
 }

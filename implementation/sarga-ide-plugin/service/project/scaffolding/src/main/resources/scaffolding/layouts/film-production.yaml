@@ -3,14 +3,22 @@ label: Film production
 revision: 1
 dialects: [kotlin, java]
 folderFields:
-  - id: production
-    label: Production folder
-    suggestedName: film
+  - {id: story, label: Story folder, suggestedName: story}
+  - {id: production, label: Production folder, suggestedName: film}
+  - {id: characters, label: Characters folder, suggestedName: characters}
+  - {id: places, label: Places folder, suggestedName: places}
+  - {id: props, label: Props folder, suggestedName: props}
+  - {id: character, label: First character module, suggestedName: lead}
+  - {id: place, label: First place module, suggestedName: location}
+  - {id: prop, label: First prop module, suggestedName: prop}
+  - {id: sequence, label: First sequence folder, suggestedName: opening}
 directories:
-  - "{production}/src/main/storyboards"
+  - "{production}/edit"
+  - "{production}/sound"
+  - "{production}/delivery"
 files:
-  - path: settings.gradle.kts
-    template: templates/settings.gradle.kts.template
+  - {path: settings.gradle.kts, template: templates/settings.gradle.kts.template}
+  - {path: gradle.properties, template: templates/gradle.properties.template}
 moduleLayouts:
   - id: authored-owner
     sourceRoot: src/main/sarga
@@ -21,3 +29,11 @@ moduleLayouts:
   - id: planning-owner
     storyboardsRoot: src/main/storyboards
     registerGradleModule: false
+    files:
+      - {path: src/main/storyboards/library.yaml, template: templates/storyboards/library.yaml.template}
+modules:
+  - {id: story, path: "{story}", layout: planning-owner}
+  - {id: sequence, path: "{production}/sequences/{sequence}", layout: planning-owner}
+  - {id: character, path: "{characters}/{character}", layout: authored-owner}
+  - {id: place, path: "{places}/{place}", layout: authored-owner}
+  - {id: prop, path: "{props}/{prop}", layout: authored-owner}

@@ -1,0 +1,6 @@
+schemaVersion: 2
+library:
+  id: "{{ownerId}}"
+  title: "{{ownerName}}"
+modules: []
+boards: []

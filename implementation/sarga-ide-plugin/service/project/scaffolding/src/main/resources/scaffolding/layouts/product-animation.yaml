@@ -3,17 +3,38 @@ label: Product animation
 revision: 1
 dialects: [kotlin, java]
 folderFields:
-  - id: product
-    label: Product folder
-    suggestedName: product
+  - {id: product, label: Product folder, suggestedName: product}
+  - {id: studio, label: Studio assets folder, suggestedName: studio-assets}
+  - {id: production, label: Production folder, suggestedName: production}
+  - {id: component, label: First component module, suggestedName: model}
+  - {id: assembly, label: Product assembly module, suggestedName: complete-product}
+  - {id: shot, label: First shot module, suggestedName: product-still}
+  - {id: schema-support, label: Java schema support module, suggestedName: schema-support}
 directories:
-  - "{product}/assemblies"
+  - "{studio}/cameras"
+  - "{studio}/lighting"
+  - "{studio}/worlds"
 files:
-  - path: settings.gradle.kts
-    template: templates/settings.gradle.kts.template
+  - {path: settings.gradle.kts, template: templates/settings.gradle.kts.template}
+  - {path: gradle.properties, template: templates/gradle.properties.template}
 moduleLayouts:
-  - id: assembly
+  - id: component
     sourceRoot: src/main/sarga
     resourcesRoot: src/main/resources
     measurementRoot: src/main/resources/measurement-sets
     registerGradleModule: true
+  - id: assembly
+    sourceRoot: src/main/sarga
+    resourcesRoot: src/main/resources
+    measurementRoot: src/main/resources/measurement-sets
+    pipelinesRoot: pipeline
+    storyboardsRoot: storyboards
+    registerGradleModule: true
+    files:
+      - {path: storyboards/library.yaml, template: templates/storyboards/library.yaml.template}
+modules:
+  - {id: component, path: "{product}/components/{component}", layout: component}
+  - {id: assembly, path: "{product}/assemblies/{assembly}", layout: assembly, dependsOn: [component]}
+  - {id: materials, path: "{product}/materials", layout: component}
+  - {id: shot, path: "{production}/{shot}", layout: assembly, dependsOn: [assembly, materials]}
+  - {id: schema-support, path: "{schema-support}", layout: component, dialects: [java]}
