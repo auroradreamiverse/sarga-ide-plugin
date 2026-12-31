@@ -55,14 +55,14 @@ export class VsCodeAdapter {
         this.newModule = new VsCodeScaffoldModuleForm(requests, context.extensionUri,
             (workspace, module) => this.tree.revealCreatedModule(workspace.root, module));
         this.presentation = new VsCodePresentationActivation(context);
+        this.delivery = new VsCodeDeliveryViews(requests, this.views, context.workspaceState);
         this.creative = new VsCodeCreativeViews(this.projects, requests, this.views, context.extensionUri,
-            root => this.presentation.ensure(root));
-        this.delivery = new VsCodeDeliveryViews(this.projects, requests, this.views, context.workspaceState);
+            root => this.presentation.ensure(root), this.delivery);
         this.testing = new VsCodeTesting(this.projects, requests, this.output, this.views);
         const preparation = new VsCodeActionPreparation(requests);
         this.runConfigurations = new VsCodeRunConfigurations(context.workspaceState, requests, this.source, preparation, this.execution);
         this.contextual = new VsCodeContextualActions(this.source, requests, this.contextualHandlers(new VsCodeSourceActions(requests, this.source)),
-            () => requests.pickOperation(), preparation);
+            preparation);
     }
 
     async activate(): Promise<void> {
@@ -73,7 +73,7 @@ export class VsCodeAdapter {
         await this.source.start();
         this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
             ...this.creative.bind(selection => this.contextual.openSelection(selection)),
-            ...this.delivery.bind(), this.contextual, ...this.contextual.bind());
+            this.contextual);
         this.bindings.push(...this.presentation.bind(root => this.creative.openWorkspaceStoryboards(root), (error) => {
             const message = error instanceof Error ? error.message : String(error);
             this.output.error(message);

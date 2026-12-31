@@ -99,7 +99,7 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         assertFalse(details.isEditable)
         assertTrue(details.text.contains(archive.identity))
 
-        reviewArchive(file, channel, archive, Messages.YES)
+        reviewArchive(checkNotNull(choice.evidence), Messages.YES)
         val delivered =
             Files.walk(export).use { files ->
                 files.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".jar") }.toList().single()
@@ -108,10 +108,7 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         val receipt = deliveryText(consoles.last())
         val refreshed = refreshDistanceTest(root)
         assertTrue(refreshed.workspace.revision > target.workspace.revision)
-        select("Retained Sarga Delivery") { labels ->
-            labels.single { it.startsWith(channel.label + " ·") }
-        }
-        interact { project.service<IntellijDelivery>().status(file) }
+        interact { project.service<IntellijDelivery>().statusForPackage(archive.copy(target = refreshed)) }
         assertEquals(receipt, deliveryText(consoles.last()))
         assertEquals(3, consoles.size)
     }
@@ -141,13 +138,11 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
     }
 
     private fun reviewArchive(
-        file: VirtualFile,
-        channel: DeliveryChannel,
-        archive: ArtefactRef,
+        evidence: IntellijEvidenceChoice,
         answer: Int,
     ) {
-        select("Distribution Channel") { labels -> labels.single { it.startsWith(channel.label + " ·") } }
-        select("Select Delivery Outputs") { labels -> labels.single { it.contains(checkNotNull(archive.receiptId)) } }
+        val archive = evidence.ref
+        val channel = checkNotNull(evidence.deliveryChannel)
         val previous =
             TestDialogManager.setTestDialog { message ->
                 assertTrue(message.startsWith("Submit reviewed outputs?"))
@@ -157,7 +152,7 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
                 answer
             }
         try {
-            interact { project.service<IntellijDelivery>().open(file) }
+            interact { project.service<IntellijDelivery>().contextual(evidence) }
         } finally {
             TestDialogManager.setTestDialog(previous)
         }
@@ -176,59 +171,24 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         return text
     }
 
-    fun testChannelPickerShowsTheExactFormatsAndDecliningLeavesTheExportEmpty() {
-        val source = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
-        val scratch = Files.createTempDirectory("sarga-intellij-delivery-").toRealPath()
-        val windows = ToolWindowManager.getInstance(project)
-        val prior = windows.getToolWindow("Sarga")
-        val window = prior ?: windows.registerToolWindow("Sarga") { canCloseContent = true }
-        try {
-            copyFixtureInputs(source, scratch)
-            val export = Files.createDirectory(scratch.resolve("local-export"))
-            addReviewChannels(scratch)
-            val snapshot = importedProject(scratch, "course")
-            val target = snapshot.targets.single { it.ref.target == "course" }.ref
-            val file = checkNotNull(VfsUtil.findFile(scratch, true))
-            project.service<IntellijAdapter>().projectChanged(
-                ProjectChange(snapshot.workspace.root, snapshot.copy(active = target), false),
+    fun testStatusOnlyOffersProviderReceiptsForTheExactSelectedPackage() {
+        val selection = archiveSelection()
+        val target = checkNotNull(selection.ref.target)
+        val same = receiptForStatus(target, "accepted-archive", "accepted")
+        val unrelatedOutput = selection.ref.copy(identity = "changed-archive-digest")
+        val different =
+            same.copy(
+                plan = same.plan.copy(request = same.plan.request.copy(outputs = listOf(unrelatedOutput))),
             )
-            UIUtil.dispatchAllInvocationEvents()
-            val channels = interact { requests.query<List<DeliveryChannel>>(target, SargaWorkflowServer::channels) }
-            val local = channels.single { it.id == "local-review" }
-            val steam = channels.single { it.id == "steam-review" }
+        withStatusReceipts(listOf(different)) {
             val delivery = project.service<IntellijDelivery>()
-
-            val contentsBefore = window.contentManager.contents.toList()
-            val activeBefore = window.contentManager.selectedContent
-            select("Distribution Channel", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertTrue(labels.any { it.startsWith(steam.label + " ·") })
-                labels.single {
-                    it.startsWith(local.label + " ·") && it.contains(local.destination?.toString() ?: local.kind) &&
-                        it.contains("sarga-plan-archive")
-                }
-            }
-            interact { delivery.open(file) }
-            assertEquals(contentsBefore, window.contentManager.contents.toList())
-            assertSame(activeBefore, window.contentManager.selectedContent)
-            Files.list(export).use { assertEquals(0L, it.count()) }
-
-            val unavailable = steam.prerequisites.filter { it.severity == "error" }
-            if (unavailable.isNotEmpty()) {
-                select("Distribution Channel") { labels ->
-                    labels.single { it.startsWith(steam.label + " ·") && it.contains(unavailable.first().message) }
-                }
-                interact { delivery.open(file) }
-                val panel = checkNotNull(window.contentManager.selectedContent)
-                assertEquals(steam.label, panel.displayName)
-                val evidence = checkNotNull(UIUtil.findComponentOfType(panel.component, JBTextArea::class.java))
-                assertFalse(evidence.isEditable)
-                assertTrue(evidence.text.contains(unavailable.first().message))
-            }
-
-            assertNoRetainedReceipt(delivery, file)
-        } finally {
-            if (prior == null) windows.unregisterToolWindow("Sarga")
-            scratch.toFile().deleteRecursively()
+            assertFalse(delivery.hasStatus(selection.ref))
+            val failure = interact { runCatching { delivery.statusForPackage(selection.ref) }.exceptionOrNull() }
+            assertEquals("This saved package has no retained delivery receipt.", failure?.message)
+        }
+        withStatusReceipts(listOf(same)) {
+            assertTrue(project.service<IntellijDelivery>().hasStatus(selection.ref))
+            assertFalse(project.service<IntellijDelivery>().hasStatus(unrelatedOutput))
         }
     }
 
@@ -289,67 +249,6 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         assertDeliveryRejected(evidence.copy(ref = archive, delivery = request.copy(outputs = listOf(archive))))
     }
 
-    fun testStatusUsesTheExactCurrentTargetAcrossWorkspaceRefreshes() =
-        withRetainedStatus { target, file ->
-            val previous =
-                target.copy(
-                    workspace = target.workspace.copy(revision = target.workspace.revision - 1),
-                    graphFingerprint = "earlier-course-graph",
-                )
-            val saved = receiptForStatus(previous, "first-local-export", "published")
-            val recent = receiptForStatus(target, "new-local-export", "accepted")
-            withStatusReceipts(listOf(saved, recent)) {
-                select("Retained Sarga Delivery", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                    assertEquals(2, labels.size)
-                    assertTrue(labels[0].contains("accepted") && labels[0].endsWith("new-local-export"))
-                    assertTrue(labels[1].contains("published") && labels[1].endsWith("first-local-export"))
-                    labels[0]
-                }
-                interact { project.service<IntellijDelivery>().status(file) }
-            }
-        }
-
-    fun testStatusNeverOffersExecutionOrDeliveryHistoryFromAnUnrelatedScope() =
-        withRetainedStatus { target, file ->
-            val different =
-                listOf(
-                    target.copy(workspace = target.workspace.copy(root = URI("file:///another-course/"))),
-                    target.copy(module = ":course-tools"),
-                    target.copy(target = "dedicated-server"),
-                    target.copy(sdk = "older-sdk-launcher"),
-                    target.copy(dialect = SourceDialect.JAVA),
-                    target.copy(moduleRoot = URI("file:///elsewhere/")),
-                )
-            val invalid =
-                different.mapIndexed {
-                    index,
-                    owner,
-                    ->
-                    receiptForStatus(owner, "foreign-$index", "published")
-                }
-            withStatusReceipts(invalid) {
-                assertNoRetainedReceipt(project.service(), file)
-            }
-        }
-
-    fun testStatusCancellationDoesNotQueryOrOverwriteTheSelectedLocalJournalEntry() =
-        withRetainedStatus { target, file ->
-            val retained = receiptForStatus(target, "course-local", "accepted")
-            val foreign = receiptForStatus(target.copy(target = "server"), "server-only", "accepted")
-            val saved = listOf(foreign, retained)
-            withStatusReceipts(saved) {
-                val before = PropertiesComponent.getInstance(project).getValue("sarga.deliveryReceipts")
-                select("Retained Sarga Delivery", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                    labels.single { it.contains("accepted") && it.endsWith("course-local") }
-                }
-                val consoles = mutableListOf<RunContentDescriptor>()
-                captureRunConsoles { consoles += it }
-                interact { project.service<IntellijDelivery>().status(file) }
-                assertEmpty(consoles)
-                assertEquals(before, PropertiesComponent.getInstance(project).getValue("sarga.deliveryReceipts"))
-            }
-        }
-
     fun testContextualPackageCannotDeliverUnreviewedAdditionalOutputs() {
         val exact = archiveSelection()
         val request = checkNotNull(exact.delivery)
@@ -366,52 +265,6 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
         val exact = archiveSelection()
         assertDeliveryRejected(exact.copy(delivery = checkNotNull(exact.delivery).copy(outputs = emptyList())))
     }
-
-    fun testSelectedLocalChannelWithoutARetainedPackageCannotReachSubmit() {
-        val source = environmentPath("SARGA_INTELLIJ_COURSE_PROJECT")
-        val scratch = Files.createTempDirectory("sarga-intellij-empty-delivery-").toRealPath()
-        val notices = mutableListOf<String>()
-        val previous =
-            TestDialogManager.setTestDialog { message ->
-                notices.add(message)
-                Messages.OK
-            }
-        try {
-            copyFixtureInputs(source, scratch)
-            val export = Files.createDirectory(scratch.resolve("local-export"))
-            addReviewChannels(scratch)
-            val snapshot = interact { requests.read { it.openProject(OpenProject(scratch.toUri())) } }
-            val target = snapshot.targets.single { it.ref.target == "course" }.ref
-            val file = checkNotNull(VfsUtil.findFile(scratch, true))
-            project.service<IntellijAdapter>().projectChanged(
-                ProjectChange(snapshot.workspace.root, snapshot.copy(active = target), false),
-            )
-            UIUtil.dispatchAllInvocationEvents()
-            val channel =
-                interact { requests.query<List<DeliveryChannel>>(target, SargaWorkflowServer::channels) }
-                    .single { it.id == "local-review" }
-            assertEquals(listOf("export"), channel.actions)
-            select("Distribution Channel") { labels -> labels.single { it.startsWith(channel.label + " ·") } }
-            interact { project.service<IntellijDelivery>().open(file) }
-            assertEquals(listOf("Sarga returned no eligible selections."), notices)
-            Files.list(export).use { assertEquals(0L, it.count()) }
-        } finally {
-            TestDialogManager.setTestDialog(previous)
-            scratch.toFile().deleteRecursively()
-        }
-    }
-
-    fun testRetainedDeliveryWithoutProviderIdKeepsTheChannelAndStatusVisibleForReview() =
-        withRetainedStatus { target, file ->
-            val old = receiptForStatus(target, "export-without-provider", "published").copy(native = null)
-            withStatusReceipts(listOf(old)) {
-                select("Retained Sarga Delivery", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                    assertEquals(listOf("${old.plan.channel.label} · published"), labels)
-                    labels.single()
-                }
-                interact { project.service<IntellijDelivery>().status(file) }
-            }
-        }
 
     fun testDeliveryRejectsASelectionWhoseChannelIsNotRegisteredByTheSdk() {
         val evidence = archiveSelection()
@@ -437,26 +290,6 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
                 }.exceptionOrNull()
             }
         assertEquals(expected?.message, problem?.message)
-    }
-
-    private fun withRetainedStatus(use: (TargetRef, VirtualFile) -> Unit) {
-        val evidence = environmentPath("SARGA_INTELLIJ_CREATIVE_EVIDENCE")
-        val archived =
-            decode<ProjectSnapshot>(
-                JsonParser
-                    .parseString(
-                        Files.readString(evidence.resolve("current/course-project.json")),
-                    ).asJsonObject
-                    .get("value"),
-            )
-        val snapshot = interact { requests.read { it.openProject(OpenProject(archived.workspace.root)) } }
-        val target = snapshot.targets.single { it.ref.target == "course" }.ref
-        val file = checkNotNull(VfsUtil.findFile(Path.of(snapshot.workspace.root), true))
-        project.service<IntellijAdapter>().projectChanged(
-            ProjectChange(snapshot.workspace.root, snapshot.copy(active = target), false),
-        )
-        UIUtil.dispatchAllInvocationEvents()
-        use(target, file)
     }
 
     private fun withStatusReceipts(
@@ -535,25 +368,6 @@ internal class IntellijDeliveryReviewTest : IntellijSdkPlatformTestCase() {
             assertEmpty(consoles)
         } finally {
             TestDialogManager.setTestDialog(approval)
-        }
-    }
-
-    private fun assertNoRetainedReceipt(
-        delivery: IntellijDelivery,
-        file: VirtualFile,
-    ) {
-        var advised = false
-        val dialogs =
-            TestDialogManager.setTestDialog { message ->
-                assertEquals("Sarga returned no eligible selections.", message)
-                advised = true
-                Messages.OK
-            }
-        try {
-            interact { delivery.status(file) }
-            assertTrue(advised)
-        } finally {
-            TestDialogManager.setTestDialog(dialogs)
         }
     }
 

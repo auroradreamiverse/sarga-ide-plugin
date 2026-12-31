@@ -326,49 +326,6 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
         }
     }
 
-    fun testDeclinedRetryFromTheSavedMatrixKeepsTheOriginalReceiptAndCell() {
-        val matrix = retainedDistanceMatrix()
-        val opened = activateMatrixTarget(matrix)
-        val native = checkNotNull(matrix.failed.native)
-        select("Saved Sarga Test Matrix") { labels ->
-            labels.single { it.startsWith("${matrix.receipt.receiptId} ·") }
-        }
-        select("Retry Sarga Test Cell") { labels ->
-            assertTrue(labels.none { it.startsWith("correct-distance ·") })
-            labels.single { it.startsWith("${matrix.failed.test.id} · ${matrix.failed.destination.id}") }
-        }
-        val prompts = mutableListOf<String>()
-        val dialog =
-            TestDialogManager.setTestDialog { message ->
-                prompts += message
-                Messages.NO
-            }
-        try {
-            interact { testActions.retry(opened) }
-        } finally {
-            TestDialogManager.setTestDialog(dialog)
-        }
-        val review = prompts.single()
-        assertTrue(review.startsWith("Retry this Sarga test cell?"))
-        assertTrue(review.contains(native.cellId))
-        assertTrue(review.contains("${matrix.receipt.receiptId} · ${matrix.receipt.identity}"))
-        assertTrue(review.contains(checkNotNull(matrix.failed.build).identity))
-    }
-
-    fun testCancellingAMatrixSelectionSkipsRetryCellAndApproval() {
-        val matrix = retainedDistanceMatrix()
-        val opened = activateMatrixTarget(matrix)
-        select("Saved Sarga Test Matrix", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            labels.single { it.startsWith("${matrix.receipt.receiptId} ·") }
-        }
-        val reject = TestDialogManager.setTestDialog { message -> error("Unexpected retry approval: $message") }
-        try {
-            interact { testActions.retry(opened) }
-        } finally {
-            TestDialogManager.setTestDialog(reject)
-        }
-    }
-
     fun testSuiteReviewKeepsItsExactDeclaredCasesAndCanDeclineAllOfThem() {
         val matrix = retainedDistanceMatrix()
         val base = reviewedDistanceCase(matrix)
@@ -399,48 +356,6 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
             assertTrue(prompt.contains(checkNotNull(matrix.failed.build).identity))
             assertTrue(prompt.contains(matrix.failed.destination.id))
         }
-    }
-
-    fun testCancellingTestDiscoverySourceDoesNotRequestAnyTestReview() {
-        val matrix = retainedDistanceMatrix()
-        val opened = activateMatrixTarget(matrix)
-        select("Sarga Test Discovery Source", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertTrue(labels.any { it.endsWith(checkNotNull(matrix.failed.build).uri.toString()) })
-            labels.single { it == "Project tests" }
-        }
-        val reject = TestDialogManager.setTestDialog { message -> error("Unexpected test approval: $message") }
-        try {
-            interact { testActions.run(opened) }
-        } finally {
-            TestDialogManager.setTestDialog(reject)
-        }
-    }
-
-    fun testSavedBuildDiscoveryListsExactlyItsOwnCasesBeforeReviewingAnyCell() {
-        val matrix = retainedDistanceMatrix()
-        val file = activateMatrixTarget(matrix)
-        val build = checkNotNull(matrix.failed.build)
-        val own = interact { IntellijTestSelection(requests).catalogue(matrix.target, build) }
-        assertTrue(own.isNotEmpty())
-        select("Sarga Test Discovery Source") { labels -> labels.single { it.endsWith(build.uri.toString()) } }
-        select("Sarga Test Case", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertEquals(own.map { "${it.suite} · ${it.id}" }, labels)
-            labels.single { it.endsWith(" · ${matrix.failed.test.id}") }
-        }
-        noApproval { interact { testActions.run(file) } }
-    }
-
-    fun testDirectTestDiscoveryUsesTheWorkspaceCatalogueInsteadOfTheSavedBuild() {
-        val matrix = retainedDistanceMatrix()
-        val file = activateMatrixTarget(matrix)
-        val registered = interact { IntellijTestSelection(requests).catalogue(matrix.target, null) }
-        assertTrue("The retained Distance workspace declares tests", registered.isNotEmpty())
-        select("Sarga Test Discovery Source") { labels -> labels.single { it == "Project tests" } }
-        select("Sarga Test Case", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertEquals(registered.map { "${it.suite} · ${it.id}" }, labels)
-            labels.first()
-        }
-        noApproval { interact { testActions.run(file) } }
     }
 
     fun testPreparingASavedCellPreservesTheExactPublishedRequestParts() {
@@ -672,32 +587,6 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
         }
     }
 
-    fun testCancelledRetryCellPickerLeavesTheMatrixAndAllItsEvidenceUntouched() {
-        val matrix = retainedDistanceMatrix()
-        val opened = activateMatrixTarget(matrix)
-        val baseline =
-            interact {
-                readSavedArtefacts(
-                    requests,
-                    matrix.target,
-                    "sarga-test-matrix",
-                )
-            }.map { it.ref }.toSet()
-        select("Saved Sarga Test Matrix") { labels ->
-            labels.single { it.startsWith("${matrix.receipt.receiptId} ·") }
-        }
-        select("Retry Sarga Test Cell", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            labels.single { it.startsWith("${matrix.failed.test.id} · ${matrix.failed.destination.id}") }
-        }
-        noApproval { interact { testActions.retry(opened) } }
-        assertEquals(
-            baseline,
-            interact {
-                readSavedArtefacts(requests, matrix.target, "sarga-test-matrix")
-            }.map { it.ref }.toSet(),
-        )
-    }
-
     fun testContextualRetryUsesTheExactLegacyResultWithoutInventingNativePins() {
         val matrix = retainedDistanceMatrix()
         val result = matrix.failed.copy(native = null, build = null)
@@ -858,46 +747,6 @@ internal class IntellijContextualVerificationTest : IntellijSdkPlatformTestCase(
             assertTrue(details.containsAll(expected.differences.map { (field, value) -> "$field · $value" }))
             assertTrue(details.containsAll(expected.diagnostics.map(Diagnostic::description)))
         }
-    }
-
-    fun testFileRunCanCancelAtDiscoveryWithoutOpeningTheTestRunner() {
-        val matrix = retainedDistanceMatrix()
-        val file = activateMatrixTarget(matrix)
-        val consoles = mutableListOf<RunContentDescriptor>()
-        captureRunConsoles { consoles += it }
-        select("Sarga Test Discovery Source", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            labels.single { it == "Project tests" }
-        }
-        noApproval { interact { testActions.run(file) } }
-        assertEmpty(consoles)
-    }
-
-    fun testCurrentConsoleReportsCanRetryTheExactFailedCellWithoutOpeningTheSavedMatrixPicker() {
-        val matrix = retainedDistanceMatrix()
-        val file = activateMatrixTarget(matrix)
-        val result = matrix.failed
-        val consoles = mutableListOf<RunContentDescriptor>()
-        captureRunConsoles { consoles += it }
-        val request =
-            TestRunRequest(
-                listOf(result.test),
-                result.build,
-                listOf(result.destination),
-                ActionGrant(
-                    matrix.target.workspace,
-                    "testing.run",
-                    true,
-                    matrix.target.graphFingerprint,
-                    "Review the retained distance case",
-                ),
-            )
-        val snapshot = TestRunResult("last-distance-result", request, listOf(result), emptyList())
-        interact { testActions.show(result.test, request.destinations, snapshot, retry = null) }
-        select("Retry Sarga Test Cell", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            labels.single { it.startsWith("${result.test.id} · ${result.destination.id}") }
-        }
-        noApproval { interact { testActions.retry(file) } }
-        assertEquals(1, consoles.size)
     }
 
     private fun noApproval(action: () -> Unit) {

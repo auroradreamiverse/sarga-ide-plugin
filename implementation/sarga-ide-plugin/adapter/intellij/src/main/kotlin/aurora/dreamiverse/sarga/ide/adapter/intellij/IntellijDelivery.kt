@@ -1,5 +1,6 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ArtefactView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryChannel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DeliveryPlan
@@ -19,35 +20,9 @@ import com.intellij.openapi.vfs.VirtualFile
 internal class IntellijDelivery(
     private val project: Project,
 ) {
-    private val projects get() = project.service<IntellijProjectActions>()
     private val requests get() = project.service<IntellijRequests>()
     private val views get() = project.service<IntellijEvidenceViews>()
     private val storage get() = PropertiesComponent.getInstance(project)
-
-    suspend fun open(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        val channels = requests.query<List<DeliveryChannel>>(target, SargaWorkflowServer::channels)
-        val channel =
-            requests.choose("Distribution Channel", channels) { entry ->
-                (
-                    listOf(entry.label, entry.destination?.toString() ?: entry.kind) +
-                        entry.formats + entry.prerequisites.map { it.message }
-                ).joinToString(" · ")
-            } ?: return
-        if (channel.prerequisites.any { it.severity == "error" }) {
-            views.show(channel.label, channel.prerequisites.joinToString("\n") { it.message })
-        } else {
-            review(target, channel)
-        }
-    }
-
-    private suspend fun review(
-        target: TargetRef,
-        channel: DeliveryChannel,
-    ) {
-        val selection = chooseDelivery(target, channel) ?: return
-        review(selection, channel)
-    }
 
     suspend fun contextual(evidence: IntellijEvidenceChoice) {
         val selection = checkNotNull(evidence.delivery) { "Select the exact package and delivery destination." }
@@ -77,42 +52,6 @@ internal class IntellijDelivery(
         if ("submit" in plan.channel.capabilities.available && plan.diagnostics.none { it.severity == "error" }) {
             submitDelivery(plan, details)
         }
-    }
-
-    private suspend fun chooseDelivery(
-        target: TargetRef,
-        channel: DeliveryChannel,
-    ): DeliveryRequest? {
-        val actions = channel.actions
-        val action =
-            when (actions.size) {
-                0 -> null
-                1 -> actions.single()
-                else -> requests.choose("Delivery Action", actions) { it }
-            }
-        if (actions.isNotEmpty() && action == null) return null
-        val refs =
-            readSavedArtefacts(requests, target)
-                .filter(ArtefactView::isAvailable)
-                .filter { channel.variantId == null || it.metadata["variantId"] == channel.variantId }
-                .map { it.ref }
-                .filter { ref ->
-                    (channel.formats.isEmpty() || ref.format in channel.formats) &&
-                        (actions.isEmpty() || ref.receiptId != null)
-                }
-        val outputs =
-            requests.chooseMultiple(
-                "Select Delivery Outputs",
-                refs,
-            ) { ref ->
-                val fileName =
-                    ref.uri.path
-                        ?.trimEnd('/')
-                        ?.substringAfterLast('/')
-                        ?.takeIf(String::isNotBlank)
-                listOfNotNull(fileName, ref.format, ref.receiptId ?: ref.identity, ref.uri).joinToString(" · ")
-            }
-        return outputs.takeIf { it.isNotEmpty() }?.let { DeliveryRequest(target, channel.id, it, action) }
     }
 
     private fun deliveryDetails(plan: DeliveryPlan): String =
@@ -166,25 +105,45 @@ internal class IntellijDelivery(
         show(receipt)
     }
 
-    suspend fun status(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        val retained = receipts().asReversed().filter { sameTarget(it.plan.request.target, target) }
+    fun hasStatus(ref: ArtefactRef): Boolean = receiptsForPackage(ref).isNotEmpty()
+
+    suspend fun statusForPackage(ref: ArtefactRef) {
+        val target = checkNotNull(ref.target) { "Select a saved package with its owning target." }
+        val choices = receiptsForPackage(ref)
+        check(choices.isNotEmpty()) { "This saved package has no retained delivery receipt." }
         val selected =
-            requests.choose("Retained Sarga Delivery", retained) { receipt ->
-                listOfNotNull(
-                    receipt.plan.channel.label,
-                    receipt.status,
-                    receipt.native?.destination,
-                    receipt.native?.id,
-                ).joinToString(" · ")
-            } ?: return
+            if (choices.size == 1) {
+                choices.single()
+            } else {
+                requests.choose("Delivery Receipts for This Package", choices) { receipt ->
+                    listOfNotNull(receipt.plan.channel.label, receipt.status, receipt.native?.id).joinToString(" · ")
+                } ?: return
+            }
         val status =
             requests.query<DeliveryReceipt>(
                 DeliveryStatusSelection(target, selected),
                 SargaWorkflowServer::deliveryStatus,
             )
+        check(status.native?.id == selected.native?.id && matchesPackage(status, ref)) {
+            "The provider returned a different delivery receipt."
+        }
         show(status)
     }
+
+    private fun receiptsForPackage(ref: ArtefactRef): List<DeliveryReceipt> =
+        receipts().asReversed().filter { matchesPackage(it, ref) }
+
+    private fun matchesPackage(
+        receipt: DeliveryReceipt,
+        ref: ArtefactRef,
+    ): Boolean =
+        ref.target?.let { target ->
+            ref.receiptId != null && sameTarget(receipt.plan.request.target, target) &&
+                receipt.plan.request.outputs.any {
+                    it.receiptId == ref.receiptId && it.identity == ref.identity && it.uri == ref.uri &&
+                        it.format == ref.format
+                }
+        } == true
 
     private suspend fun show(receipt: DeliveryReceipt) {
         val console = views.console("Sarga Delivery Receipt")
@@ -220,7 +179,7 @@ internal class IntellijDelivery(
         retained: TargetRef,
         current: TargetRef,
     ): Boolean =
-        retained.workspace.root == current.workspace.root &&
+        retained.workspace.root == current.workspace.root && retained.workspace.id == current.workspace.id &&
             retained.copy(workspace = current.workspace, graphFingerprint = current.graphFingerprint) == current
 
     private companion object {

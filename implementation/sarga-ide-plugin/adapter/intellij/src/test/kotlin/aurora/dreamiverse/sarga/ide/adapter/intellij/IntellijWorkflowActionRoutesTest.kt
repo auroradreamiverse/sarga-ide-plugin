@@ -70,39 +70,9 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
 
     fun testAttachStopRerunAndCaptureWithNoManagedRoleStayInTheRolePicker() =
         withCourse { course, _ ->
-            for (id in listOf("Sarga.Attach", "Sarga.Stop", "Sarga.Rerun", "Sarga.CaptureRuntime")) {
+            for (id in listOf("Sarga.Attach", "Sarga.Stop", "Sarga.Rerun")) {
                 assertEquals(id, "Sarga returned no eligible selections.", declineDialog(id, course.file))
             }
-        }
-
-    fun testRuntimeInspectWithoutAnActiveRoleOffersSavedEvidence() =
-        withCourse { course, _ ->
-            val modes = dismissPicker("Sarga.InspectRuntime", course.file, "Sarga Runtime Inspection") { it.single() }
-            assertEquals(listOf("Saved evidence"), modes)
-        }
-
-    fun testRuntimeInspectReportsNoCapturesForTheExactSelectedTarget() =
-        withCourse { course, _ ->
-            select("Sarga Runtime Inspection") { it.single { mode -> mode == "Saved evidence" } }
-            val error = declineDialog("Sarga.InspectRuntime", course.file)
-            assertEquals("No saved SDK runtime captures are available for this target.", error)
-        }
-
-    fun testTestsActionOffersProjectDiscoveryAndKeepsTheExactTargetWhenCancelled() =
-        withCourse { course, _ ->
-            val sources =
-                dismissPicker("Sarga.Tests", course.file, "Sarga Test Discovery Source") {
-                    it.single { row -> row == "Project tests" }
-                }
-            assertEquals("Project tests", sources.first())
-        }
-
-    fun testRetryFromRegistryReportsThatTheSelectedTargetHasNoSavedMatrix() =
-        withCourse { course, _ ->
-            assertEquals(
-                "No retained test matrix is available for this target.",
-                declineDialog("Sarga.RetryTest", course.file),
-            )
         }
 
     fun testSavedArtefactsFromRegistryPreserveTheSelectedReceiptIdAndDigest() =
@@ -121,45 +91,6 @@ internal class IntellijWorkflowActionRoutesTest : IntellijSdkPlatformTestCase() 
                 val prompt = declineDialog(id, course.file)
                 assertEquals("Discover the SDK pipelines for ${course.target.target}?", prompt)
             }
-        }
-
-    fun testAssetBrowseAndConvertCancelAtTheSameSearchBoundaryWithoutRequestingARecipe() =
-        withCourse { course, _ ->
-            for (id in listOf("Sarga.Asset", "Sarga.ConvertAsset")) {
-                val prompt = CompletableDeferred<String>()
-                val prior =
-                    TestDialogManager.setTestInputDialog {
-                        prompt.complete(it)
-                        null
-                    }
-                try {
-                    fire(id, course.file)
-                    assertEquals("Asset name or path", interact(20_000) { prompt.await() })
-                } finally {
-                    TestDialogManager.setTestInputDialog(prior)
-                }
-            }
-        }
-
-    fun testMediaPreviewRenderAndNativeOpenEachSelectTheExactSavedSourceBeforeProceeding() =
-        withCourse { course, _ ->
-            val descriptor = course.descriptor()
-            for ((id, picker) in listOf(
-                "Sarga.Media" to "Sarga Media Source",
-                "Sarga.Render" to "Sarga Media Source",
-                "Sarga.OpenNative" to "Sarga Native Tool Output",
-            )) {
-                val candidates =
-                    dismissPicker(id, course.file, picker) {
-                        it.single { row -> row.contains(descriptor.identity) }
-                    }
-                assertTrue(id, candidates.any { it.contains(descriptor.identity) })
-            }
-        }
-
-    fun testDeliveryStatusFromRegistryDoesNotOfferAnotherTargetsReceipts() =
-        withCourse { course, _ ->
-            assertEquals("Sarga returned no eligible selections.", declineDialog("Sarga.DeliveryStatus", course.file))
         }
 
     fun testExactPipelineLookupUsesTheSdkRegistrationIdentityAndRevision() =

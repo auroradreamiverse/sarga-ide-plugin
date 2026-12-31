@@ -673,13 +673,6 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
         assertEquals(listOf("Sarga returned no eligible selections."), prompts)
     }
 
-    fun testGlobalRuntimeCaptureRequiresSelectingAReportedRun() {
-        val consoles = captureConsoles()
-        val prompts = review(Messages.NO) { interact { controls.inspect(null, capture = true) } }
-        assertEquals(listOf("Sarga returned no eligible selections."), prompts)
-        assertEmpty(consoles)
-    }
-
     fun testGlobalAttachOffersTheSelectedRolesAndStopsWithoutApprovalWhenDismissed() {
         val first = reviewedRun()
         val second = first.copy(id = "course-server", role = "server", processId = "543")
@@ -724,19 +717,6 @@ internal class IntellijRunControlsTest : IntellijSdkPlatformTestCase() {
         val prompts = review(Messages.NO) { interact { snapshotControls.stop() } }
         assertEmpty(prompts)
         assertEquals(setOf(first, second), snapshotControls.activeRuns(target).toSet())
-    }
-
-    fun testGlobalInspectionDoesNotOpenViewsForAnUnselectedActiveRole() {
-        val run = reviewedRun()
-        val console = snapshotConsole()
-        record(console, runtimeSnapshot(listOf(run)))
-        val consoles = captureConsoles()
-        select("Sarga Runtime Role", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            labels.single { it.startsWith("editor ·") }
-        }
-        val prompts = review(Messages.NO) { interact { snapshotControls.inspect(null, capture = false) } }
-        assertEmpty(prompts)
-        assertEmpty(consoles)
     }
 
     fun testResultsRequiresAnExactRoleAndItsSdkEvidence() {

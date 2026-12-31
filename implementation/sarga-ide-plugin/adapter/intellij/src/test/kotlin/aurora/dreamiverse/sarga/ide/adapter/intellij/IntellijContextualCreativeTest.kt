@@ -715,24 +715,6 @@ internal class IntellijContextualCreativeTest : IntellijSdkPlatformTestCase() {
         assertEquals("Select an exact saved Sarga asset.", failure?.message)
     }
 
-    fun testCancellingAssetSearchLeavesTheCurrentViewUnchanged() {
-        val (candidate, _) = reviewedCourseStage()
-        val previousInput =
-            TestDialogManager.setTestInputDialog { prompt ->
-                assertEquals("Asset name or path", prompt)
-                null
-            }
-        try {
-            withWindow { window ->
-                val selected = window.contentManager.selectedContent
-                openPipeline(IntellijCreativeAction.ASSET_BROWSE, candidate)
-                assertSame(selected, window.contentManager.selectedContent)
-            }
-        } finally {
-            TestDialogManager.setTestInputDialog(previousInput)
-        }
-    }
-
     private fun assetCandidate(
         candidate: IntellijActionCandidate,
         receipt: ArtefactRef,

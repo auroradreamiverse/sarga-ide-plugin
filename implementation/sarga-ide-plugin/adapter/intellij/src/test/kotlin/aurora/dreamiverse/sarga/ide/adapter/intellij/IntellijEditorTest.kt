@@ -52,10 +52,7 @@ class IntellijEditorTest : BasePlatformTestCase() {
         val menu = ActionManager.getInstance()
         for (id in listOf(
             "Sarga.Debug",
-            "Sarga.Tests",
             "Sarga.Storyboard",
-            "Sarga.Delivery",
-            "Sarga.DeliveryStatus",
         )) {
             assertNotNull(id, menu.getAction(id))
         }
@@ -199,10 +196,7 @@ class IntellijEditorTest : BasePlatformTestCase() {
             val menu = ActionManager.getInstance()
             assertNull(menu.getAction("Sarga.Refresh"))
             val debug = checkNotNull(menu.getAction("Sarga.Debug"))
-            val status = checkNotNull(menu.getAction("Sarga.DeliveryStatus"))
-            val delivery = checkNotNull(menu.getAction("Sarga.Delivery"))
-            val retry = checkNotNull(menu.getAction("Sarga.RetryTest"))
-            val nativeActions = listOf(debug, delivery, status, retry)
+            val nativeActions = listOf(debug)
             for (action in nativeActions) {
                 val event = TestActionEvent.createTestEvent(action, data)
                 action.update(event)

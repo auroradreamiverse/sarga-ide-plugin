@@ -267,15 +267,6 @@ internal class IntellijRunSessionTest : IntellijSdkPlatformTestCase() {
         assertEmpty(controls.activeRuns(target))
     }
 
-    fun testCancellingRuntimeInspectionAtRoleSelectionPreservesTheCurrentConsole() =
-        withConsole { console ->
-            publish(console, session(listOf(editor)))
-            select("Sarga Runtime Role", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
-            val messages = dialogMessages(Messages.NO) { interact { controls.inspect(null, capture = true) } }
-            assertEmpty(messages)
-            assertEquals(listOf(editor), controls.activeRuns(target))
-        }
-
     fun testCompletedRolesRemainReviewableInTheHistoryPickerWithoutReturningToActiveInventory() =
         withConsole { console ->
             publish(console, session(listOf(editor), OperationPhase.COMPLETED))

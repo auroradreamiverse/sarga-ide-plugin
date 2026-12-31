@@ -427,15 +427,6 @@ internal class IntellijRunDebugViews(private val project: Project) {
         run("Rerun ${target.target}", target, Confirmed(run, grant), SargaWorkflowServer::rerun)
     }
 
-    suspend fun inspect(
-        file: VirtualFile?,
-        capture: Boolean,
-    ) {
-        val run = if (capture || runs.isNotEmpty()) chooseRun() ?: return else null
-        val target = run?.build?.target ?: projects.activeTarget(file) ?: return
-        inspection.show(run, target, capture)
-    }
-
     private suspend fun launchSaved(target: TargetRef) {
         val builds =
             readSavedArtefacts(requests, target).filter(ArtefactView::isAvailable).map { it.ref }.filter {

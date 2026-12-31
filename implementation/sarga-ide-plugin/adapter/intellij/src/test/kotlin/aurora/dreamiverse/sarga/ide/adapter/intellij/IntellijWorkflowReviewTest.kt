@@ -40,46 +40,6 @@ internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
         assertNull(interact { tests.select(target) })
     }
 
-    fun testRetryFromAFreshEditorShowsTheFailedCellAndCancelsBeforeExecution() {
-        val (snapshot, target) = imported("SARGA_LSP_DISTANCE_PROJECT", "smoke")
-        val root = Path.of(snapshot.workspace.root)
-        val file = checkNotNull(VfsUtil.findFile(root, true))
-        project.service<IntellijAdapter>().projectChanged(
-            ProjectChange(snapshot.workspace.root, snapshot.copy(active = target), false),
-        )
-        UIUtil.dispatchAllInvocationEvents()
-        val receipts = interact { readSavedArtefacts(requests, target, "sarga-test-matrix") }
-        val retained = checkNotNull(System.getenv("SARGA_LSP_RETAINED_DISTANCE_MATRIX"))
-        val current = receipts.single { it.isAvailable() && it.ref.receiptId == retained }
-        val failed =
-            interact { requests.query<List<TestCaseResult>>(current.ref, SargaWorkflowServer::retainedTests) }
-                .single { it.test.id == "incorrect-distance" }
-        assertEquals("failed", failed.status)
-        assertEquals(retained, failed.native?.matrixReceipt?.receiptId)
-        var reviewed = false
-        val oldDialog =
-            TestDialogManager.setTestDialog { message ->
-                assertTrue(message.startsWith("Retry this Sarga test cell?"))
-                assertTrue(message.contains("incorrect-distance"))
-                assertFalse(message.contains("\ncorrect-distance"))
-                reviewed = true
-                Messages.NO
-            }
-        try {
-            select("Saved Sarga Test Matrix") { labels -> labels.single { it.startsWith("$retained ·") } }
-            select("Retry Sarga Test Cell") { labels ->
-                assertEquals(1, labels.size)
-                labels.single().also { assertTrue(it.startsWith("incorrect-distance ·")) }
-            }
-            interact { project.service<IntellijTesting>().retry(file) }
-            assertTrue(reviewed)
-            val after = interact { readSavedArtefacts(requests, target, "sarga-test-matrix") }
-            assertEquals(receipts.map { it.ref.receiptId }.toSet(), after.map { it.ref.receiptId }.toSet())
-        } finally {
-            TestDialogManager.setTestDialog(oldDialog)
-        }
-    }
-
     fun testSavedJvmArchiveCanBeReopenedAsReadOnlyPublicApiEvidence() {
         val (_, target) = imported("SARGA_LSP_DISTANCE_PROJECT", "smoke")
         val inventory = interact { readSavedArtefacts(requests, target) }.map { it.ref }
@@ -103,17 +63,5 @@ internal class IntellijWorkflowReviewTest : IntellijSdkPlatformTestCase() {
         } finally {
             if (previous == null) windows.unregisterToolWindow("Sarga")
         }
-    }
-
-    fun testRuntimeInspectionWithNoSessionOffersOnlySavedEvidence() {
-        val (_, target) = imported("SARGA_INTELLIJ_COURSE_PROJECT", "course")
-        val inspection = IntellijRuntimeInspection(requests, project.service())
-        select("Sarga Runtime Inspection", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertEquals(listOf("Saved evidence"), labels)
-            labels.single()
-        }
-        interact { inspection.show(null, target, capture = false) }
-        val failure = interact { runCatching { inspection.show(null, target, capture = true) }.exceptionOrNull() }
-        assertEquals("Select a managed SDK run to capture runtime evidence.", failure?.message)
     }
 }

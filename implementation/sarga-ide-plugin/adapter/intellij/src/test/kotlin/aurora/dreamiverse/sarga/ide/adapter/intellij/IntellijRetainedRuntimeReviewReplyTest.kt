@@ -117,63 +117,6 @@ internal class IntellijRetainedRuntimeReviewReplyTest : IntellijNativeReplyTestC
             assertTrue(evidenceText(window, "Sarga Run Results · client").contains("SDK operation · operation-9"))
         }
 
-    fun testSavedCapturePickerUsesOnlyVerifiedSavedSdkFormatsAndCurrentReceipts() =
-        withEvidenceWindow { window ->
-            val current = row(trace)
-            val others =
-                listOf(
-                    row(trace.copy(receiptId = null, identity = "unretained")),
-                    row(ref("invalid", "text/plain")),
-                    row(ref("stale")).copy(metadata = mapOf("availability" to "stale")),
-                )
-            inventory(others + current)
-            chooseEvidence(trace)
-            reopen(trace, current.copy(representation = "Course Worlds · render trace"))
-            select("Saved Insights Trace") { options ->
-                assertEquals(listOf("Open in Unreal Insights", "View receipt"), options)
-                "View receipt"
-            }
-            interact { controls.show(null, target, capture = false) }
-            assertEquals("Course Worlds · render trace", evidenceText(window, "Sarga runtime evidence"))
-        }
-
-    fun testDecliningSavedInsightsHandoffLeavesTheVerifiedTraceUnchanged() =
-        withEvidenceWindow { window ->
-            val current = row(trace)
-            inventory(listOf(current))
-            chooseEvidence(trace)
-            reopen(trace, current)
-            select("Saved Insights Trace") { it.first() }
-            val old = window.contentManager.selectedContent
-            val prompts = mutableListOf<String>()
-            withReview({ note ->
-                prompts += note
-                Messages.NO
-            }) {
-                interact { controls.show(null, target, capture = false) }
-            }
-            assertSame(old, window.contentManager.selectedContent)
-            assertEquals(listOf("Open captured-trace in Unreal Insights?\n${trace.identity}"), prompts)
-        }
-
-    fun testSavedTraceCancellationAndMissingOwnerCannotFallBackToAnotherApplicationOrResult() =
-        withEvidenceWindow { window ->
-            val original = window.contentManager.selectedContent
-            inventory(listOf(row(trace)))
-            chooseEvidence(trace)
-            reopen(trace, row(trace))
-            select("Saved Insights Trace", DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.first() }
-            interact { controls.show(null, target, capture = false) }
-            assertSame(original, window.contentManager.selectedContent)
-            val orphan = trace.copy(target = null)
-            inventory(listOf(row(orphan)))
-            chooseEvidence(orphan)
-            reopen(orphan, row(orphan))
-            select("Saved Insights Trace") { it.first() }
-            val failure = interact { runCatching { controls.show(null, target, capture = false) }.exceptionOrNull() }
-            assertEquals("The trace receipt does not identify a Sarga target.", failure?.message)
-        }
-
     fun testCaptureMetadataWithoutAnOwnerGenerationCannotBeClaimedByTheCurrentRun() =
         rejectsMissingAttribution("ownerGeneration", observationField = true)
 
@@ -186,19 +129,6 @@ internal class IntellijRetainedRuntimeReviewReplyTest : IntellijNativeReplyTestC
 
     fun testCaptureMetadataWithoutTheBuildFingerprintCannotBeReusedAfterARebuild() =
         rejectsMissingAttribution("buildFingerprint")
-
-    fun testCancellingTheSavedCapturePickerPreservesTheCurrentEvidenceTab() =
-        withEvidenceWindow { window ->
-            inventory(listOf(row(trace)))
-            val previous = window.contentManager.selectedContent
-            select("Sarga Runtime Inspection") { it.single() }
-            select("Saved Sarga Runtime Receipt", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("sarga-unreal-insights · captured-trace"), labels)
-                labels.single()
-            }
-            interact { controls.show(null, target, capture = false) }
-            assertSame(previous, window.contentManager.selectedContent)
-        }
 
     private fun rejectsMissingAttribution(
         field: String,

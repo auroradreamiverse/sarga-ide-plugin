@@ -43,7 +43,7 @@ import java.util.concurrent.CompletableFuture
 internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() {
     fun testRegisteredWorkflowActionsCannotRunWithoutAnIntelliJProject() {
         val actions =
-            listOf("Sarga.Results", "Sarga.Storyboard", "Sarga.RunStoryboard", "Sarga.Delivery")
+            listOf("Sarga.Results", "Sarga.Storyboard")
         for (id in actions) {
             val command = checkNotNull(ActionManager.getInstance().getAction(id))
             val noProject =
@@ -61,7 +61,7 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
 
     fun testOwnedProjectActionsRemainAvailableForReviewAfterTheGraphChanges() =
         withProject(needsImport = true) { fixture ->
-            for (id in listOf("Sarga.Results", "Sarga.RunStoryboard", "Sarga.Delivery")) {
+            for (id in listOf("Sarga.Results")) {
                 val command = checkNotNull(ActionManager.getInstance().getAction(id))
                 val event = fixture.event()
                 command.update(event)
@@ -71,7 +71,7 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
 
     fun testWorkflowUpdateWithAProjectAndNoFileKeepsProjectWideActionsEnabled() {
         val data = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).build()
-        for (id in listOf("Sarga.Results", "Sarga.Storyboard", "Sarga.Delivery")) {
+        for (id in listOf("Sarga.Results", "Sarga.Storyboard")) {
             val event = AnActionEvent.createFromDataContext(ActionPlaces.PROJECT_VIEW_POPUP, null, data)
             checkNotNull(ActionManager.getInstance().getAction(id)).update(event)
             assertTrue(id, event.presentation.isEnabled)
@@ -116,94 +116,6 @@ internal class IntellijWorkflowIngressReplyTest : IntellijNativeReplyTestCase() 
                 fixture.fire("Sarga.Storyboard")
                 awaitTab(window, "Sarga Storyboards")
             }
-        }
-
-    fun testRegisteredRunStoryboardWithoutPublishedBoardsStopsAtTheExactTargetCatalogue() =
-        withProject { fixture ->
-            nativeReply("storyboards", Page<StoryboardView>(emptyList(), null, "board-r9")) {
-                assertEquals(BoardList(fixture.target, null), decode<BoardList>(it))
-            }
-            val message = CompletableDeferred<String>()
-            withReview({ note ->
-                message.complete(note)
-                Messages.OK
-            }) {
-                fixture.fire("Sarga.RunStoryboard")
-                assertEquals("Sarga returned no eligible selections.", interact { message.await() })
-            }
-        }
-
-    fun testRegisteredRunStoryboardCanCancelTheBoardChoiceBeforeAnyProductionReview() =
-        withProject { fixture ->
-            val selected = fixture.board("Arrival Beat")
-            val alternative = fixture.board("Departure Beat")
-            nativeReply("storyboards", Page(listOf(selected, alternative), null, "board-r9")) {
-                assertEquals(BoardList(fixture.target, null), decode<BoardList>(it))
-            }
-            val dismissed = CompletableDeferred<Unit>()
-            select("Sarga Storyboard", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf(selected, alternative).map { "${it.title} · ${it.revision}" }, labels)
-                dismissed.complete(Unit)
-                labels.last()
-            }
-            fixture.fire("Sarga.RunStoryboard")
-            interact { dismissed.await() }
-        }
-
-    fun testRegisteredRunStoryboardKeepsTheExactBoardWhenProductionScopeIsCancelled() =
-        withProject { fixture ->
-            withEvidenceWindow { window ->
-                val selected = fixture.board("Arrival Beat")
-                nativeReply("storyboards", Page(listOf(selected), null, "board-r9"))
-                select("Sarga Storyboard") { it.single() }
-                nativeReply("storyboard", selected) {
-                    assertEquals(selected.board, decode<ArtefactRef>(it))
-                }
-                val dismissed = CompletableDeferred<Unit>()
-                select("Storyboard Production Scope", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                    assertEquals(listOf("Whole board"), labels)
-                    dismissed.complete(Unit)
-                    labels.single()
-                }
-                fixture.fire("Sarga.RunStoryboard")
-                interact { dismissed.await() }
-                awaitTab(window, selected.title)
-                assertTrue(evidenceText(window, selected.title).contains(selected.revision))
-            }
-        }
-
-    fun testRegisteredDeliveryShowsProviderPrerequisitesWithoutLookingForPackages() =
-        withProject { fixture ->
-            withEvidenceWindow { window ->
-                val requirement =
-                    Diagnostic("SIGNING_REQUIRED", "error", "Configure a trusted signing identity.", null, null, null)
-                val offered = fixture.channel().copy(prerequisites = listOf(requirement))
-                nativeReply("channels", listOf(offered)) { assertEquals(fixture.target, decode<TargetRef>(it)) }
-                select("Distribution Channel") { labels ->
-                    val label = labels.single()
-                    assertTrue(label.contains(offered.label))
-                    assertTrue(label.contains(requirement.message))
-                    label
-                }
-                fixture.fire("Sarga.Delivery")
-                awaitTab(window, offered.label)
-                assertEquals(requirement.message, evidenceText(window, offered.label))
-            }
-        }
-
-    fun testRegisteredDeliveryCanCancelAnAdmittedChannelWithoutPreparingAnUpload() =
-        withProject { fixture ->
-            val offered = fixture.channel()
-            nativeReply("channels", listOf(offered)) { assertEquals(fixture.target, decode<TargetRef>(it)) }
-            val dismissed = CompletableDeferred<Unit>()
-            select("Distribution Channel", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                val label = labels.single()
-                assertTrue(label.contains("unreal.game.archive"))
-                dismissed.complete(Unit)
-                label
-            }
-            fixture.fire("Sarga.Delivery")
-            interact { dismissed.await() }
         }
 
     fun testContextualStoryboardGalleryKeepsTheExplicitOwnerBeforeAnyBoardIsOpened() =

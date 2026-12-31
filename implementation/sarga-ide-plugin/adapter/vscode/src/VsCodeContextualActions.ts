@@ -28,20 +28,10 @@ export class VsCodeContextualActions implements vscode.Disposable {
 
     constructor(
         private readonly source: Pick<VsCodeSourceFeatures, "projectFor" | "onProjectChanged">,
-        private readonly requests: Pick<SargaRequests, "read" | "command">,
+        private readonly requests: Pick<SargaRequests, "read">,
         private readonly handlers: ReadonlyMap<string, ContextualActionHandler>,
-        private readonly pickOperation: () => Promise<string | undefined>,
         private readonly preparation: Pick<VsCodeActionPreparation, "prepare">,
     ) {}
-
-    bind(): vscode.Disposable[] {
-        return [
-            this.requests.command("sarga.operationActions", async () => {
-                const selected = await this.pickOperation();
-                if (selected) await this.openSelection({ subject: { workflow: { operationId: selected } } });
-            }),
-        ];
-    }
 
     dispose(): void {
         this.active?.cancel();
@@ -104,7 +94,7 @@ export class VsCodeContextualActions implements vscode.Disposable {
         }
         const choices = applicable.map(action => ({ ...choiceLabel(action.label, action.diagnostic), action }));
         const selected = actionId ? choices[0]
-            : await vscode.window.showQuickPick(choices, { title: "Choose an operation action", matchOnDetail: true }, token);
+            : await vscode.window.showQuickPick(choices, { title: "Actions for this result", matchOnDetail: true }, token);
         if (!selected) return;
 
         const candidates = candidatesAtScope(selected.action, initial.scope, selection.subject);

@@ -191,14 +191,6 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
         }
     }
 
-    fun testProductionRejectsAStaleBoardBeforeRequestingApproval() {
-        val (_, board) = liveArrival()
-        val previous = board.copy(revision = "before-the-last-board-edit")
-        storyboardFailure("The selected storyboard changed. Open it again.") {
-            storyboards.chooseProduction(previous, null)
-        }
-    }
-
     fun testGalleryWithSavedLocalSourceOpensItsExactBoardDirectly() {
         val (snapshot, board) = liveArrival()
         val source = checkNotNull(board.sdkIdentity?.source)
@@ -410,48 +402,6 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
         }
     }
 
-    fun testPickupWithoutProductionPrerequisiteReportsTheExactSdkReason() {
-        val (_, board) = liveArrival()
-        val pickup = board.shots.single { it.id == "arrival-pickup" }
-        val choices = productionActions(board, pickup.id)
-        assertTrue(choices.none { it.prerequisites.isEmpty() })
-        val message =
-            choices
-                .flatMap { it.prerequisites }
-                .joinToString("\n") { it.description() }
-                .ifBlank { "The installed SDK has no production action for this storyboard selection." }
-
-        val review =
-            TestDialogManager.setTestDialog { error("Unavailable production must not request approval.") }
-        try {
-            storyboardFailure(message) { storyboards.chooseProduction(board, pickup.id) }
-        } finally {
-            TestDialogManager.setTestDialog(review)
-        }
-    }
-
-    fun testProductionRejectsADeletedShotBeforeReadingItsActions() {
-        val (_, board) = liveArrival()
-        storyboardFailure("The selected shot is no longer in this board.") {
-            storyboards.chooseProduction(board, "removed-pickup")
-        }
-    }
-
-    fun testArchivedUnrealProductionReportsTheSdkStageDiagnosticBeforeReview() {
-        val (_, board) = liveArrival()
-        val shot = board.shots.single { it.id == "arrival" }
-        val unexpected = TestDialogManager.setTestDialog { error("A stale stage cannot request production approval.") }
-        try {
-            storyboardFailure(
-                "STORYBOARD_PRODUCTION_STALE: The Unreal stage does not match the reviewed board, scope, or format.",
-            ) {
-                storyboards.chooseProduction(board, shot.id)
-            }
-        } finally {
-            TestDialogManager.setTestDialog(unexpected)
-        }
-    }
-
     fun testPickupResultsDoNotTreatAnUnpublishedImageAsASavedReceipt() {
         val (_, board) = liveArrival()
         val pickup = board.shots.single { it.id == "arrival-pickup" }
@@ -464,88 +414,6 @@ internal class IntellijStoryboardGalleryTest : IntellijSdkPlatformTestCase() {
             assertTrue(details(window).text.contains("Sarga returned no results for this selection."))
         }
     }
-
-    fun testStandaloneStoryboardPickerDeclineLeavesTheExistingStoryboardViewUntouched() =
-        withStandaloneArrival { file, board, window ->
-            interact { storyboards.open(board.board) }
-            val open = window.contentManager.selectedContent
-            select("Sarga Storyboard", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                labels.single { it == "${board.title} · ${board.revision}" }
-            }
-            interact { project.service<IntellijCreativeViews>().storyboard(file, run = false) }
-            assertSame(open, window.contentManager.selectedContent)
-        }
-
-    fun testStandaloneStoryboardProductionListsTheBoardAndItsExactShotOrderBeforeApproval() =
-        withStandaloneArrival { file, board, window ->
-            select("Sarga Storyboard") { labels -> labels.single { it == "${board.title} · ${board.revision}" } }
-            select("Storyboard Production Scope", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("Whole board") + board.shots.map { "${it.title} · ${it.id}" }, labels)
-                labels.last()
-            }
-            val previous =
-                TestDialogManager.setTestDialog { detail ->
-                    error("A dismissed scope unexpectedly requested approval: $detail")
-                }
-            try {
-                interact { project.service<IntellijCreativeViews>().storyboard(file, run = true) }
-            } finally {
-                TestDialogManager.setTestDialog(previous)
-            }
-            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
-            assertTrue(details(window).text.contains(board.revision))
-        }
-
-    fun testStandaloneStoryboardPreviewSelectionCanBeDismissedWithoutOpeningAnyShotMedia() =
-        withStandaloneArrival { file, board, window ->
-            select("Sarga Storyboard") { labels -> labels.single { it == "${board.title} · ${board.revision}" } }
-            select("Preview Storyboard", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                val expected =
-                    board.shots.map { "${it.title} · ${it.id}" } +
-                        listOfNotNull("Whole-board outputs".takeIf { board.outputs.isNotEmpty() })
-                assertEquals(expected, labels)
-                labels.first()
-            }
-            interact { project.service<IntellijCreativeViews>().storyboard(file, run = false) }
-            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
-            assertTrue(details(window).text.contains(board.revision))
-        }
-
-    fun testStandaloneStoryboardCanReadTheExactSavedPickupPanel() =
-        withStandaloneArrival { file, board, window ->
-            val shot = board.shots.single { it.id == "arrival-pickup" }
-            val image = shot.media.single { it.format in setOf("png", "image/png") }
-            select("Sarga Storyboard") { labels -> labels.single { it == "${board.title} · ${board.revision}" } }
-            select("Preview Storyboard") { labels ->
-                assertTrue(labels.contains("Arrival · arrival"))
-                labels.single { it == "${shot.title} · ${shot.id}" }
-            }
-            if (shot.media.size > 1) {
-                select("Shot Media") { labels -> labels.single { it.contains(image.uri.toString()) } }
-            }
-            interact { project.service<IntellijCreativeViews>().storyboard(file, run = false) }
-            assertEquals(shot.title, window.contentManager.selectedContent?.displayName)
-            assertTrue(details(window).text.contains(image.uri.toString()))
-        }
-
-    fun testStandaloneProductionRoutesTheChosenShotThroughTheSdkPrerequisite() =
-        withStandaloneArrival { file, board, window ->
-            val shot = board.shots.single { it.id == "arrival" }
-            select("Sarga Storyboard") { it.single { choice -> choice == "${board.title} · ${board.revision}" } }
-            select("Storyboard Production Scope") { it.single { choice -> choice == "${shot.title} · ${shot.id}" } }
-            val previous = TestDialogManager.setTestDialog { error("Unavailable production requested approval: $it") }
-            try {
-                storyboardFailure(
-                    "STORYBOARD_PRODUCTION_STALE: The Unreal stage does not match the reviewed board, scope, or format.",
-                ) {
-                    project.service<IntellijCreativeViews>().storyboard(file, run = true)
-                }
-            } finally {
-                TestDialogManager.setTestDialog(previous)
-            }
-            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
-            assertTrue(details(window).text.contains(board.revision))
-        }
 
     fun testUnresolvedStoryboardOmitsTheTimelineButKeepsTheExactShot() {
         val (_, board) = liveArrival()

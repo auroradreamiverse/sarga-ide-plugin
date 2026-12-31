@@ -549,20 +549,15 @@ internal class IntellijPresentationGalleryReplyTest : IntellijNativeReplyTestCas
 
     fun testProjectStoryboardActionUsesPresentationWithoutRequestingAnSdkTarget() =
         withEvidenceWindow {
-            val editor = project.service<IntellijCreativeViews>()
             val scoped =
                 PresentationWorkspaceSnapshot(workspace, board.board.uri, exact.sourceDigest, null, emptyList())
-            for (run in listOf(false, true)) {
-                nativeReply(
-                    "openPresentationProject",
-                    scoped,
-                ) { assertEquals(OpenProject(workspace.root), decode<OpenProject>(it)) }
-                page(listOf(board))
-                if (run) select("Choose a storyboard to export", DialogWrapper.CANCEL_EXIT_CODE) { it.single() }
-                interact { editor.storyboard(null, run) }
-
-                assertGalleryCount(1)
-            }
+            nativeReply(
+                "openPresentationProject",
+                scoped,
+            ) { assertEquals(OpenProject(workspace.root), decode<OpenProject>(it)) }
+            page(listOf(board))
+            interact { project.service<IntellijStoryboards>().gallery(null) }
+            assertGalleryCount(1)
         }
 
     fun testContextualPresentationGalleryUsesItsOwnWorkspaceInsteadOfTheFallbackProject() =

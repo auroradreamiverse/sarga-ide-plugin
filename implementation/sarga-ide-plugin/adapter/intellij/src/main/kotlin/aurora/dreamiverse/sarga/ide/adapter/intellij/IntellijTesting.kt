@@ -41,16 +41,8 @@ internal class IntellijTesting(
     private val project: Project,
 ) {
     private val requests get() = project.service<IntellijRequests>()
-    private val projects get() = project.service<IntellijProjectActions>()
     private val views get() = project.service<IntellijEvidenceViews>()
     private val selection get() = IntellijTestSelection(requests)
-
-    private val outcomes = ConcurrentHashMap<TargetRef, List<TestCaseResult>>()
-
-    suspend fun run(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        runTarget(target)
-    }
 
     suspend fun contextual(
         action: String,
@@ -237,46 +229,6 @@ internal class IntellijTesting(
         views.show("Sarga Test Comparison", lines.joinToString("\n"))
     }
 
-    suspend fun retry(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        val current = outcomes[target].orEmpty().filter { it.status in retryable }
-        val choices =
-            if (current.isNotEmpty()) {
-                current
-            } else {
-                selectRetainedMatrix(target)?.filter {
-                    it.status in
-                        retryable
-                }
-                    ?: return
-            }
-        check(choices.isNotEmpty()) { "This matrix has no retryable failed or interrupted cells." }
-        val selected =
-            requests.choose("Retry Sarga Test Cell", choices) { choice ->
-                listOfNotNull(choice.test.id, choice.destination.id, choice.native?.roleId).joinToString(" · ")
-            } ?: return
-        val subject = IntellijActionSubject(workflow = IntellijWorkflowSelection(testResult = selected))
-        val currentActions = requests.actionContext(IntellijActionSelection(subject, target.workspace))
-        val retry = currentActions.actions.singleOrNull { it.id == "test.retry" }
-        retry?.diagnostic?.let { error(it.description()) }
-        val candidate =
-            checkNotNull(retry?.candidates?.singleOrNull()) {
-                "Sarga no longer offers a retry for the selected test cell."
-            }
-        contextual("test.retry", candidate)
-    }
-
-    private suspend fun selectRetainedMatrix(target: TargetRef): List<TestCaseResult>? {
-        val matrices =
-            readSavedArtefacts(requests, target, "sarga-test-matrix")
-                .filter { it.isAvailable() && it.ref.receiptId != null }
-        check(matrices.isNotEmpty()) { "No retained test matrix is available for this target." }
-        val choice =
-            requests.choose("Saved Sarga Test Matrix", matrices) { "${it.ref.receiptId} · ${it.ref.uri}" }
-                ?: return null
-        return requests.query(choice.ref, SargaWorkflowServer::retainedTests)
-    }
-
     private suspend fun reviewRetry(
         target: TargetRef,
         choice: TestCaseResult,
@@ -306,7 +258,6 @@ internal class IntellijTesting(
                 listOf(choice.destination),
                 Confirmed(choice, grant),
                 SargaWorkflowServer::rerunTest,
-                choice,
             )
         }
     }
@@ -352,7 +303,6 @@ internal class IntellijTesting(
         destinations: List<RunDestination>,
         request: Any,
         send: SargaWorkflowServer.(JsonElement) -> CompletableFuture<JsonObject>,
-        retry: TestCaseResult? = null,
     ) {
         val partial = AtomicReference<TestRunResult?>()
         try {
@@ -360,22 +310,21 @@ internal class IntellijTesting(
                 requests.run<TestRunResult>("Run Sarga Test", request, {
                     it.snapshot?.let { value -> partial.set(decode(value)) }
                 }, send)
-            show(test, destinations, result, retry)
+            show(test, destinations, result)
         } catch (problem: Exception) {
             withContext(NonCancellable) {
                 val last = partial.get()
-                if (last != null && !project.isDisposed) show(test, destinations, last, retry)
+                if (last != null && !project.isDisposed) show(test, destinations, last)
             }
             throw problem
         }
     }
 
-    /** Presents the SDK outcome and retains its exact cells for the IDE retry action. */
+    /** Presents the SDK outcome with the recorded cases and destinations. */
     suspend fun show(
         test: TestCaseRef,
         destinations: List<RunDestination>,
         result: TestRunResult,
-        retry: TestCaseResult?,
     ) = withContext(Dispatchers.EDT) {
         if (project.isDisposed) return@withContext
         val executor = DefaultRunExecutor.getRunExecutorInstance()
@@ -400,11 +349,6 @@ internal class IntellijTesting(
         val root = form.testsRootNode
         root.setStarted()
         form.onTestingStarted(root)
-        outcomes.compute(test.target) { _, prior ->
-            prior.orEmpty().filterNot { cell ->
-                if (retry == null) cell.test.id == test.id && cell.test.suite == test.suite else cell == retry
-            } + result.cases
-        }
         val cells =
             if (result.cases.isNotEmpty()) {
                 result.cases.map { it.destination.id to it }

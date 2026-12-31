@@ -303,7 +303,7 @@ internal class IntellijTestResultPresentationTest : IntellijSdkPlatformTestCase(
                 ActionGrant(target.workspace, "testing.run", true, target.graphFingerprint, "Review CourseSmoke"),
             )
         val snapshot = TestRunResult("beacon-test-9", request, results, diagnostics = exact.diagnostics)
-        interact { testing.show(test, destinations, snapshot, retry = null) }
+        interact { testing.show(test, destinations, snapshot) }
         val console = consoles.single()
         assertEquals("Sarga Tests · ${test.suite}", console.displayName)
         val root = (console.executionConsole as SMTRunnerConsoleView).resultsViewer.testsRootNode

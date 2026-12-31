@@ -216,62 +216,6 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
             assertSame(old, window.contentManager.selectedContent)
         }
 
-    fun testBrowsingAssetsReopensTheSelectedExactSdkReceipt() =
-        withCourse { course, window ->
-            val picked = course.asset()
-            val known = interact { requests.query<AssetView>(picked.ref, SargaWorkflowServer::asset) }
-            val term = known.metadata["name"] ?: "Beacon"
-            val page =
-                interact {
-                    requests.query<Page<AssetView>>(
-                        AssetQuery(course.target, term, null, null, null),
-                        SargaWorkflowServer::assets,
-                    )
-                }
-            val exact = page.items.single { it.asset.receiptId == picked.ref.receiptId }
-            val dialog =
-                TestDialogManager.setTestInputDialog { prompt ->
-                    assertEquals("Asset name or path", prompt)
-                    term
-                }
-            try {
-                select("Sarga Asset") { labels -> labels.single { it.endsWith(exact.asset.uri.toString()) } }
-                interact { creative.asset(course.file, convert = false) }
-            } finally {
-                TestDialogManager.setTestInputDialog(dialog)
-            }
-            assertTrue(detail(window, "Sarga Asset").contains(exact.asset.identity))
-        }
-
-    fun testUnknownAssetSearchReportsNoEligibleSelectionWithoutOpeningAnUnrelatedReceipt() =
-        withCourse { course, window ->
-            val prior = window.contentManager.selectedContent
-            val input = TestDialogManager.setTestInputDialog { "definitely-missing-course-asset" }
-            try {
-                val notices = approvals(Messages.OK) { interact { creative.asset(course.file, convert = false) } }
-                assertEquals(listOf("Sarga returned no eligible selections."), notices)
-                assertSame(prior, window.contentManager.selectedContent)
-            } finally {
-                TestDialogManager.setTestInputDialog(input)
-            }
-        }
-
-    fun testGenericSavedReceiptDoesNotOpenAnyLocalFileWhenItsNativeKindPickerIsDismissed() =
-        withCourse { course, window ->
-            val asset = course.asset()
-            val old = window.contentManager.selectedContent
-            val editors = FileEditorManager.getInstance(project)
-            val before = editors.openFiles.toList()
-            select("Sarga Native Tool Output") { labels -> labels.single { it.contains(asset.ref.identity) } }
-            select("Sarga Native Tool", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("Asset", "Media"), labels)
-                labels.single { it == "Media" }
-            }
-            interact { creative.openNative(course.file) }
-            assertEquals(before, editors.openFiles.toList())
-            assertSame(old, window.contentManager.selectedContent)
-        }
-
     fun testSavedPipelineResultOpensTheExplicitlySelectedProducingSource() =
         withSourceCourse { course, _ ->
             val editor = FileEditorManager.getInstance(project)
@@ -438,34 +382,6 @@ internal class IntellijCreativeSourceReviewTest : IntellijSdkPlatformTestCase() 
                 }
             assertEquals("Select the asset's Sarga target.", error?.message)
             assertSame(prior, window.contentManager.selectedContent)
-        }
-
-    fun testStandaloneAssetHandoffReviewsTheExactReceiptBeforeOpeningTheTool() =
-        withCourse { course, _ ->
-            val saved = course.asset().ref
-            val before = inventory(course.target)
-            select("Sarga Native Tool Output") { labels ->
-                labels.single {
-                    it.contains(saved.identity) &&
-                        it.contains(saved.uri.toString())
-                }
-            }
-            select("Sarga Native Tool") { labels ->
-                assertEquals(listOf("Asset", "Media"), labels)
-                "Asset"
-            }
-            val previous =
-                TestDialogManager.setTestDialog { message ->
-                    assertTrue(message.contains(checkNotNull(saved.receiptId)))
-                    assertTrue(message.contains(saved.identity))
-                    Messages.NO
-                }
-            try {
-                interact { project.service<IntellijCreativeViews>().openNative(course.file) }
-            } finally {
-                TestDialogManager.setTestDialog(previous)
-            }
-            assertEquals(before, inventory(course.target))
         }
 
     private fun withCourse(exercise: (Course, ToolWindow) -> Unit) {

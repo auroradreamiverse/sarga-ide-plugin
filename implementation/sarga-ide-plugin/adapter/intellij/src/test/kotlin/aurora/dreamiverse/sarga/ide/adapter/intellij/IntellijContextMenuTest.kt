@@ -44,6 +44,22 @@ internal class IntellijContextMenuTest : IntellijSdkPlatformTestCase() {
         assertNull(actions.getAction("Sarga.ProjectActions"))
         assertNull(actions.getAction("Sarga.Workflows"))
         assertTrue(actions.getAction("Sarga.SidebarActions") is SargaSidebarMenu)
+        val obsolete =
+            listOf(
+                "Tests",
+                "RetryTest",
+                "InspectRuntime",
+                "CaptureRuntime",
+                "Asset",
+                "ConvertAsset",
+                "RunStoryboard",
+                "Media",
+                "Render",
+                "OpenNative",
+                "Delivery",
+                "DeliveryStatus",
+            )
+        obsolete.forEach { id -> assertNull(actions.getAction("Sarga.$id")) }
     }
 
     fun testPipelineConversionRejectsRelativeOutputBeforeAnyApproval() =

@@ -176,6 +176,9 @@ internal class IntellijScopedResults(
                         IntellijEvidenceViews.inputReceipts(opened).isNotEmpty()
                     },
                     IntellijResultChoice("Open Recorded Log", "logs").takeIf { logLocations(opened).isNotEmpty() },
+                    IntellijResultChoice("View Delivery Status", "delivery-status").takeIf {
+                        project.service<IntellijDelivery>().hasStatus(opened.ref)
+                    },
                 )
         val selected =
             requests.choose("Sarga Result Actions", choices) {
@@ -193,6 +196,10 @@ internal class IntellijScopedResults(
 
             "logs" -> {
                 openLog(opened)
+            }
+
+            "delivery-status" -> {
+                project.service<IntellijDelivery>().statusForPackage(opened.ref)
             }
 
             else -> {

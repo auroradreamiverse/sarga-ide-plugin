@@ -22,23 +22,23 @@ export class VsCodeTesting implements vscode.Disposable {
 
     constructor(
         private readonly projects: Pick<VsCodeProjectActions, "activeTarget">,
-        private readonly requests: Pick<SargaRequests, "command" | "read" | "run">,
+        private readonly requests: Pick<SargaRequests, "read" | "run">,
         private readonly output: vscode.LogOutputChannel,
         private readonly views: Pick<ReadOnlyViews, "open">,
     ) {
         this.controller.refreshHandler = async () => {
             try {
-                await this.discover(undefined);
+                const target = await this.projects.activeTarget(undefined);
+                if (target) await this.refreshTarget(target);
             } catch (failure) {
                 this.output.warn(String(failure));
             }
         };
-        const discover = this.requests.command("sarga.discoverTests", location => this.discover(location, true));
         const run = this.controller.createRunProfile("Run Sarga tests", vscode.TestRunProfileKind.Run,
             (request, cancellation) => this.run(request, cancellation), true);
         this.retryProfile = this.controller.createRunProfile("Retry failed Sarga test cells", vscode.TestRunProfileKind.Run,
             (request, cancellation) => this.run(request, cancellation, (item, test) => this.retrySelection(item, test)));
-        this.subscriptions = [discover, run, this.retryProfile];
+        this.subscriptions = [run, this.retryProfile];
     }
 
     dispose(): void {
@@ -149,9 +149,7 @@ export class VsCodeTesting implements vscode.Disposable {
             (_item, test) => this.testSelection(test, source));
     }
 
-    private async discover(location: unknown, selectSource = false): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        if (!target) return;
+    async refreshTarget(target: TargetRef, selectSource = false): Promise<void> {
         const prefix = targetKey(target);
         const previous = this.builds.get(prefix);
         let retained = previous?.target?.workspace.revision === target.workspace.revision &&

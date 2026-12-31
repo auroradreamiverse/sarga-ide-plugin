@@ -26,24 +26,8 @@ internal class IntellijTestRunnerTest : IntellijSdkPlatformTestCase() {
         val (target, file, build) = openDistanceFixture()
         val name = "correct-distance"
         val before = matrices(target)
-        runReviewedCell(file, build, name, failed = false)
+        runReviewedCell(target, build, name, failed = false)
         assertRunnerResult(name, failed = false)
-        assertTrue((matrices(target) - before).isNotEmpty())
-    }
-
-    fun testApprovedRetryExecutesOnlyTheFailedCellFromTheCurrentSession() {
-        val (target, file, build) = openDistanceFixture()
-        val name = "incorrect-distance"
-        runReviewedCell(file, build, name, failed = true)
-        assertRunnerResult(name, failed = true)
-        val before = matrices(target)
-        select("Retry Sarga Test Cell") { labels ->
-            labels.single().also { assertTrue(it.startsWith("$name ·")) }
-        }
-        approve("Retry this Sarga test cell?", build, name, failed = true) {
-            project.service<IntellijTesting>().retry(file)
-        }
-        assertRunnerResult(name, failed = true)
         assertTrue((matrices(target) - before).isNotEmpty())
     }
 
@@ -51,7 +35,7 @@ internal class IntellijTestRunnerTest : IntellijSdkPlatformTestCase() {
         val (target, file, build) = openDistanceFixture()
         val name = "incorrect-distance"
         val before = matrices(target)
-        runReviewedCell(file, build, name, failed = true)
+        runReviewedCell(target, build, name, failed = true)
         assertRunnerResult(name, failed = true)
         val matrixId = (matrices(target) - before).single()
         val retained =
@@ -122,7 +106,7 @@ internal class IntellijTestRunnerTest : IntellijSdkPlatformTestCase() {
             .toSet()
 
     private fun runReviewedCell(
-        file: VirtualFile,
+        target: TargetRef,
         build: ArtefactRef,
         name: String,
         failed: Boolean,
@@ -131,7 +115,13 @@ internal class IntellijTestRunnerTest : IntellijSdkPlatformTestCase() {
         select("Sarga Test Case") { labels -> labels.single { it.endsWith(" · $name") } }
         select("Review Sarga Test Cell") { labels -> labels.first() }
         approve("Run this Sarga test?", build, name, failed) {
-            project.service<IntellijTesting>().run(file)
+            val subject = IntellijActionSubject(target = target)
+            val action =
+                requests
+                    .actionContext(IntellijActionSelection(subject, target.workspace))
+                    .actions
+                    .single { it.id == "test.run" }
+            project.service<IntellijTesting>().contextual("test.run", action.candidates.single { it.target == target })
         }
     }
 

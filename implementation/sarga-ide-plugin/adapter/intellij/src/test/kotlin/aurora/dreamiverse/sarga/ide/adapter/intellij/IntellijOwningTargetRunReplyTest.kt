@@ -311,21 +311,6 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
         assertTrue(controls.activeRuns(target).isEmpty())
     }
 
-    fun testStandaloneInspectionWhenNoRunIsActiveUsesTheExactSelectedTargetAndRetainedOnlyMode() {
-        currentProject()
-        select("Sarga Runtime Inspection", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertEquals(listOf("Saved evidence"), labels)
-            labels.single()
-        }
-        interact { controls.inspect(null, capture = false) }
-    }
-
-    fun testStandaloneInspectionCanCancelTargetSelectionWithoutQueryingRuntimeEvidence() {
-        currentProject(active = false)
-        select("Sarga Target", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.single() }
-        interact { controls.inspect(null, capture = false) }
-    }
-
     fun testArchivedLaunchBindsTheExactSavedPackageAndDiscoveredDestinationBeforeAnyRuntimeAction() {
         val consoles = capture()
         currentProject()
@@ -409,36 +394,6 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
                 assertTrue(consoles.isEmpty())
             }
         }
-    }
-
-    fun testEmptyProjectReportsNoTargetsForEachStandaloneEntryPoint() {
-        val consoles = capture()
-        val snapshot = ProjectSnapshot(workspace, target.dialect, emptyList(), null, emptyList())
-        val actions: List<suspend () -> Unit> =
-            listOf(
-                { controls.build(null) },
-                { controls.buildAndRun(null, false) },
-                { controls.buildAndRun(null, true) },
-                { controls.launchSaved(null) },
-                { controls.inspect(null, false) },
-            )
-        for (action in actions) {
-            nativeRead("openProject", snapshot) {
-                assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
-            }
-            assertEquals(
-                "Import a Sarga project with a declared Gradle target.",
-                interact { runCatching { action() }.exceptionOrNull()?.message },
-            )
-            currentProject(active = false)
-            select("Sarga Target", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("${target.module} · ${target.target} · ${target.sdk}"), labels)
-                labels.single()
-            }
-            interact { action() }
-        }
-        assertEmpty(consoles)
-        assertEmpty(controls.activeRuns(target))
     }
 
     fun testContextualBuildCanCancelAnExactRoleWithoutSendingAnyBuildRequest() {
@@ -594,21 +549,6 @@ internal class IntellijOwningTargetRunReplyTest : IntellijNativeReplyTestCase() 
             withReview({ Messages.YES }) { failed(IntellijExecutionAction.RESTART, selected) },
         )
         assertEquals(listOf("Build and run course", "Rerun course"), consoles.map { it.displayName })
-        assertEquals(setOf(run, server), controls.activeRuns(target).toSet())
-    }
-
-    fun testInspectFromTheRunInventoryUsesTheSelectedOwnerAndRefusesToCaptureUnmanagedRuns() {
-        capture()
-        recordTwoRoles()
-        select("Sarga Runtime Role") { labels -> labels.single { it.contains("process 44") } }
-        select("Sarga Runtime Inspection", DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertEquals(listOf("Saved evidence"), labels)
-            labels.single()
-        }
-        interact { controls.inspect(null, false) }
-        select("Sarga Runtime Role") { labels -> labels.single { it.contains("process 43") } }
-        val failure = interact { runCatching { controls.inspect(null, true) }.exceptionOrNull()?.message }
-        assertEquals("Select a managed SDK run to capture runtime evidence.", failure)
         assertEquals(setOf(run, server), controls.activeRuns(target).toSet())
     }
 

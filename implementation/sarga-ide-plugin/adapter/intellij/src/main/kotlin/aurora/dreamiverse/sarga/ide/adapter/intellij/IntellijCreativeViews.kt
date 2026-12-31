@@ -85,11 +85,6 @@ internal class IntellijCreativeViews(
                 checkNotNull(choice.workflow?.sourcePipelines) { "Select the producing or consuming source." },
             )
 
-            IntellijCreativeAction.ASSET_BROWSE -> browseAssets(
-                checkNotNull(choice.target) { "Select the Sarga asset target." },
-                convert = false,
-            )
-
             else -> contextualAsset(action, choice)
         }
     }
@@ -306,44 +301,6 @@ internal class IntellijCreativeViews(
         }
     }
 
-    suspend fun asset(
-        file: VirtualFile?,
-        convert: Boolean,
-    ) {
-        val target = projects.activeTarget(file) ?: return
-        browseAssets(target, convert)
-    }
-
-    private suspend fun browseAssets(target: TargetRef, convert: Boolean) {
-        val term = requests.text("Search Sarga Assets", "Asset name or path") ?: return
-        val assets =
-            readPipelinePages { cursor ->
-                requests.query<Page<AssetView>>(
-                    AssetQuery(target, term, null, null, cursor),
-                    SargaWorkflowServer::assets,
-                )
-            }
-        requests
-            .choose("Sarga Asset", assets) {
-                "${it.metadata["name"] ?: it.asset.format} · ${it.metadata["availability"].orEmpty()} · ${it.asset.uri}"
-            }?.let { chosen ->
-                val view = openAsset(chosen.asset)
-                views.show("Sarga Asset", assetSummary(view))
-                view.previews.firstOrNull { it.uri.scheme == "file" }?.let { views.open(it.uri) }
-                if (convert) {
-                    val pipeline = IntellijAssetPipeline.linkedUnrealAssetPipeline(view)
-                    if (pipeline == null) {
-                        applyAssetRecipe(view, target, requests, views)
-                    } else {
-                        selectPipeline(target, pipeline)?.let { selection ->
-                            val graph = requests.query<PipelineGraph>(selection, SargaWorkflowServer::pipelineGraph)
-                            runPipeline(selection, graph, requests, views, view)
-                        }
-                    }
-                }
-            }
-    }
-
     private suspend fun openAsset(ref: ArtefactRef): AssetView =
         requests.query<AssetView>(ref, SargaWorkflowServer::asset).also {
             check(it.asset == ref) { "The asset receipt changed. Open the current asset again." }
@@ -386,67 +343,6 @@ internal class IntellijCreativeViews(
         }
     }
 
-    suspend fun storyboard(
-        file: VirtualFile?,
-        run: Boolean,
-    ) {
-        if (project.service<IntellijStoryboards>().openPresentation(file, run)) return
-        val target = projects.activeTarget(file) ?: return
-        val boards =
-            readPipelinePages { cursor ->
-                requests.query<Page<StoryboardView>>(BoardList(target, cursor), SargaWorkflowServer::storyboards)
-            }
-        val selection = requests.choose("Sarga Storyboard", boards) { "${it.title} · ${it.revision}" } ?: return
-        val board = requests.query<StoryboardView>(selection.board, SargaWorkflowServer::storyboard)
-        views.show(board.title, storyboardSummary(board))
-        if (run) {
-            val scopes = listOf(null to "Whole board") + board.shots.map { it.id to "${it.title} · ${it.id}" }
-            val (shot, _) = requests.choose("Storyboard Production Scope", scopes) { it.second } ?: return
-            project.service<IntellijStoryboards>().chooseProduction(board, shot)
-        } else {
-            val choices =
-                board.shots.map { it to "${it.title} · ${it.id}" } +
-                    if (board.outputs.isEmpty()) emptyList() else listOf(null to "Whole-board outputs")
-            requests.choose("Preview Storyboard", choices) { it.second }?.let { (shot, _) ->
-                if (shot == null) {
-                    val source = board.outputs.singleOrNull() ?: chooseRef("Storyboard Outputs", board.outputs)
-                    source?.let {
-                        val request = MediaRequest(it.target ?: target, it, null, null, null, null, null)
-                        views.media(board.title, requests.query<MediaView>(request, SargaWorkflowServer::preview))
-                    }
-                } else {
-                    val selectedMedia = shot.media.singleOrNull() ?: chooseRef("Shot Media", shot.media)
-                    selectedMedia?.let { ref ->
-                        val preview = ShotPreview(board.board, shot.id, shot.start ?: Duration.ZERO, ref)
-                        views.media(shot.title, requests.query<MediaView>(preview, SargaWorkflowServer::shotPreview))
-                    }
-                }
-            }
-        }
-    }
-
-    suspend fun media(
-        file: VirtualFile?,
-        render: Boolean,
-    ) {
-        val target = projects.activeTarget(file) ?: return
-        val ref = chooseRef("Sarga Media Source", artefacts(target)) ?: return
-        val base = MediaRequest(target, ref, null, null, null, null, null)
-        val media = IntellijMediaViews(requests, views)
-        if (render) media.render(base) else media.preview(base)
-    }
-
-    suspend fun openNative(file: VirtualFile?) {
-        val target = projects.activeTarget(file) ?: return
-        val ref = chooseRef("Sarga Native Tool Output", artefacts(target)) ?: return
-        val kind = requests.choose("Sarga Native Tool", listOf("Asset", "Media")) { it } ?: return
-        if (kind == "Media") {
-            IntellijMediaViews(requests, views).openNative(MediaRequest(target, ref, null, null, null, null, null))
-        } else {
-            openNativeAsset(target, ref)
-        }
-    }
-
     private suspend fun openNativeAsset(target: TargetRef, ref: ArtefactRef) {
         val grant =
             requests.review(
@@ -458,9 +354,6 @@ internal class IntellijCreativeViews(
         val returned = requests.query<URI>(Confirmed(ref, grant), SargaWorkflowServer::openNative)
         withContext(Dispatchers.EDT) { BrowserUtil.browse(returned) }
     }
-
-    private suspend fun artefacts(target: TargetRef): List<ArtefactRef> =
-        readSavedArtefacts(requests, target).filter(ArtefactView::isAvailable).map { it.ref }
 
     private suspend fun chooseRef(
         title: String,

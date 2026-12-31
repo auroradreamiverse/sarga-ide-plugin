@@ -81,44 +81,6 @@ internal class IntellijCreativeWorkflowTest : IntellijSdkPlatformTestCase() {
             }
         }
 
-    fun testStoryboardOpensTheSavedLotusRingShotInTheEditor() =
-        lotusTarget(":lotus-ring-production", "storyboards") { target, file, window ->
-            val summary =
-                interact {
-                    requests.query<Page<StoryboardView>>(BoardList(target, null), SargaWorkflowServer::storyboards)
-                }.items.single()
-            val board = interact { requests.query<StoryboardView>(summary.board, SargaWorkflowServer::storyboard) }
-            val hero = board.shots.single { it.id == "entry-c9a05" }
-            select("Sarga Storyboard") { labels -> labels.single { it.startsWith(summary.title + " ·") } }
-            select("Preview Storyboard") { labels -> labels.single { it == hero.title } }
-            interact { project.service<IntellijCreativeViews>().storyboard(file, run = false) }
-            val preview = checkNotNull(window.contentManager.selectedContent)
-            assertEquals(hero.title, preview.displayName)
-            val image = checkNotNull(UIUtil.findComponentOfType(preview.component, JBLabel::class.java))
-            assertTrue(image.icon.iconWidth > 0 && image.icon.iconHeight > 0)
-            val media = selectedText(window)
-            assertTrue(media.text.contains("product_hero_key.png"))
-            assertTrue(media.text.contains(board.board.identity))
-            assertFalse(media.isEditable)
-        }
-
-    fun testClosingTheStoryboardPreviewPickerKeepsTheAuthoredBoardVisible() =
-        lotusTarget(":lotus-ring-production", "storyboards") { target, file, window ->
-            val boards =
-                interact {
-                    requests.query<Page<StoryboardView>>(BoardList(target, null), SargaWorkflowServer::storyboards)
-                }
-            val board = boards.items.single()
-            select("Sarga Storyboard") { labels -> labels.single { it.startsWith(board.title + " ·") } }
-            select("Preview Storyboard", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels -> labels.first() }
-            interact { project.service<IntellijCreativeViews>().storyboard(file, run = false) }
-            assertEquals(board.title, window.contentManager.selectedContent?.displayName)
-            val text = selectedText(window)
-            assertTrue(text.text.contains(board.revision))
-            assertTrue(text.text.contains("product_hero_key.png"))
-            assertFalse(text.isEditable)
-        }
-
     private fun lotusTarget(
         module: String,
         name: String,

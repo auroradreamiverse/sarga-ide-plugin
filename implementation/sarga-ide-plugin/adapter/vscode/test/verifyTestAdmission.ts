@@ -124,10 +124,10 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
     const views = new ReadOnlyViews();
     const testing = new VsCodeTesting({ activeTarget: async () => target }, sdk.requests, output, views);
     try {
-        const cancelDiscovery = vscode.commands.executeCommand("sarga.discoverTests", root);
+        const cancelDiscovery = testing.refreshTarget(target, true);
         await dismissQuickInput(portFile, "Sarga test discovery source");
         await cancelDiscovery;
-        const discover = vscode.commands.executeCommand("sarga.discoverTests", root);
+        const discover = testing.refreshTarget(target, true);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "Project tests");
         await discover;
         await vscode.commands.executeCommand("workbench.view.extension.test");
@@ -168,7 +168,7 @@ export async function verifyTestAdmission(root: vscode.Uri, portFile: string): P
             await assertTestExplorerItem(portFile, declared.id, state);
         }
 
-        const nativeDiscovery = vscode.commands.executeCommand("sarga.discoverTests", root);
+        const nativeDiscovery = testing.refreshTarget(target, true);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", scene.format);
         await nativeDiscovery;
         const skipped = new vscode.CancellationTokenSource();

@@ -7,7 +7,7 @@ import {
 } from "../src/SargaProtocol";
 import { VsCodeRunDebugViews } from "../src/VsCodeRunDebugViews";
 import {
-    acceptDefaultQuickPickItem, assertFocusedQuickPickItem, assertInputValidation, chooseDialogButton, chooseQuickPickItem,
+    assertInputValidation, chooseDialogButton, chooseQuickPickItem,
     dismissQuickInput, fillInputBox,
 } from "./WorkbenchSelection";
 
@@ -122,9 +122,6 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
     const bindings = new VsCodeRunDebugViews(context, sdk, { activeTarget: async () => activeTarget }, output, views).bind();
     try {
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.stopRun")), /Choose a Sarga process/u);
-        const savedRuntime = vscode.commands.executeCommand("sarga.inspectRuntime");
-        await dismissQuickInput(portFile, "Sarga runtime inspection");
-        await savedRuntime;
         await assert.rejects(Promise.resolve(vscode.commands.executeCommand("sarga.runExisting", root)),
             /Build a launchable Sarga archive for the selected entry and role first/u);
         keepBuildCurrent = true;
@@ -200,21 +197,6 @@ export async function verifyRunDebugHandoff(context: vscode.ExtensionContext, ro
             target, build, destinationId: destination.id, variant: "development",
             entry: ":course-play", arguments: [], roles: ["main"], debug: false,
         });
-
-        const cancelInspection = vscode.commands.executeCommand("sarga.inspectRuntime");
-        await dismissQuickInput(portFile, "Exact Sarga run");
-        await cancelInspection;
-        const inspect = vscode.commands.executeCommand("sarga.inspectRuntime").then(() => {
-            const checkpoint = vscode.window.activeTextEditor?.document;
-            assert.equal(checkpoint?.uri.scheme, "sarga-evidence");
-            assert.ok(checkpoint?.getText().includes("server-checkpoint-12"));
-        });
-        await assertFocusedQuickPickItem(portFile, "Exact Sarga run", "main · process 89126");
-        await vscode.commands.executeCommand("workbench.action.quickOpenSelectNext");
-        await acceptDefaultQuickPickItem(portFile, "Exact Sarga run", "server · process 89127");
-        await chooseQuickPickItem(portFile, "Sarga runtime inspection", "Live checkpoint");
-        await inspect;
-        await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
 
         await verifyPackagedAttach(portFile, server, target);
         const cancelRerun = vscode.commands.executeCommand("sarga.rerun");

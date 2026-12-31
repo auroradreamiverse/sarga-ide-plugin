@@ -23,7 +23,6 @@ internal class SargaWorkflowAction : AnAction() {
         requests.action {
             val run by lazy { project.service<IntellijRunDebugViews>() }
             val creative by lazy { project.service<IntellijCreativeViews>() }
-            val delivery by lazy { project.service<IntellijDelivery>() }
             when (action) {
                 "Sarga.Build" -> run.build(file)
                 "Sarga.BuildAndRun" -> run.buildAndRun(file, false)
@@ -32,23 +31,11 @@ internal class SargaWorkflowAction : AnAction() {
                 "Sarga.Attach" -> run.attach()
                 "Sarga.Stop" -> run.stop()
                 "Sarga.Rerun" -> run.rerun()
-                "Sarga.InspectRuntime" -> run.inspect(file, false)
-                "Sarga.CaptureRuntime" -> run.inspect(file, true)
-                "Sarga.Tests" -> project.service<IntellijTesting>().run(file)
-                "Sarga.RetryTest" -> project.service<IntellijTesting>().retry(file)
                 "Sarga.Artefact" -> creative.artefact(file)
                 "Sarga.Results" -> creative.results(file)
                 "Sarga.Pipeline" -> creative.pipeline(file, false)
                 "Sarga.RunPipeline" -> creative.pipeline(file, true)
-                "Sarga.Asset" -> creative.asset(file, false)
-                "Sarga.ConvertAsset" -> creative.asset(file, true)
                 "Sarga.Storyboard" -> project.service<IntellijStoryboards>().gallery(file)
-                "Sarga.RunStoryboard" -> creative.storyboard(file, true)
-                "Sarga.Media" -> creative.media(file, false)
-                "Sarga.Render" -> creative.media(file, true)
-                "Sarga.OpenNative" -> creative.openNative(file)
-                "Sarga.Delivery" -> delivery.open(file)
-                "Sarga.DeliveryStatus" -> delivery.status(file)
             }
         }
     }

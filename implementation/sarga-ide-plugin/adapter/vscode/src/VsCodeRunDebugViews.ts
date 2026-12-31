@@ -84,8 +84,6 @@ export class VsCodeRunDebugViews {
             this.requests.command("sarga.attachRuntime", () => this.attach()),
             this.requests.command("sarga.stopRun", () => this.stop()),
             this.requests.command("sarga.rerun", () => this.rerun()),
-            this.requests.command("sarga.inspectRuntime", () => this.runtime(false)),
-            this.requests.command("sarga.captureRuntime", () => this.runtime(true)),
             vscode.debug.registerDebugAdapterDescriptorFactory("sarga", {
                 createDebugAdapterDescriptor: session => {
                     if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before debugging a Sarga run.");
@@ -300,11 +298,6 @@ export class VsCodeRunDebugViews {
         const request = await this.reviewDeclaredBuild(target, buildAction, role,
             choice.destination && nativeBuildDestination(choice.destination) ? choice.destination.id : undefined);
         if (request) await this.executeBuild(request);
-    }
-
-    activeDebugRun(): RunRef | undefined {
-        const session = vscode.debug.activeDebugSession;
-        return session?.type === "sarga" ? this.debugRuns.get(session.id)?.run : undefined;
     }
 
     private async executeBuild(request: BuildRequest): Promise<BuildOutput> {
@@ -611,13 +604,6 @@ export class VsCodeRunDebugViews {
         const session = await this.requests.run<RunSession>("sarga/run/rerun", { selection: run, grant }, "Rerunning Sarga",
             update => this.observe(update));
         this.record(session);
-    }
-
-    private async runtime(capture: boolean): Promise<void> {
-        const run = capture || this.observed.size ? await this.pickRun() : undefined;
-        if (!run && (capture || this.observed.size)) return;
-        const target = run?.build.target ?? await this.projects.activeTarget();
-        if (target) await this.inspection.show(run, target, capture);
     }
 
     private async debug(run: RunRef, target: TargetRef, grant: ActionGrant, source?: SourceSpan): Promise<void> {

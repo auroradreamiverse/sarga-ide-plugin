@@ -188,70 +188,6 @@ internal class IntellijRuntimeInspection(
         }.getOrDefault(false)
     }
 
-    suspend fun show(
-        run: RunRef?,
-        target: TargetRef,
-        capture: Boolean,
-    ) {
-        requests.requireTrust()
-        if (capture) {
-            checkNotNull(run?.sdkReview) { "Select a managed SDK run to capture runtime evidence." }
-            capture(run, target)
-            return
-        }
-        val candidates =
-            recent.values.filter { item ->
-                val owner = item.run.build.target
-                owner != null && owner.workspace.root == target.workspace.root &&
-                    owner.module == target.module && owner.target == target.target
-            }
-        val pairs =
-            candidates
-                .groupBy(RuntimeCapture::kind)
-                .values
-                .filter { it.size > 1 }
-                .flatten()
-        val modes =
-            buildList {
-                if (run?.sdkReview != null) add("Live checkpoint")
-                add("Saved evidence")
-                if (pairs.isNotEmpty()) add("Compare recent captures")
-            }
-        when (requests.choose("Sarga Runtime Inspection", modes) { it }) {
-            "Live checkpoint" -> run?.let { inspect(it) }
-            "Saved evidence" -> savedCapture(target)?.let { openCapture(it) }
-            "Compare recent captures" -> compare(pairs)
-        }
-    }
-
-    private suspend fun compare(captures: List<RuntimeCapture>) {
-        val before = requests.choose("First Runtime Capture", captures, ::captureLabel) ?: return
-        val matching = captures.filter { it.kind == before.kind && it.artefact != before.artefact }
-        val after = requests.choose("Second Runtime Capture", matching, ::captureLabel) ?: return
-        val result =
-            requests.query<ComparisonView>(
-                mapOf("before" to before, "after" to after),
-            ) { request -> (this as SargaRuntimeServer).compareCaptures(request) }
-        views.show("Sarga runtime comparison", wireJson.toJson(result))
-    }
-
-    private fun captureLabel(capture: RuntimeCapture): String {
-        val role = capture.run.nativeBinding?.roleId ?: capture.run.role
-        return "${capture.kind} · $role · ${capture.artefact.receiptId}"
-    }
-
-    private suspend fun savedCapture(target: TargetRef): ArtefactRef? {
-        val captures =
-            readSavedArtefacts(requests, target)
-                .filter { it.isAvailable() && it.ref.receiptId != null && it.ref.format in formats }
-        check(captures.isNotEmpty()) { "No saved SDK runtime captures are available for this target." }
-        val selected =
-            requests.choose("Saved Sarga Runtime Receipt", captures) { capture ->
-                "${capture.ref.format} · ${capture.ref.receiptId}"
-            }
-        return selected?.ref
-    }
-
     private suspend fun openCapture(ref: ArtefactRef) {
         checkNotNull(ref.receiptId) { "The SDK did not return a capture receipt." }
         val capture = requests.query<ArtefactView>(ref, SargaWorkflowServer::artefact)
@@ -282,15 +218,6 @@ internal class IntellijRuntimeInspection(
             views.show("Unreal Insights capture", locator)
         }
         return true
-    }
-
-    private suspend fun inspect(
-        run: RunRef,
-        receipt: ArtefactRef? = null,
-    ) {
-        val query = query(run, receipt).copy(topics = inspectionTopics(run))
-        val observation = requests.query<RuntimeObservation>(query, SargaWorkflowServer::inspect)
-        presentObservation(query, observation)
     }
 
     private suspend fun presentObservation(
@@ -348,7 +275,12 @@ internal class IntellijRuntimeInspection(
                 )
             val receipt = checkNotNull(output.artefact.receiptId) { "The SDK did not return a capture receipt." }
             recent[receipt] = output
-            if (kind == "trace") inspect(run, output.artefact) else openCapture(output.artefact)
+            if (kind == "trace") {
+                val saved = query(run, output.artefact).copy(topics = inspectionTopics(run))
+                presentObservation(saved, requests.query(saved, SargaWorkflowServer::inspect))
+            } else {
+                openCapture(output.artefact)
+            }
         }
     }
 

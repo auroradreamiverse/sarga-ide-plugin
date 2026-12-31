@@ -350,13 +350,9 @@ test("forwards operation progress and cancellation over real JSON-RPC streams", 
             "Review stage", update => { received.push(update.operationId); observe(); }, cancellation.token);
         const refusal = assert.rejects(work, editor.CancellationError);
         await Promise.all([begin, reported]);
-        const selected = workflow.pickOperation();
-        await chooseQuickPickItem(local, "Active Sarga operation", "Review stage");
-        assert.equal(await selected, "review-7");
         assert.deepEqual(received, ["review-7"]);
         cancellation.cancel();
         await refusal;
-        assert.equal(await workflow.pickOperation(), undefined);
         await assert.rejects(workflow.read("sarga/media/handoffPlan", {}), /Sarga server returned no result/u);
         await assert.rejects(workflow.read("sarga/artefacts/open", {}), /RECEIPT_EXPIRED: Review the current receipt/u);
         await assert.rejects(workflow.read("sarga/pipelines/missing", {}), /Unhandled method/u);
@@ -526,7 +522,6 @@ test("rejects a changed direct action choice before dispatch", async () => {
         projectFor: async () => ({ root: ref.workspace.root, project: project(ref), diagnostics: [], needsImport: false }),
         onProjectChanged: projects.event,
     }, {
-        command: editor.commands.registerCommand,
         async read<T>(method: string, value: unknown): Promise<T> {
             assert.equal(method, "sarga/actions/context");
             selections.push(value as ActionContextSelection);
@@ -535,7 +530,7 @@ test("rejects a changed direct action choice before dispatch", async () => {
                 candidates: [{ label, target: ref, requiresGradlePreparation: false }] }] } as T;
         },
     }, new Map([["build.target", async () => { dispatched = true; }]]),
-        async () => undefined, { prepare: async invocation => invocation });
+        { prepare: async invocation => invocation });
     try {
         const selection = { workspace: ref.workspace, subject: { resource } };
         await actions.openSelection(selection, "build.target");
@@ -876,40 +871,6 @@ test("dispatches native source commands and rejects an edit when its review lose
         assert.match(document.getText(), /^import java\.io\.File/u);
         assert.equal(responses.length, 0);
     } finally { bindings.forEach(item => item.dispose()); }
-});
-
-test("rechecks the selected operation before dispatching its cancellation", async () => {
-    const workspace = target("course").workspace;
-    const projects = new Emitter<ProjectChange>();
-    const operationId = "lighting-render";
-    let sequence = 0;
-    const selections: ActionContextSelection[] = [];
-    const dispatched: ContextualActionInvocation[] = [];
-    const actions = new VsCodeContextualActions({ projectFor: async () => undefined, onProjectChanged: projects.event }, {
-        command: editor.commands.registerCommand,
-        async read<T>(method: string, value: unknown): Promise<T> {
-            assert.equal(method, "sarga/actions/context");
-            selections.push(value as ActionContextSelection);
-            return { scope: {}, actions: [{ id: "operation.cancel", label: "Cancel Operation",
-                candidates: [{ label: "Lighting render", requiresGradlePreparation: false, workflow: {
-                    active: { id: operationId, workspace, progress: { sequence: ++sequence, stage: "render",
-                        phase: OperationPhase.Running, diagnostics: [], outputs: [] } }, artefacts: [], logUris: [],
-                } }] }] } as T;
-        },
-    }, new Map([["operation.cancel", async invocation => { dispatched.push(invocation); }]]),
-        async () => operationId, { prepare: async invocation => invocation });
-    const bindings = actions.bind();
-    try {
-        const cancel = editor.commands.executeCommand("sarga.operationActions");
-        await chooseQuickPickItem(local, "Choose an operation action", "Cancel Operation");
-        await cancel;
-        assert.deepEqual(selections.map(item => item.subject), [{ workflow: { operationId } }, { workflow: { operationId } }]);
-        assert.equal(dispatched[0]?.candidate?.workflow?.active?.progress?.sequence, 2);
-    } finally {
-        bindings.forEach(item => item.dispose());
-        actions.dispose();
-        projects.dispose();
-    }
 });
 
 test("pins the reviewed destination and retains process, log and cancellation identities", async () => {
@@ -1270,6 +1231,7 @@ test("selects Animation and Game projects in the sidebar and rejects actions fro
         assert.equal(sidebar.evaluate(`!!(${row("Game Targets")})`), false);
         assert.equal(sidebar.evaluate(`!!(${row("band")})`), false);
         assert.equal(editor.registeredCommand("sarga.projectViewActions"), false);
+        assert.equal(editor.registeredCommand("sarga.operationActions"), false);
         assert.equal(editor.registeredCommand("sarga.resourceActions"), false);
         assert.equal(editor.registeredCommand("sarga.actions"), false);
 

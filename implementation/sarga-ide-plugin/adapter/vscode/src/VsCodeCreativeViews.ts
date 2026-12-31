@@ -6,18 +6,19 @@ import * as vscode from "vscode";
 import type {
     ActionContextSelection, ContextualActionCandidate, PipelineSelection, PipelineSourceFormat, PipelineSourceSelection, SourceSpan,
 } from "./ActionContextProtocol";
-import { linkedUnrealAssetPipeline, nativeAssetStages } from "./AssetPipeline";
+import { nativeAssetStages } from "./AssetPipeline";
 import { readProjectArtefacts, readSavedArtefacts, readScopedArtefacts } from "./SavedArtefacts";
 import type { ArtefactQuery } from "./SavedArtefacts";
 import {
     ArtefactView, AssetRecipe, AssetView, MediaHandoffPlan, MediaRenderChoice, MediaRequest, MediaView, SavedMediaFrame,
-    PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, SourcePipelineUsePage, StoryboardAction, StoryboardView,
+    PipelineEntry, PipelineGraph, PipelineRun, PipelineSlot, RenderResult, SourcePipelineUsePage, StoryboardView,
 } from "./CreativeProtocol";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
 import { ArtefactRef, ArtefactSummary, ComparisonView, Diagnostic, Page, TargetRef, WorkspaceRef } from "./SargaProtocol";
 import { reviewGrant, SargaRequests } from "./SargaRequests";
 import { StoryboardPlayback } from "./StoryboardPlayback";
 import type { ContextualActionHandler } from "./VsCodeContextualActions";
+import type { VsCodeDeliveryViews } from "./VsCodeDeliveryViews";
 import { VsCodeProjectActions } from "./VsCodeProjectActions";
 import { VsCodePresentationGallery } from "./VsCodePresentationGallery";
 import { VsCodePipelinesView } from "./VsCodePipelinesView";
@@ -56,6 +57,7 @@ export class VsCodeCreativeViews {
         private readonly views: ReadOnlyViews,
         extensionUri?: vscode.Uri,
         ensurePresentation?: (root: string) => Promise<void>,
+        private readonly delivery?: Pick<VsCodeDeliveryViews, "hasStatus" | "statusForPackage">,
     ) {
         this.presentation = new VsCodePresentationGallery(requests, views, ensurePresentation);
         this.pipelines = new VsCodePipelinesView(requests, views);
@@ -69,14 +71,8 @@ export class VsCodeCreativeViews {
             this.requests.command("sarga.inspectArtefact", location => this.inspect(location)),
             this.requests.command("sarga.viewPipeline", location => this.pipeline(location, false)),
             this.requests.command("sarga.runPipeline", location => this.pipeline(location, true)),
-            this.requests.command("sarga.inspectAsset", location => this.asset(location, false)),
-            this.requests.command("sarga.convertAsset", location => this.asset(location, true)),
-            this.requests.command("sarga.openStoryboard", location => this.storyboard(location, false)),
+            this.requests.command("sarga.openStoryboard", location => this.storyboard(location)),
             this.requests.command("sarga.openStoryboardSource", location => this.storyboardSource(location, openActions)),
-            this.requests.command("sarga.runStoryboard", location => this.storyboard(location, true)),
-            this.requests.command("sarga.previewMedia", location => this.media(location, false)),
-            this.requests.command("sarga.renderMedia", location => this.media(location, true)),
-            this.requests.command("sarga.openNative", location => this.openNative(location)),
         ];
     }
 
@@ -130,13 +126,11 @@ export class VsCodeCreativeViews {
                 if (!shotId) throw new Error("Select the exact shot to open.");
                 return this.openStoryboardEntry(savedResult(candidate), shotId, openActions);
             }],
-            ["storyboard.produce", ({ candidate }) => this.contextualStoryboardProduction(candidate, open)],
             ["storyboard.timeline", ({ candidate }) => this.openStoryboardPlayback(savedResult(candidate), candidate?.evidence?.shotId, false)],
             ["storyboard.saved-media", ({ candidate }) => this.openStoryboardPlayback(savedResult(candidate), candidate?.evidence?.shotId, true)],
             ["pipeline.open-definition", ({ candidate }) => this.inspectDefinition(pipelineDefinition(candidate))],
             ["pipeline.validate", ({ candidate }) => this.validateDefinition(pipelineDefinition(candidate))],
             ["pipeline.convert", ({ candidate }) => this.convertDefinition(pipelineDefinition(candidate), candidate?.workflow?.pipelineFormat)],
-            ["asset.browse", ({ candidate }) => this.browseAssets(selectedTarget(candidate), false)],
             ["asset.inspect", ({ candidate }) => this.viewAsset(savedResult(candidate), "Sarga asset", false)],
             ["asset.preview", ({ candidate }) => this.viewAsset(savedResult(candidate), "Sarga asset preview", true)],
             ["asset.dependencies", ({ candidate }) => this.viewAsset(savedResult(candidate), "Sarga asset dependencies", false)],
@@ -335,9 +329,11 @@ export class VsCodeCreativeViews {
         }
         if (artefact.entries.length) kinds.unshift({ label: "Open related package output", projectionKind: "related" });
         if (ref.target) kinds.push({ label: "Compare saved results", projectionKind: "compare" });
+        if (this.delivery?.hasStatus(ref)) kinds.push({ label: "View Delivery Status", projectionKind: "deliveryStatus" });
         const selected = await vscode.window.showQuickPick(kinds, { title: "Inspect saved SDK receipt", ignoreFocusOut: true });
         if (!selected) return;
         if (selected.projectionKind === "compare") return this.compareResults(ref);
+        if (selected.projectionKind === "deliveryStatus") return this.delivery?.statusForPackage(ref);
         if (selected.projectionKind === "related") {
             const output = await vscode.window.showQuickPick(artefact.entries.map(item => ({
                 label: vscode.Uri.parse(item.uri).path.replace(/\/$/, "").split("/").pop() || item.format,
@@ -621,42 +617,6 @@ export class VsCodeCreativeViews {
         return { ...pinned, ...Object.fromEntries(selected) };
     }
 
-    private async asset(location: unknown, convert: boolean): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        if (!target) return;
-        const locations = !convert && location instanceof vscode.Uri && location.scheme === "file" ? [location.toString()] : [];
-        await this.browseAssets(target, convert, locations);
-    }
-
-    private async browseAssets(target: TargetRef, convert: boolean, locations: string[] = []): Promise<void> {
-        const text = await vscode.window.showInputBox({ title: "Search Sarga assets", placeHolder: "Asset name" });
-        if (text === undefined) return;
-        const items = await this.assetPages(target, text, locations);
-        const choice = await vscode.window.showQuickPick(items.map(item => ({
-            label: item.metadata.name ?? item.asset.format,
-            description: item.metadata.availability,
-            detail: item.asset.uri,
-            item,
-        })), { title: "Sarga asset" });
-        if (!choice) return;
-        const view = await this.requests.read<AssetView>("sarga/assets/inspect", choice.item.asset);
-        await this.presentAsset("Sarga asset", view, !convert);
-        if (!convert) return;
-        if (linkedUnrealAssetPipeline(view)) {
-            await this.openPipeline(target, true, view);
-            return;
-        }
-        const choices = (view.recipes ?? []).filter(recipe => !recipe.prerequisites.length);
-        if (!choices.length) {
-            const issues = (view.recipes ?? []).flatMap(recipe => recipe.prerequisites).concat(view.diagnostics);
-            throw new Error(issues.map(issue => issue.message).join("\n") || "The SDK has no eligible recipe for this saved asset.");
-        }
-        const selected = await vscode.window.showQuickPick(choices.map(recipe => ({
-            label: recipe.id, description: recipe.action, detail: `${recipe.profile} · ${recipe.destination}`, recipe,
-        })), { title: "SDK asset recipe", ignoreFocusOut: true });
-        if (selected) await this.applyAssetRecipe(target, view.asset, selected.recipe);
-    }
-
     private async viewAsset(ref: ArtefactRef, title: string, preview: boolean): Promise<void> {
         await this.presentAsset(title, await this.requests.read<AssetView>("sarga/assets/inspect", ref), preview);
     }
@@ -702,23 +662,6 @@ export class VsCodeCreativeViews {
         await this.presentAsset("Sarga converted asset", result);
     }
 
-    private async assetPages(target: TargetRef, text: string, locations: string[]): Promise<AssetView[]> {
-        const items: AssetView[] = [];
-        const seen = new Set<string>();
-        let revision: string | undefined;
-        let cursor: string | undefined;
-        do {
-            const page: Page<AssetView> = await this.requests.read("sarga/assets/search", { target, text, locations, cursor });
-            revision ??= page.revision;
-            if (page.revision !== revision) throw new Error("The SDK asset inventory changed. Open the selection again.");
-            items.push(...page.items);
-            cursor = page.next;
-            if (cursor && seen.has(cursor)) throw new Error("The SDK returned the same asset page twice.");
-            if (cursor) seen.add(cursor);
-        } while (cursor);
-        return items;
-    }
-
     private async presentAsset(title: string, view: AssetView, showPreview = true): Promise<void> {
         const provenance = view.provenance;
         const evidence = [
@@ -745,14 +688,14 @@ export class VsCodeCreativeViews {
         }
     }
 
-    private async storyboard(location: unknown, run: boolean): Promise<void> {
+    private async storyboard(location: unknown): Promise<void> {
         const resource = location instanceof vscode.Uri ? location : vscode.window.activeTextEditor?.document.uri;
         const root = await this.storyboardFolder(resource, location instanceof vscode.Uri);
         if (!root) return;
-        if (!run && await this.hasStoryboardLibrary(root)) return this.presentation.openWorkspace(root);
+        if (await this.hasStoryboardLibrary(root)) return this.presentation.openWorkspace(root);
         const standalone = await this.presentation.workspace(root.toString());
         if (standalone) {
-            return this.presentation.browse(standalone.workspace, run, undefined, ref => this.openStoryboardNative(ref),
+            return this.presentation.browse(standalone.workspace, false, undefined, ref => this.openStoryboardNative(ref),
                 () => this.projects.activeTarget(root));
         }
         const target = await this.projects.activeTarget(resource ?? root);
@@ -776,33 +719,29 @@ export class VsCodeCreativeViews {
         if (!selected) return;
         const board = await this.requests.read<StoryboardView>("sarga/storyboards/open", selected.item.board);
         this.showStoryboard(board, undefined, true);
-        if (run) {
-            await this.produceStoryboard(target, board);
-        } else {
-            const choices = [
-                ...board.shots.map(shot => ({ label: shot.title, description: shot.length, shot })),
-                ...(board.outputs.length ? [{ label: "Whole-board outputs", description: board.revision, shot: undefined }] : []),
-            ];
-            const choice = await vscode.window.showQuickPick(choices,
-                { title: "Preview a storyboard", placeHolder: "Escape keeps the board open", ignoreFocusOut: true });
-            if (!choice) return;
-            const shot = choice.shot;
-            if (this.playback && (shot ? shot.savedPreviews?.length : board.savedPreviews?.length)) {
-                await this.presentStoryboardPlayback(board, shot?.id, true);
-                return;
-            }
-            if (!shot) {
-                const source = board.outputs.length === 1 ? board.outputs[0] : await this.pick(board.outputs);
-                if (source) this.play(board.title, await this.requests.read<MediaView>("sarga/media/preview",
-                    { target: source.target ?? target, source }));
-                return;
-            }
-            const media = shot.media.length > 1 ? await this.pick(shot.media) : shot.media[0];
-            if (!media) return;
-            const view = await this.requests.read<MediaView>("sarga/storyboards/shotPreview",
-                { board: board.board, id: shot.id, media, time: shot.start ?? "PT0S" });
-            this.play(shot.title, view);
+        const choices = [
+            ...board.shots.map(shot => ({ label: shot.title, description: shot.length, shot })),
+            ...(board.outputs.length ? [{ label: "Whole-board outputs", description: board.revision, shot: undefined }] : []),
+        ];
+        const choice = await vscode.window.showQuickPick(choices,
+            { title: "Preview a storyboard", placeHolder: "Escape keeps the board open", ignoreFocusOut: true });
+        if (!choice) return;
+        const shot = choice.shot;
+        if (this.playback && (shot ? shot.savedPreviews?.length : board.savedPreviews?.length)) {
+            await this.presentStoryboardPlayback(board, shot?.id, true);
+            return;
         }
+        if (!shot) {
+            const source = board.outputs.length === 1 ? board.outputs[0] : await this.pick(board.outputs);
+            if (source) this.play(board.title, await this.requests.read<MediaView>("sarga/media/preview",
+                { target: source.target ?? target, source }));
+            return;
+        }
+        const media = shot.media.length > 1 ? await this.pick(shot.media) : shot.media[0];
+        if (!media) return;
+        const view = await this.requests.read<MediaView>("sarga/storyboards/shotPreview",
+            { board: board.board, id: shot.id, media, time: shot.start ?? "PT0S" });
+        this.play(shot.title, view);
     }
 
     private async hasStoryboardLibrary(root: vscode.Uri): Promise<boolean> {
@@ -960,83 +899,6 @@ ${item.board.description ? `<p>${escapeHtml(item.board.description)}</p>` : ""}<
         };
     }
 
-    private async produceStoryboard(target: TargetRef, board: StoryboardView): Promise<void> {
-        const scope = await vscode.window.showQuickPick([
-            { label: "Whole board", shotId: undefined },
-            ...board.shots.map(shot => ({ label: shot.title, shotId: shot.id })),
-        ], { title: "Storyboard production scope", ignoreFocusOut: true });
-        if (!scope) return;
-        const choices = await this.requests.read<readonly StoryboardAction[]>("sarga/storyboards/actions",
-            { board: board.board, shotId: scope.shotId });
-        const eligible = choices.filter(action => !action.prerequisites.length);
-        if (!eligible.length) {
-            throw new Error(choices.flatMap(action => action.prerequisites).map(issue => issue.message).join("\n") ||
-                "The installed SDK has no production action for this storyboard selection.");
-        }
-        const picked = await vscode.window.showQuickPick(eligible.map(action => ({
-            label: action.id, description: action.profile, detail: action.producingTarget, action,
-        })), { title: "SDK storyboard action" });
-        if (!picked) return;
-        await this.runStoryboardProduction(target, board, scope.label, picked.action);
-    }
-
-    private async contextualStoryboardProduction(candidate: ContextualActionCandidate | undefined,
-        open: (ref: ArtefactRef) => Promise<void>): Promise<void> {
-        const selected = candidate?.evidence?.storyboardAction;
-        if (!selected) throw new Error("Select the exact SDK storyboard action.");
-        const board = await this.requests.read<StoryboardView>("sarga/storyboards/open", savedResult(candidate));
-        const shotId = candidate?.evidence?.shotId;
-        const shot = shotId ? board.shots.find(item => item.id === shotId) : undefined;
-        if (board.revision !== selected.boardRevision || (shotId && !shot)) {
-            throw new Error("The storyboard or selected shot changed. Review the current storyboard.");
-        }
-        const actions = await this.requests.read<readonly StoryboardAction[]>("sarga/storyboards/actions", { board: board.board, shotId });
-        const current = actions.find(item => isDeepStrictEqual(item, selected) && item.prerequisites.length === 0);
-        if (!current) throw new Error("The storyboard production action changed. Review the current actions.");
-        await this.runStoryboardProduction(selectedTarget(candidate), board, shot?.title ?? "Whole board", current, open);
-    }
-
-    private async runStoryboardProduction(target: TargetRef, board: StoryboardView, scope: string, action: StoryboardAction,
-        open?: (ref: ArtefactRef) => Promise<void>): Promise<void> {
-        const details = [board.title, board.revision, scope, action.id, action.revision, action.profile, action.producingTarget];
-        if (action.review?.sequenceId) details.push(`Sequence ${action.review.sequenceId}`);
-        for (const id of action.review?.entryIds ?? []) details.push(`Entry · ${id}`);
-        const grant = await reviewGrant(target.workspace, "storyboard.run", target.graphFingerprint,
-            "Produce the selected storyboard output?", details.join("\n"));
-        if (!grant) return;
-        const evidence = new Map<string, ArtefactRef>();
-        const diagnostics: Diagnostic[] = [];
-        try {
-            const outputs = await this.requests.run<readonly ArtefactRef[]>("sarga/storyboards/produce",
-                { board: board.board, action, grant }, "Producing storyboard output",
-                update => {
-                    update.outputs.forEach(ref => evidence.set(ref.receiptId ?? ref.uri, ref));
-                    diagnostics.push(...update.diagnostics);
-                });
-            outputs.forEach(ref => evidence.set(ref.receiptId ?? ref.uri, ref));
-        } finally {
-            if (evidence.size || diagnostics.length) {
-                await this.views.open("Sarga storyboard output", summary(board.board, {
-                    Board: board.title, Revision: board.revision, Scope: scope,
-                    ...(action.shotId && { Shot: action.shotId }),
-                    ...(action.review?.entryIds.length && { Entries: action.review.entryIds.join(", ") }),
-                }, diagnostics, undefined, [...evidence.values()]));
-            }
-        }
-        if (!open || !evidence.size) return;
-        const output = (await vscode.window.showQuickPick([...evidence.values()].map(option),
-            { title: "Open storyboard result" }))?.ref;
-        if (output) await open(output);
-    }
-
-    private async media(location: unknown, render: boolean): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        const ref = target && await this.pickArtefact(target);
-        if (!target || !ref) return;
-        const base = { target, source: ref };
-        return render ? this.renderMedia(base) : this.previewMedia(base);
-    }
-
     private async previewMedia(selection: MediaRequest): Promise<void> {
         const view = await this.requests.read<MediaView>("sarga/media/preview", selection);
         if (!selection.savedFrame && frameBundles.has(selection.source.format)) {
@@ -1119,16 +981,6 @@ ${item.board.description ? `<p>${escapeHtml(item.board.description)}</p>` : ""}<
         }, resource);
     }
 
-    private async openNative(location: unknown): Promise<void> {
-        const target = await this.projects.activeTarget(location);
-        const ref = target && await this.pickArtefact(target);
-        if (!target || !ref) return;
-        const kind = await vscode.window.showQuickPick(["Asset", "Media"], { title: "Native Sarga tool" });
-        if (!kind) return;
-        if (kind === "Media") return this.openNativeMedia(target, ref);
-        return this.openNativeAsset(target, ref);
-    }
-
     private async openNativeAsset(target: TargetRef, ref: ArtefactRef): Promise<void> {
         const grant = await reviewGrant(target.workspace, "asset.open-native", target.graphFingerprint,
             "Open this output in its configured native tool?", ref.uri);
@@ -1172,16 +1024,6 @@ ${item.board.description ? `<p>${escapeHtml(item.board.description)}</p>` : ""}<
                 ? undefined : "Enter a nonnegative frame ordinal.",
         });
         return input === undefined ? undefined : { pass, profile, ordinal: Number(input), product: view.settings.productId ?? pass };
-    }
-
-    private async artefacts(target: TargetRef): Promise<ArtefactRef[]> {
-        return (await readSavedArtefacts(this.requests, target))
-            .filter(view => !view.metadata.availability || view.metadata.availability === "current")
-            .map(view => view.ref);
-    }
-
-    private async pickArtefact(target: TargetRef): Promise<ArtefactRef | undefined> {
-        return this.pick(await this.artefacts(target));
     }
 
     private async pick(refs: readonly ArtefactRef[]): Promise<ArtefactRef | undefined> {

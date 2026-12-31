@@ -81,30 +81,6 @@ export class VsCodeRuntimeInspection {
         await this.views.open("Sarga retained run result", retained.representation ?? JSON.stringify(retained, null, 2));
     }
 
-    async show(run: RunRef | undefined, target: TargetRef, capture: boolean): Promise<void> {
-        if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before inspecting Sarga runtime evidence.");
-        if (capture) {
-            if (!run?.sdkReview) throw new Error("Select a managed SDK run to capture runtime evidence.");
-            await this.capture(run, target);
-            return;
-        }
-        const captures = [...this.recent.values()].filter(item => {
-            const owner = item.run.build.target;
-            return owner?.workspace.root === target.workspace.root && owner.module === target.module && owner.target === target.target;
-        });
-        const comparable = captures.some((item, index) => captures.slice(index + 1).some(other => other.kind === item.kind));
-        const modes = ["Saved evidence"];
-        if (run?.sdkReview) modes.unshift("Live checkpoint");
-        if (comparable) modes.push("Compare recent captures");
-        const mode = await vscode.window.showQuickPick(modes, { title: "Sarga runtime inspection" });
-        if (mode === "Live checkpoint" && run) await this.inspect(run);
-        if (mode === "Compare recent captures") await this.compare(captures);
-        if (mode === "Saved evidence") {
-            const receipt = await this.savedCapture(target);
-            if (receipt) await this.openCapture(receipt);
-        }
-    }
-
     async showContext(run: RunRef, observation?: RuntimeObservation): Promise<void> {
         if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before inspecting Sarga runtime evidence.");
         await this.inspect(run, undefined, observation);
@@ -116,35 +92,6 @@ export class VsCodeRuntimeInspection {
             throw new Error("Select a managed SDK run in a trusted Sarga workspace.");
         }
         await this.capture(run, target, observation, option);
-    }
-
-    private async compare(captures: RuntimeCapture[]): Promise<void> {
-        const choices = captures.map(capture => ({
-            label: capture.kind,
-            description: capture.run.nativeBinding?.roleId ?? capture.run.role,
-            detail: capture.artefact.receiptId,
-            capture,
-        }));
-        const before = await vscode.window.showQuickPick(
-            choices.filter(left => choices.some(right => left !== right && left.capture.kind === right.capture.kind)),
-            { title: "First runtime capture" });
-        if (!before) return;
-        const after = await vscode.window.showQuickPick(
-            choices.filter(choice => choice !== before && choice.capture.kind === before.capture.kind),
-            { title: "Second runtime capture" });
-        if (!after) return;
-        const result = await this.requests.read("sarga/runtime/compare", { before: before.capture, after: after.capture });
-        await this.views.open("Sarga runtime comparison", JSON.stringify(result, null, 2));
-    }
-
-    private async savedCapture(target: TargetRef): Promise<ArtefactRef | undefined> {
-        const receipts = await readSavedArtefacts(this.requests, target);
-        const captures = receipts.flatMap(({ ref, metadata }) =>
-            ref.receiptId && metadata.availability === "current" && formats.has(ref.format) ? [{
-                label: ref.format, description: ref.receiptId, detail: ref.uri, ref,
-            }] : []);
-        if (!captures.length) throw new Error("No saved SDK runtime captures are available for this target.");
-        return (await vscode.window.showQuickPick(captures, { title: "Saved Sarga runtime receipt" }))?.ref;
     }
 
     private async openCapture(ref: ArtefactRef): Promise<void> {

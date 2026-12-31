@@ -153,7 +153,7 @@ export async function verifyNativeTestController(root: vscode.Uri, portFile: str
     const projects = { activeTarget: async () => active };
     let controller = new VsCodeTesting(projects, sdk, log, views);
     const discoverBuild = async () => {
-        const discovering = vscode.commands.executeCommand("sarga.discoverTests", root);
+        const discovering = controller.refreshTarget(active, true);
         await chooseQuickPickItem(portFile, "Sarga test discovery source", "jvm-class-archive");
         await discovering;
     };

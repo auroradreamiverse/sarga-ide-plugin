@@ -60,30 +60,6 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
     private val trouble =
         Diagnostic("MEDIA_TOOL_UNREACHABLE", "error", "Restore the reviewed tool profile.", null, null, null)
 
-    fun testProjectMediaPreviewReopensTheExactAvailableOutputAfterSelectingItsScope() =
-        withEvidenceWindow { window ->
-            selectProject()
-            choose("Sarga Media Source", media)
-            val requested = MediaRequest(target, media, null, null, null, null, null)
-            val view =
-                MediaView(
-                    media,
-                    null,
-                    "image/png",
-                    capabilities,
-                    null,
-                    null,
-                    emptyList(),
-                    emptyList(),
-                    metadata = mapOf("product" to "arrival cover"),
-                )
-            nativeReply("preview", view) { assertEquals(requested, decode<MediaRequest>(it)) }
-            interact { controls.media(null, render = false) }
-            val text = evidenceText(window, "Sarga Media")
-            assertTrue(text.contains(media.identity))
-            assertTrue(text.contains("arrival cover"))
-        }
-
     fun testContextualPreviewOffersOnlyLocalSavedFilesAndKeepsTheExactChoice() =
         withEvidenceWindow { window ->
             val scratch = Files.createTempDirectory("sarga-asset-preview-").toRealPath()
@@ -141,110 +117,6 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
                 Files.delete(scratch)
             }
         }
-
-    fun testProjectRenderRequiresAnAdvertisedProductBeforeItCanStartAnything() {
-        selectProject()
-        choose("Sarga Media Source", scene)
-        nativeReply("renderOptions", emptyList<MediaRenderChoice>()) {
-            assertEquals(MediaRequest(target, scene, null, null, null, null, null), decode<MediaRequest>(it))
-        }
-        val error = interact { runCatching { controls.media(null, render = true) }.exceptionOrNull() }
-        assertEquals("The selected source has no declared render products.", error?.message)
-    }
-
-    fun testProjectMediaActionsRespectDismissalBeforeResolvingAnyProviderSelection() {
-        for (render in listOf(false, true)) {
-            selectProject()
-            choose("Sarga Media Source", media, exit = DialogWrapper.CANCEL_EXIT_CODE)
-            interact { controls.media(null, render) }
-        }
-        selectProject()
-        choose("Sarga Native Tool Output", asset, exit = DialogWrapper.CANCEL_EXIT_CODE)
-        interact { controls.openNative(null) }
-        selectProject()
-        choose("Sarga Native Tool Output", asset)
-        select("Sarga Native Tool", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-            assertEquals(listOf("Asset", "Media"), labels)
-            "Asset"
-        }
-        interact { controls.openNative(null) }
-    }
-
-    fun testNativeAssetReviewUsesItsOwnUriReceiptAndGraphBeforeUserApproval() {
-        selectProject()
-        choose("Sarga Native Tool Output", asset)
-        select("Sarga Native Tool") { "Asset" }
-        val failure =
-            withReview({ note ->
-                assertEquals(
-                    "Open ${asset.uri} in its configured native tool?\n${asset.receiptId} · ${asset.identity}",
-                    note,
-                )
-                Messages.YES
-            }) {
-                nativeReject("openNative", trouble) {
-                    val request = decode<Confirmed<ArtefactRef>>(it)
-                    assertEquals(asset, request.selection)
-                    assertEquals("asset.open-native", request.grant.action)
-                    assertEquals(target.graphFingerprint, request.grant.selectionFingerprint)
-                }
-                interact { runCatching { controls.openNative(null) }.exceptionOrNull()?.message }
-            }
-        assertEquals(trouble.description(), failure)
-    }
-
-    fun testNativeMediaReviewUsesTheSdkQualifiedToolAndCanDeclineWithoutOpeningACreativeApp() {
-        selectProject()
-        choose("Sarga Native Tool Output", scene)
-        select("Sarga Native Tool") { "Media" }
-        val selected = MediaHandoffSelection(scene, null)
-        val tool = MediaHandoffTool("Blender", "desktop-blender", "tool-r9")
-        val plan =
-            MediaHandoffPlan(selected, scene.format, listOf(tool), emptyList(), MediaReview("native-open", "review-r9"))
-        nativeReply("mediaHandoff", plan) { assertEquals(selected, decode<MediaHandoffSelection>(it)) }
-        withReview({ note ->
-            assertTrue(note.contains(scene.uri.toString()))
-            assertTrue(note.contains("Blender (desktop-blender)"))
-            Messages.NO
-        }) { interact { controls.openNative(null) } }
-    }
-
-    fun testStartupTargetSelectionCanBeDismissedBeforeTheCreativeWorkflowsReadSavedEvidence() {
-        fun cancelTarget(perform: suspend () -> Unit) {
-            selectProject(active = false)
-            select("Sarga Target", exit = DialogWrapper.CANCEL_EXIT_CODE) { labels ->
-                assertEquals(listOf("${target.module} · ${target.target} · ${target.sdk}"), labels)
-                labels.single()
-            }
-            interact { perform() }
-        }
-
-        for (perform in listOf<suspend () -> Unit>(
-            { controls.media(null, render = false) },
-            { controls.media(null, render = true) },
-            { controls.openNative(null) },
-            { controls.asset(null, convert = true) },
-            { controls.pipeline(null, run = true) },
-            { controls.artefact(null) },
-        )) {
-            cancelTarget(perform)
-        }
-
-        nativeReject(
-            "openPresentationProject",
-            Diagnostic(
-                "PRESENTATION_PROJECT_UNAVAILABLE",
-                "error",
-                "This workspace uses the SDK storyboard route.",
-                null,
-                null,
-                null,
-            ),
-        ) {
-            assertEquals(OpenProject(Path.of(checkNotNull(project.basePath)).toUri()), decode<OpenProject>(it))
-        }
-        cancelTarget { controls.storyboard(null, run = false) }
-    }
 
     fun testReconstructedArtefactKeepsItsOwnSourceAndInputProvenanceWithoutInspectingANonreceipt() =
         withEvidenceWindow { window ->
@@ -330,18 +202,6 @@ internal class IntellijCreativeMediaRouteReplyTest : IntellijNativeReplyTestCase
             assertTrue(report.contains(asset.uri.toString()))
             assertFalse(report.contains(other.ref.uri.toString()))
         }
-
-    fun testAssetWithoutAReceiptStillReviewsItsExactUriBeforeNativeHandoff() {
-        val unsaved = asset.copy(receiptId = null)
-        selectProject()
-        choose("Sarga Native Tool Output", unsaved)
-        select("Sarga Native Tool") { labels -> labels.single { it == "Asset" } }
-        withReview({ note ->
-            assertTrue(note.startsWith("Open ${unsaved.uri} in its configured native tool?"))
-            assertTrue(note.endsWith(" · ${unsaved.identity}"))
-            Messages.NO
-        }) { interact { controls.openNative(null) } }
-    }
 
     fun testArtefactPickerCanCancelBeforeAnySavedProjectionIsReopened() =
         withEvidenceWindow { window ->
