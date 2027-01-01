@@ -6,6 +6,7 @@ import { hasPresentationStoryboards, PresentationProvisioning } from "./Presenta
 /** Connects local storyboard discovery and trusted workspace activation to the bundled installer. */
 export class VsCodePresentationActivation {
     private readonly assets: string;
+    private warming?: Promise<void>;
 
     constructor(context: vscode.ExtensionContext) {
         this.assets = context.asAbsolutePath("presentation");
@@ -24,11 +25,16 @@ export class VsCodePresentationActivation {
     }
 
     bind(report: (error: unknown) => void): vscode.Disposable[] {
-        const provision = () => { void this.provisionOpenFolders(report); };
+        const provision = () => this.warmOpenFolders(report);
         return [
             vscode.workspace.onDidGrantWorkspaceTrust(provision),
             vscode.workspace.onDidChangeWorkspaceFolders(provision),
         ];
+    }
+
+    warmOpenFolders(report: (error: unknown) => void): void {
+        if (this.warming) return;
+        this.warming = this.provisionOpenFolders(report).catch(report).finally(() => { this.warming = undefined; });
     }
 
     async provisionOpenFolders(report: (error: unknown) => void): Promise<void> {
@@ -43,11 +49,17 @@ export class VsCodePresentationActivation {
             if (uri.scheme !== "file" || uri.authority) continue;
             try {
                 const canonical = await realpath(uri.fsPath);
-                const roots = await hasPresentationStoryboards(canonical) ? [canonical] : (await vscode.workspace.findFiles(
-                    new vscode.RelativePattern(vscode.Uri.file(canonical), "**/src/main/storyboards/library.yaml"),
-                    "**/{node_modules,.git,build}/**",
-                )).map(file => dirname(dirname(dirname(dirname(file.fsPath)))));
-                for (const root of new Set(roots)) await this.ensure(vscode.Uri.file(root).toString()).catch(report);
+                if (await hasPresentationStoryboards(canonical)) {
+                    await this.ensure(vscode.Uri.file(canonical).toString());
+                } else {
+                    // Warm one runtime. Opening a catalogue checks that owner's exact release.
+                    const [library] = await vscode.workspace.findFiles(
+                        new vscode.RelativePattern(vscode.Uri.file(canonical), "**/src/main/storyboards/library.yaml"),
+                        "**/{node_modules,.git,build,ide-fixtures}/**",
+                        1,
+                    );
+                    if (library) await this.ensure(vscode.Uri.file(dirname(dirname(dirname(dirname(library.fsPath))))).toString());
+                }
             } catch (error) {
                 report(error);
             }

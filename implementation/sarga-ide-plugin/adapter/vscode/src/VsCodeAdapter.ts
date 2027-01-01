@@ -98,10 +98,10 @@ export class VsCodeAdapter {
             void vscode.window.showErrorMessage(message);
         };
         this.bindings.push(...this.presentation.bind(report));
-        await this.presentation.provisionOpenFolders(report);
         await this.source.start();
         this.bindings.push(...this.projects.bind(), this.targetDetails.bind(), ...this.execution.bind(), ...this.runConfigurations.bind(),
             this.contextual);
+        this.presentation.warmOpenFolders(report);
     }
 
     private contextualHandlers(): ReadonlyMap<string, ContextualActionHandler> {

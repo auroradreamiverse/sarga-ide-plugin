@@ -169,8 +169,13 @@ async function fileStat(uri: URI) {
 const userSettings = new Map<string, unknown>();
 export const ConfigurationTarget = { Global: 1 } as const;
 
+export class RelativePattern {
+    constructor(readonly baseUri: URI, readonly pattern: string) {}
+}
+
 export const workspace = {
     isTrusted: true,
+    async findFiles(_pattern: RelativePattern, _exclude: string, _maxResults: number): Promise<URI[]> { return []; },
     onDidGrantWorkspaceTrust: (_listener: () => void) => ({ dispose() {} }),
     get workspaceFolders() { return folders.map((uri, index) => ({ uri, name: basename(uri.fsPath), index })); },
     get textDocuments() { return [...documents.values()]; },

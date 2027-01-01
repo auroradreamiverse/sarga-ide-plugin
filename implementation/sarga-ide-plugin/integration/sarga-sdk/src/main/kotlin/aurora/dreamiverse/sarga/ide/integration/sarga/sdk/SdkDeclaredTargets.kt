@@ -13,9 +13,23 @@ import java.util.concurrent.TimeoutException
 internal class SdkDeclaredTargets(
     private val channel: SdkConnection,
 ) {
-    fun read(dialect: SourceDialect): Result<DeclaredProjectTargets> =
+    fun read(dialect: SourceDialect): Result<DeclaredProjectTargets> = read(dialect, null)
+
+    fun sourceTarget(
+        dialect: SourceDialect,
+        targetId: String,
+    ): Result<TargetModel> =
+        when (val result = read(dialect, targetId)) {
+            is Result.Failure -> result
+            is Result.Success -> Result.success(result.value.targets.single())
+        }
+
+    private fun read(
+        dialect: SourceDialect,
+        targetId: String?,
+    ): Result<DeclaredProjectTargets> =
         try {
-            discover(Path.of(channel.workspace.root).toRealPath(), dialect)
+            discover(Path.of(channel.workspace.root).toRealPath(), dialect, targetId)
         } catch (failure: IOException) {
             sdkFailure("sdk.project-declarations", failure)
         } catch (failure: IllegalArgumentException) {
@@ -33,6 +47,7 @@ internal class SdkDeclaredTargets(
     private fun discover(
         root: Path,
         dialect: SourceDialect,
+        targetId: String?,
     ): Result<DeclaredProjectTargets> =
         when (val project = SdkPublishedProject.open(root)) {
             null -> {
@@ -46,9 +61,12 @@ internal class SdkDeclaredTargets(
                 if ("ide" in
                     channel.commands
                 ) {
-                    discover(project, dialect)
+                    discover(project, dialect, targetId)
                 } else {
-                    channel.unsupported("published project target facts")
+                    sdkFailure(
+                        "sdk.project-ide-unavailable",
+                        "Sarga SDK ${channel.revision} at ${channel.handle} does not advertise the ide command.",
+                    )
                 }
             }
         }
@@ -56,6 +74,7 @@ internal class SdkDeclaredTargets(
     private fun discover(
         project: SdkPublishedProject,
         dialect: SourceDialect,
+        targetId: String?,
     ): Result<DeclaredProjectTargets> {
         val session = channel.ideAt(project.root)
         val workspace = session.workspaceRequests(dialect)
@@ -64,14 +83,24 @@ internal class SdkDeclaredTargets(
 
         val sdkRevision = scope.getValue("sdkRevision")
         val fingerprint = project.fingerprint(channel.handle, sdkRevision)
+        val selected =
+            if (targetId == null) {
+                project.targets
+            } else {
+                val target =
+                    requireNotNull(project.targets.singleOrNull { it.id == targetId }) {
+                        "The build item's registered source target $targetId is unavailable."
+                    }
+                listOf(target)
+            }
         val discovered =
-            if (project.targets.isEmpty()) {
+            if (selected.isEmpty()) {
                 when (val admission = workspace.capabilities(setOf("editor.analyze"))) {
                     is Result.Failure -> admission
                     is Result.Success -> Result.success(emptyList())
                 }
             } else {
-                discoverTargets(project, dialect, session, sdkRevision)
+                discoverTargets(project, selected, dialect, session, sdkRevision)
             }
         return when (discovered) {
             is Result.Failure -> {
@@ -91,13 +120,14 @@ internal class SdkDeclaredTargets(
 
     private fun discoverTargets(
         project: SdkPublishedProject,
+        selected: List<SdkPublishedTarget>,
         dialect: SourceDialect,
         session: SdkIdeSession,
         sdkRevision: String,
     ): Result<List<TargetModel>> {
         val targets = mutableListOf<TargetModel>()
         val capabilities = SdkTargetCapabilities(channel)
-        for (target in project.targets) {
+        for (target in selected) {
             val ref =
                 TargetRef(
                     channel.workspace,
@@ -129,7 +159,7 @@ internal class SdkDeclaredTargets(
                 }
             }
         }
-        return if (targets.size == project.targets.size) Result.success(targets) else stale()
+        return if (targets.size == selected.size) Result.success(targets) else stale()
     }
 
     private fun stale(): Result<Nothing> =

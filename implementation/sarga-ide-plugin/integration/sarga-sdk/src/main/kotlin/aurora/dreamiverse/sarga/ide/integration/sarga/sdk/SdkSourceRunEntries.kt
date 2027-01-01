@@ -78,7 +78,7 @@ internal class SdkSourceRunEntries(
         }
     }
 
-    private fun resolveType(
+    fun resolveType(
         source: SourceSnapshot,
         qualifiedName: String,
     ): Result<SourceSpan?> {

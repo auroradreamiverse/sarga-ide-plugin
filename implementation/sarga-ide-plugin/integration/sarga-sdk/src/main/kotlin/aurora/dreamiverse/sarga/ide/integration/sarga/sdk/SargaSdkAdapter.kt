@@ -53,6 +53,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.StoryboardReceiptOwner
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Uri
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
@@ -117,7 +118,25 @@ class SargaSdkAdapter(
     override fun buildItemSource(
         project: ProjectSnapshot,
         query: BuildItemSourceQuery,
-    ): Result<SourceSpan> = SdkBuildItemSource { sourceRunEntries(it, null) }.read(project, query)
+    ): Result<SourceSpan> = SdkBuildItemSource(::sourceDeclaration, ::sourceTarget).read(project, query)
+
+    private fun sourceDeclaration(
+        source: SourceSnapshot,
+        qualifiedName: String,
+    ): Result<SourceSpan?> =
+        when (val opened = sessions.open(source.target)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkSourceRunEntries(opened.value).resolveType(source, qualifiedName)
+        }
+
+    private fun sourceTarget(
+        project: ProjectSnapshot,
+        targetId: String,
+    ): Result<TargetModel> =
+        when (val opened = sessions.openInstalled(project.workspace)) {
+            is Result.Failure -> opened
+            is Result.Success -> SdkDeclaredTargets(opened.value).sourceTarget(project.dialect, targetId)
+        }
 
     override fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
         SdkBuildMeasurements().read(query)

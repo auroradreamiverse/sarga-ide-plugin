@@ -41,8 +41,13 @@ before(async () => {
     [kotlin, java] = await Promise.all([project("Kotlin Studio", "kotlin"), project("Java Tools", "java")]);
     const executable = process.platform === "win32" ? "java.exe" : "java";
     const launcher = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin", executable) : executable;
+    const env = { ...process.env };
+    if (env.SARGA_TEST_IDE_PATH) {
+        env.PATH = env.SARGA_TEST_IDE_PATH;
+        delete env.SARGA_HOME;
+    }
     server = spawn(launcher, ["-Djava.awt.headless=true", "-cp", join(libraries, "*"),
-        "aurora.dreamiverse.sarga.ide.adapter.languageserver.LanguageServerMain", "--stdio"]);
+        "aurora.dreamiverse.sarga.ide.adapter.languageserver.LanguageServerMain", "--stdio"], { env });
     server.stderr.on("data", chunk => process.stderr.write(chunk));
     await once(server, "spawn");
     connection = createMessageConnection(server.stdout, server.stdin);
@@ -1245,11 +1250,38 @@ test("opens the Sarga sidebar and switches between the real workspace projects",
     editor.setFolders([code]);
     useLanguageConnection(connection);
     let sidebar: ReturnType<typeof editor.openSidebar>;
+    const canProvision = process.platform === "darwin" && process.arch === "arm64" &&
+        await access(join(extension, "presentation", "trust.json")).then(() => true, () => false);
+    const findFiles = editor.workspace.findFiles;
+    let searching = false;
+    let finishSearch!: () => void;
+    const searchGate = new Promise<void>(resolve => { finishSearch = resolve; });
+    if (canProvision) {
+        editor.workspace.findFiles = async (_pattern, _exclude, maxResults) => {
+            assert.equal(maxResults, 1, "Warm-up should resolve only the first catalogue.");
+            searching = true;
+            await searchGate;
+            return [];
+        };
+    }
+    const activation = plugin.activate(context);
     try {
-        await plugin.activate(context);
+        if (canProvision) {
+            await until(() => searching || undefined, "background Presentation catalogue discovery");
+            await assertResolvesBefore(activation, 3_000, "Sarga activation while Presentation discovery is pending");
+        } else {
+            await activation;
+        }
         sidebar = editor.openSidebar("sarga.projects");
         assert.ok(sidebar);
         sidebar.evaluate("true");
+        if (process.env.SARGA_TEST_IDE_PATH) {
+            const expectedSdk = await realpath(join(process.env.HOME!, ".local", "bin", "sarga"));
+            const beacon = await requestWorkflow<ProjectSnapshot>(connection, "sarga/project/open",
+                { root: uri(join(workspace, "sarga-beacon-run-game/java")) }, ignoreDiagnostics);
+            assert.ok(beacon.targets.length > 0, "The active SDK must return Beacon Run's target facts.");
+            assert.ok(beacon.targets.every(target => target.ref.sdk === expectedSdk));
+        }
         await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
             event: { added: [{ uri: uri(workspace), name: "code" }], removed: [] },
         });
@@ -1319,20 +1351,49 @@ test("opens the Sarga sidebar and switches between the real workspace projects",
             assert.equal((sidebar.evaluate('document.querySelector("#projects").options.length') as number), 5);
             sidebar.evaluate(`(() => {
                 const select = document.querySelector("#projects");
-                select.value = [...select.options].find(option => option.textContent === "Beacon Run Game · Kotlin").value;
+                select.value = [...select.options].find(option => option.textContent === "Beacon Run Game · Java").value;
                 select.dispatchEvent(new Event("change"));
             })()`);
             const pipelines = await toggle("Pipelines");
-            await find("beacon-package", pipelines);
+            const openSource = async (label: string, branch: string, expected: string, declaration: string) => {
+                const locator = await find(label, branch);
+                const context = sidebar?.evaluate(`JSON.parse((${locator}).parentElement.dataset.vscodeContext)`);
+                assert.ok((context as Record<string, unknown>)["sargaItem.source"], `Open Source for ${label}`);
+                await editor.commands.executeCommand("sarga.projectItem.source", context);
+                const file = join(workspace, "sarga-beacon-run-game/java", expected);
+                assert.equal(editor.explorerSelections.at(-1)?.fsPath, file, `Explorer selection for ${label}`);
+                const displayed = editor.window.activeTextEditor;
+                assert.equal(displayed?.document.uri.fsPath, file);
+                assert.match(displayed!.document.getText(displayed!.selection), new RegExp(declaration, "u"));
+            };
+            await openSource("beacon-package", pipelines, "delivery/package/pipeline/beacon-package.yaml", "pipeline");
+            const packageStages = await toggle("beacon-package", pipelines);
+            await openSource("beacon-course", packageStages,
+                "assemblies/beacon-course/src/main/sarga/beaconrun/BeaconContent.sarga", "BeaconContent");
+            assert.equal(sidebar.evaluate(`[...document.querySelectorAll(".summary")].some(row =>
+                /does not advertise|does not expose a CLI operation/u.test(row.textContent))`), false);
             assert.equal(sidebar.evaluate(`[...document.querySelectorAll(".summary")].some(row => row.textContent === "City Life")`), false);
         }
     } finally {
+        finishSearch();
+        editor.workspace.findFiles = findFiles;
         sidebar?.dispose();
         await plugin.deactivate();
         useLanguageConnection(undefined);
         editor.resetEditor(URI.file(sandbox));
     }
 });
+
+async function assertResolvesBefore(promise: Promise<unknown>, timeout: number, label: string): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([promise, new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}.`)), timeout);
+        })]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
 
 async function openKotlinFixture(root: string, name: string, text: string): Promise<ActionSource> {
     const file = join(root, "src/main/sarga/example", name);

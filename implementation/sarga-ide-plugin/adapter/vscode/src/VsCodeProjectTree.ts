@@ -283,7 +283,9 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         const presentation = change.presentation ?? project?.presentation;
         switch (item.kind) {
             case "project": {
-                const problems = change.diagnostics.map(diagnostic => this.notice(item, diagnostic.message, diagnostic.code));
+                const problems = change.diagnostics
+                    .filter(diagnostic => diagnostic.code !== "sdk.connection" && diagnostic.code !== "sdk.project-ide-unavailable")
+                    .map(diagnostic => this.notice(item, diagnostic.message, diagnostic.code));
                 const pipelines = project ? this.projectSection(item, "projectPipelines", "Pipelines", "type-hierarchy") : undefined;
                 const games = project && this.gameTargets(project);
                 const modules = project && this.moduleIds(project).size

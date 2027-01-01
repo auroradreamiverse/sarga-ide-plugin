@@ -100,7 +100,7 @@ class SdkBindings : AutoCloseable {
             val local = Path.of(System.getProperty("user.home"), ".local", "bin", "sarga")
             val path = System.getenv("PATH").orEmpty().split(File.pathSeparator)
                 .filter(String::isNotBlank).map { Path.of(it, "sarga") }
-            (installation + path + listOf(local)).firstOrNull(::isExecutableFile)
+            (installation + listOf(local) + path).firstOrNull(::isExecutableFile)
                 ?: error("Install the Sarga SDK or select its executable.")
         }
         check(isExecutableFile(primary)) { "Sarga SDK is not executable: $primary" }
