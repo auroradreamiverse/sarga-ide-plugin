@@ -217,6 +217,7 @@ internal class IntellijToolSettings(
             "${it.toolId} · ${it.minVersion} to ${it.maxVersion}\n" +
                 (it.executablePath ?: it.installationPath ?: "Use Setup registrations")
         } ?: "No previous requirement."
+
     private companion object {
         const val INPUT_COLUMNS = 30
     }

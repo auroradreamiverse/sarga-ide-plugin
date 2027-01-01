@@ -75,6 +75,56 @@ after(async () => {
     }
 });
 
+test("reviews and saves authored tool bounds and switches to Gradle-owned tools", async () => {
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { assertWebview } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const { VsCodeSettings } = require("../src/VsCodeSettings") as typeof import("../src/VsCodeSettings");
+    const { ReadOnlyViews } = require("../src/ReadOnlyViews") as typeof import("../src/ReadOnlyViews");
+    const [studio, game] = await Promise.all([project("Authored Tools", "kotlin"), project("Gradle Tools", "java")]);
+    const file = join(studio, "sarga.run.json");
+    await writeFile(file, '{"operations":[],"tools":[{"toolId":"blender","minVersion":"5.2.3","maxVersion":"5.2.3"}]}');
+    await mkdir(join(game, "build", "sarga"), { recursive: true });
+    await writeFile(join(game, "build.gradle.kts"), "plugins {}\n");
+    await writeFile(join(game, "build", "sarga", "run-graph.json"), JSON.stringify({
+        schemaVersion: 1, build: {}, run: { tools: [{ toolId: "unreal", minVersion: "5.8.4", maxVersion: "5.8.4" }] },
+    }));
+    editor.resetEditor(URI.file(studio));
+    const open = (path: string) => requestWorkflow<ProjectSnapshot>(connection, "sarga/project/open",
+        { root: uri(path) }, ignoreDiagnostics);
+    const [left, right] = await Promise.all([open(studio), open(game)]);
+    const read = <T>(method: string, input: unknown): Promise<T> =>
+        requestWorkflow<T>(connection, method, input, ignoreDiagnostics);
+    const views = new ReadOnlyViews();
+    const settings = new VsCodeSettings(views, { read });
+    try {
+        settings.open(left);
+        await assertWebview("", "Sarga Settings", `(() => {
+            const tools = [...document.querySelectorAll("nav button")].find(node => node.textContent === "Tools");
+            if (!tools) return false;
+            tools.click();
+            return true;
+        })()`);
+        await assertWebview("", "Sarga Settings", `(() => {
+            const form = document.querySelector("#tool-settings");
+            if (!form) return false;
+            if (form.elements.namedItem("maximum").value !== "5.2.3") return false;
+            form.elements.namedItem("maximum").value = "5.3.0";
+            form.requestSubmit();
+            return true;
+        })()`);
+        await chooseDialogButton("", "Apply Sarga tool settings?", "Apply");
+        await until(() => editor.workspace.textDocuments.some(doc =>
+            doc.uri.fsPath === file && !doc.isDirty && doc.getText().includes('"5.3.0"')) || undefined, "Saved tool settings");
+        const saved = JSON.parse(await readFile(file, "utf8"));
+        assert.deepEqual(saved.operations, []);
+        assert.equal(saved.tools[0].maxVersion, "5.3.0");
+        settings.select(right);
+        await assertWebview("", "Sarga Settings", `document.querySelector("input[name=maximum]")?.value === "5.8.4" &&
+            !document.querySelector("#tool-settings button[type=submit]")`);
+    } finally { views.dispose(); }
+});
+
 test("reads the bundled project types without opening any SDK workspace", async () => {
     const catalogue = await requestWorkflow<ScaffoldProjectCatalogue>(
         connection, "sarga/project/types", undefined, ignoreDiagnostics,
@@ -1170,6 +1220,58 @@ test("binds the production extension to the live language server and clears deta
     await assert.rejects(plugin.activate(context), /needs a live language-server connection/u);
     assert.equal(editor.openSidebar("sarga.projects"), undefined);
     await plugin.deactivate();
+});
+
+const qualificationRoot = process.env.SARGA_VINYASA_WORKSPACE_ROOT;
+test("opens the shared code workspace and switches between the real Sarga projects", { skip: !qualificationRoot }, async () => {
+    registerEditorHost();
+    const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
+    const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
+    const { assertWebview } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const plugin = require("../src/extension") as typeof import("../src/extension");
+    const workspace = await realpath(qualificationRoot!);
+    const code = URI.file(workspace);
+    const expected = ["sarga-lotus-ring/kotlin", "sarga-beacon-run-game/kotlin", "sarga-tenali-and-the-thieves"];
+    const context = {
+        extensionUri: URI.file(process.cwd()),
+        workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
+        asAbsolutePath: (path: string) => join(process.cwd(), path),
+    } as unknown as Parameters<typeof plugin.activate>[0];
+    editor.resetEditor(code);
+    editor.setFolders([code]);
+    useLanguageConnection(connection);
+    let sidebar: ReturnType<typeof editor.openSidebar>;
+    try {
+        await plugin.activate(context);
+        sidebar = editor.openSidebar("sarga.projects");
+        assert.ok(sidebar);
+        sidebar.evaluate("true");
+        await connection.sendNotification("workspace/didChangeWorkspaceFolders", {
+            event: { added: [{ uri: uri(workspace), name: "code" }], removed: [] },
+        });
+        for (const relativeRoot of expected) {
+            const root = uri(join(workspace, relativeRoot));
+            const expression = `[...document.querySelector("#projects").options].find(option =>
+                option.value.replace(/\\/$/u, "") === ${JSON.stringify(root.replace(/\/$/u, ""))})`;
+            await until(() => sidebar?.evaluate(`!!(${expression})`) ? true : undefined,
+                `discovery of ${relativeRoot}`, 30_000);
+            sidebar.evaluate(`(() => {
+                const picker = document.querySelector("#projects");
+                picker.value = (${expression}).value;
+                picker.dispatchEvent(new Event("change"));
+            })()`);
+            const snapshot = await open(join(workspace, relativeRoot));
+            await editor.commands.executeCommand("sarga.settings");
+            await assertWebview("", "Sarga Settings",
+                `document.querySelector("h2")?.textContent === ${JSON.stringify(snapshot.workspace.id)} &&
+                [...document.querySelectorAll("nav button")].some(button => button.textContent === "Tools")`);
+        }
+    } finally {
+        sidebar?.dispose();
+        await plugin.deactivate();
+        useLanguageConnection(undefined);
+        editor.resetEditor(URI.file(sandbox));
+    }
 });
 
 async function openKotlinFixture(root: string, name: string, text: string): Promise<ActionSource> {
