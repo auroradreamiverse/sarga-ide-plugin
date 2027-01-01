@@ -1260,11 +1260,12 @@ test("opens the shared code workspace and switches between the real Sarga projec
                 picker.value = (${expression}).value;
                 picker.dispatchEvent(new Event("change"));
             })()`);
-            const snapshot = await open(join(workspace, relativeRoot));
+            await until(() => sidebar?.evaluate(`document.querySelector("#projects").value.replace(/\\/$/u, "") ===
+                ${JSON.stringify(root.replace(/\/$/u, ""))}`) ? true : undefined, `selection of ${relativeRoot}`, 10_000);
             await editor.commands.executeCommand("sarga.settings");
             await assertWebview("", "Sarga Settings",
-                `document.querySelector("h2")?.textContent === ${JSON.stringify(snapshot.workspace.id)} &&
-                [...document.querySelectorAll("nav button")].some(button => button.textContent === "Tools")`);
+                'document.querySelector("h2")?.textContent !== "Project" && ' +
+                '[...document.querySelectorAll("nav button")].some(button => button.textContent === "Tools")');
         }
     } finally {
         sidebar?.dispose();

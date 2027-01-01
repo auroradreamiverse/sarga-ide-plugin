@@ -41,18 +41,24 @@ class ProjectModelService(
     override fun open(
         root: Uri,
         gradleInputsChanged: Boolean,
+        discoverTargets: Boolean,
     ): Result<ProjectSnapshot> {
         val directory = directory(root) ?: return projectFailure("project.root", "Choose an existing local project directory.")
         val uri = directory.toUri()
         val standalone = presentationDeclared(directory)
-        if (standalone && !sargaDeclared(directory)) {
-            return projectFailure("PRESENTATION_ONLY_PROJECT", "Open the workspace through the Presentation catalogue.")
-        }
-        return when (val dialect = gradle.dialect(uri)) {
-            is Result.Failure -> dialect
-            is Result.Success -> {
-                if (standalone) discoverPresentation(directory) else snapshots.clearPresentation(uri)
-                loadDeclared(uri, dialect.value, gradleInputsChanged)
+        return if (standalone && !sargaDeclared(directory)) {
+            projectFailure("PRESENTATION_ONLY_PROJECT", "Open the workspace through the Presentation catalogue.")
+        } else {
+            when (val dialect = gradle.dialect(uri)) {
+                is Result.Failure -> dialect
+                is Result.Success -> {
+                    if (discoverTargets) {
+                        if (standalone) discoverPresentation(directory) else snapshots.clearPresentation(uri)
+                        loadDeclared(uri, dialect.value, gradleInputsChanged)
+                    } else {
+                        Result.success(snapshots.open(uri, dialect.value))
+                    }
+                }
             }
         }
     }

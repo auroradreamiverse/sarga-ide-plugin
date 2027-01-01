@@ -4,14 +4,15 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
-import com.intellij.testFramework.PsiTestUtil
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams
+import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.JComboBox
@@ -27,14 +28,20 @@ internal class IntellijMultiProjectQualificationTest : IntellijSdkPlatformTestCa
         VfsRootAccess.allowRootAccess(testRootDisposable, workspace.toString())
         val inventory = IntellijInventoryTree(project)
         Disposer.register(testRootDisposable, inventory)
-        val root = checkNotNull(VfsUtil.findFile(workspace, true))
         val expected = relativeRoots.map { workspace.resolve(it).toUri() }.toSet()
         val adapter = project.service<IntellijAdapter>()
-        PsiTestUtil.addContentRoot(module, root)
         adapter.observeProjectRoots()
         try {
             interact {
-                withTimeout(40_000) {
+                requests.client().sendNotification {
+                    val folders =
+                        WorkspaceFoldersChangeEvent(
+                            listOf(WorkspaceFolder(workspace.toUri().toString(), "code")),
+                            emptyList(),
+                        )
+                    it.workspaceService.didChangeWorkspaceFolders(DidChangeWorkspaceFoldersParams(folders))
+                }
+                withTimeout(15_000) {
                     while (!adapter
                             .snapshots()
                             .map { it.workspace.root }
@@ -47,7 +54,6 @@ internal class IntellijMultiProjectQualificationTest : IntellijSdkPlatformTestCa
             }
             assertEquals(expected, selectProjects(inventory, expected))
         } finally {
-            PsiTestUtil.removeContentEntry(module, root)
             if (supplied == null) workspace.toFile().deleteRecursively()
         }
     }

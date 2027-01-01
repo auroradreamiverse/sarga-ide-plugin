@@ -969,7 +969,7 @@ test("refuses untrusted, stale or unavailable Gradle choices before forwarding a
     assert.equal(requests, 0);
 
     response = { ...ready, reviewRequired: false };
-    await assert.rejects(review(), /review this target after Gradle preparation/u);
+    await assert.rejects(review(), /Review this target again after Gradle preparation/u);
     response = { ...ready, context: { ...refreshed, actions: [{ ...action, diagnostic: problem }] } };
     await assert.rejects(review(), /gradle\.unavailable/u);
     response = { ...ready, context: { ...refreshed, actions: [{ ...action, candidates: [{ ...available, target: ref }] }] } };
@@ -1500,7 +1500,8 @@ test("pins the reviewed destination and retains process, log and cancellation id
                     return undefined as T;
                 case "sarga/artefacts/open":
                     assert.deepEqual(input, build);
-                    return { ref: reopenCurrent ? build : { ...build, identity: "superseded-package" } } as T;
+                    return { ref: reopenCurrent ? build : { ...build, identity: "superseded-package" },
+                        metadata: { availability: "current" } } as T;
                 default: throw new Error(`Unexpected SDK request ${method}`);
             }
         },
@@ -1682,12 +1683,16 @@ test("pins the reviewed destination and retains process, log and cancellation id
         reopenCurrent = false;
         await assert.rejects(invoke("run.saved-build", saved), /does not match the reviewed Sarga build/u);
         reopenCurrent = true;
-        const reopening = invoke("run.saved-build", saved);
+        await invoke("run.saved-build", saved);
+        await assertWebview(local, "Sarga Run", `(() => {
+            const button = document.querySelector('[data-action="run"]');
+            if (!button || button.disabled) return false;
+            button.click();
+            return true;
+        })()`);
         await assertDialog(local, "Run the selected Sarga target?", build.identity);
         await chooseDialogButton(local, "Run the selected Sarga target?", "Approve");
-        await reopening;
-        assert.equal(recorded.at(-1)?.method, "sarga/run/existing");
-
+        await until(() => recorded.at(-1)?.method === "sarga/run/existing" || undefined, "Saved build launch");
         const start = (mode?: "debug.launch" | "debug.attach") => execution.launchEntry(prepared, true, ["-SaveDir=Beacon Saves"], mode);
         const dismissed = start();
         await chooseDialogButton(local, "Build the selected SDK action?", "Approve");

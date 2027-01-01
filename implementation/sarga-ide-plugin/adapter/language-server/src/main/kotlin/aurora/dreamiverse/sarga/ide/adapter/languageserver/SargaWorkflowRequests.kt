@@ -8,6 +8,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetConversion
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AssetView
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.AuthoredRunRequest
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildHierarchy
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemReviewQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQuery
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildMeasurementQuery
@@ -121,7 +122,12 @@ internal class SargaWorkflowRequests(
                 }
 
                 is Result.Success -> {
-                    val inventory = clients.project.buildHierarchy(workspace)
+                    val inventory =
+                        if (project.value.targets.isEmpty()) {
+                            Result.success(BuildHierarchy(emptyList()))
+                        } else {
+                            clients.project.buildHierarchy(workspace)
+                        }
                     val settings = projectSettings(project.value, inventory)
                     Result.success(settings.copy(toolVersions = toolVersions.read(workspace)))
                 }
