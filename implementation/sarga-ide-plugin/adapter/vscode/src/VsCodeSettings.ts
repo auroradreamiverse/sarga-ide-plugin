@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as vscode from "vscode";
 import { escapeHtml, ReadOnlyViews } from "./ReadOnlyViews";
 import type { ProjectSnapshot, WorkspaceRef } from "./SargaProtocol";
+import { VsCodeToolSettings, toolSettingsScript, type ToolVersions } from "./VsCodeToolSettings";
 import type { SargaRequests } from "./SargaRequests";
 
 interface SettingsField {
@@ -28,6 +29,7 @@ interface SettingsPage {
 interface ProjectSettings {
     readonly workspace: WorkspaceRef;
     readonly pages: readonly SettingsPage[];
+    readonly toolVersions?: ToolVersions;
 }
 
 const title = "Sarga Settings";
@@ -47,7 +49,16 @@ export class VsCodeSettings {
     private applying = false;
     private scope: "project" | "global" = "project";
 
-    constructor(private readonly views: ReadOnlyViews, private readonly requests: Pick<SargaRequests, "read">) {}
+    private readonly tools: VsCodeToolSettings;
+
+    constructor(private readonly views: ReadOnlyViews, private readonly requests: Pick<SargaRequests, "read">) {
+        this.tools = new VsCodeToolSettings(requests, views, () => {
+            const workspace = this.project?.workspace;
+            const tools = this.settings?.toolVersions;
+            return workspace && tools && this.panel && this.scope === "project" &&
+                this.settings?.pages[this.page]?.title === "Tools" ? { workspace, tools } : undefined;
+        }, () => void this.readCurrentProject(), () => this.render());
+    }
 
     open(project: ProjectSnapshot | undefined): void {
         if (this.panel) {
@@ -56,12 +67,13 @@ export class VsCodeSettings {
             return;
         }
         this.project = project;
+        this.tools.reset();
         this.javaHome = this.currentJavaHome();
         this.javaDraft = this.javaHome;
         this.javaProblem = "";
         this.saved = "";
         this.scope = project ? "project" : "global";
-        const panel = this.views.presentationPanel(title, this.content(), [], true, action => this.interact(action), recordSelection);
+        const panel = this.views.presentationPanel(title, this.content(), [], true, action => this.interact(action), recordSelection + toolSettingsScript);
         this.panel = panel;
         panel.onDidDispose(() => {
             this.panel = undefined;
@@ -76,15 +88,24 @@ export class VsCodeSettings {
         const previous = this.project?.workspace;
         this.project = project;
         if (!isDeepStrictEqual(previous, project?.workspace)) {
-            if (previous?.root !== project?.workspace.root) this.record = undefined;
+            if (previous?.root !== project?.workspace.root) {
+                this.record = undefined;
+                this.tools.reset();
+            }
             this.settings = undefined;
             this.failure = undefined;
+            void this.readCurrentProject();
+        } else if (this.settings?.pages[this.page]?.title === "Tools") {
             void this.readCurrentProject();
         }
         if (this.scope === "project") this.render();
     }
 
     private interact(action: string): void {
+        if (action.startsWith("tools-")) {
+            void this.tools.interact(action);
+            return;
+        }
         if (action === "apply-java") {
             void this.applyJavaHome();
             return;
@@ -194,6 +215,9 @@ ${setting("Editor runtime", `Node.js ${process.versions.node}`, "VS Code extensi
         if (!page) return fallback + (this.failure ? `<p role="status">${escapeHtml(this.failure)}</p>` : "");
         const choices = this.settings?.pages.map((item, index) =>
             `<button data-action="page:${index}" aria-pressed="${index === this.page}">${escapeHtml(item.title)}</button>`).join("") ?? "";
+        if (page.title === "Tools" && this.settings?.toolVersions) {
+            return `<nav class="scope-buttons" aria-label="Project settings pages">${choices}</nav>${this.tools.render(this.settings.toolVersions)}`;
+        }
         const selected = page.records.find(record => record.id === this.record) ?? page.records[0];
         const records = page.records.length < 2 ? "" :
             `<label class="setting">Selection<select data-settings-record>
@@ -207,7 +231,7 @@ ${page.reason ? `<p role="status">${escapeHtml(page.reason)}</p>` : ""}`;
     }
 
     private render(): void {
-        if (this.panel) this.views.updatePresentationPanel(this.panel, title, this.content(), [], true, recordSelection);
+        if (this.panel) this.views.updatePresentationPanel(this.panel, title, this.content(), [], true, recordSelection + toolSettingsScript);
     }
 
     private content(): string {
@@ -230,7 +254,7 @@ ${page.reason ? `<p role="status">${escapeHtml(page.reason)}</p>` : ""}`;
 <nav class="scope-buttons" aria-label="Settings scope">${button("project", "Project")}${button("global", "Global Defaults")}</nav>
 <h2>${projectScope ? escapeHtml(project?.workspace.id ?? "Project") : "Global Defaults"}</h2>
 <section class="settings-fields">${projectScope ? this.projectForm(fields) : fields}</section>
-${projectScope && project ? '<p>Project settings are read-only with this Sarga SDK.</p>' : ""}</main>`;
+${projectScope && project && this.settings?.pages[this.page]?.title !== "Tools" ? '<p>Project settings are read-only with this Sarga SDK.</p>' : ""}</main>`;
     }
 }
 

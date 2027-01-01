@@ -56,6 +56,9 @@ export class TextEdit {
 export class WorkspaceEdit {
     private readonly files = new Map<string, readonly TextEdit[]>();
     set(uri: URI, edits: readonly TextEdit[]): void { this.files.set(uri.toString(), edits); }
+    replace(uri: URI, range: Range, value: string): void {
+        this.set(uri, [...this.get(uri), new TextEdit(range, value)]);
+    }
     get(uri: URI): readonly TextEdit[] { return this.files.get(uri.toString()) ?? []; }
 }
 
@@ -91,6 +94,11 @@ class Document {
         };
         return new Range(clamp(range.start), clamp(range.end));
     }
+    async save(): Promise<boolean> {
+        await writeFile(file(this.uri), this.text);
+        this.isDirty = false;
+        return true;
+    }
     apply(edits: readonly TextEdit[]): void {
         const changes = edits.map(edit => ({
             start: this.offsetAt(edit.range.start), end: this.offsetAt(edit.range.end), text: edit.newText,
@@ -110,6 +118,7 @@ const documents = new Map<string, Document>();
 const textTabs = new Map<Document, { label: string; document: Document }>();
 const fileTabs: { label: string; resource: URI }[] = [];
 export const explorerSelections: URI[] = [];
+const commandContext = new Map<string, unknown>();
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
 const sidebarProviders = new Map<string, { resolveWebviewView(view: EditorPanel): void }>();
 const opened = new Emitter<Document>();
@@ -308,6 +317,9 @@ export const commands = {
         const handler = handlers.get(id);
         if (handler) return handler(...args);
         switch (id) {
+            case "setContext":
+                commandContext.set(String(args[0]), args[1]);
+                return;
             case "workbench.action.acceptSelectedQuickOpenItem": return acceptPrompt();
             case "workbench.action.quickOpenSelectNext": return focusNext();
             case "workbench.action.closeActiveEditor":

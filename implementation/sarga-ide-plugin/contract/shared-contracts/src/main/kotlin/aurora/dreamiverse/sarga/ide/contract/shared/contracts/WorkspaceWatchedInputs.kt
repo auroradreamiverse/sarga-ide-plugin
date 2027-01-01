@@ -7,6 +7,9 @@ object WorkspaceWatchedInputs {
     /** Relative path of the project's Presentation release pin. */
     const val PRESENTATION_LOCK = "gradle/presentation.lock.json"
 
+    /** Relative path where Gradle publishes the effective Run settings. */
+    const val TOOL_RUN_GRAPH = "build/sarga/run-graph.json"
+
     private val declarations = setOf("sarga.project.json", "sarga.build.json", "sarga.run.json")
     private val gradleInputs =
         setOf(
@@ -29,6 +32,7 @@ object WorkspaceWatchedInputs {
                 "**/*.versions.toml",
                 "**/dependency-locks/*.lockfile",
                 "**/$PRESENTATION_LOCK",
+                "**/$TOOL_RUN_GRAPH",
                 "**/pipeline/**/*.{sarga,yaml,yml}",
                 "**/pipelines/**/*.{sarga,yaml,yml}",
                 "**/*.pipeline.{yaml,yml}",
@@ -41,7 +45,8 @@ object WorkspaceWatchedInputs {
 
     /** Whether the input can change project discovery, its effective settings or graph. */
     fun updatesProject(path: Path): Boolean =
-        path.fileName.toString() in declarations || changesGradle(path) || presentationRoot(path) != null
+        path.fileName.toString() in declarations || changesGradle(path) ||
+            path.endsWith(TOOL_RUN_GRAPH) || presentationRoot(path) != null
 
     /** Finds the owning directory of a standalone catalogue or release pin. */
     fun presentationRoot(path: Path): Path? =

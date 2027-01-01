@@ -27,10 +27,11 @@ interface ProjectModelPort {
         Result.failure(listOf(Diagnostic("PRESENTATION_PROJECT_UNAVAILABLE", "error",
             "The workspace does not expose a Presentation project.", null, null, null)))
 
-    /** Reads published facts and invalidates prepared state when a watched Gradle input changed. */
+    /** Identifies a project and optionally loads its native target facts. */
     fun open(
         root: Uri,
         gradleInputsChanged: Boolean = false,
+        discoverTargets: Boolean = true,
     ): Result<ProjectSnapshot>
 
     fun refresh(workspace: WorkspaceRef, grant: ActionGrant): Operation<ProjectSnapshot>

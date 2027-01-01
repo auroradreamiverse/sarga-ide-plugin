@@ -32,7 +32,8 @@ class ProjectClient(
     override fun open(
         root: Uri,
         gradleInputsChanged: Boolean,
-    ): Result<ProjectSnapshot> = model.open(root, gradleInputsChanged)
+        discoverTargets: Boolean,
+    ): Result<ProjectSnapshot> = model.open(root, gradleInputsChanged, discoverTargets)
 
     override fun refresh(workspace: WorkspaceRef, grant: ActionGrant): Operation<ProjectSnapshot> =
         model.refresh(workspace, grant)

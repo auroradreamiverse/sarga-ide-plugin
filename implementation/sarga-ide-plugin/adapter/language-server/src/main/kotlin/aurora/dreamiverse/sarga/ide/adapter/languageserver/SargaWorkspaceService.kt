@@ -43,6 +43,7 @@ internal class SargaWorkspaceService(
     private val changedGraphs = mutableSetOf<URI>()
     private val inventorySequences = mutableMapOf<URI, Long>()
     private val pendingFileChanges = linkedSetOf<URI>()
+    private val discoveryWorkers = mutableSetOf<Thread>()
     private var notifications = CompletableFuture.completedFuture(Unit)
 
     @Volatile
@@ -138,13 +139,39 @@ internal class SargaWorkspaceService(
                     true
                 }
             }
-        if (registered) {
+        if (registered) discoverProjects(path, directory)
+    }
+
+    private fun discoverProjects(
+        path: Path,
+        directory: Path,
+    ) {
+        val worker = Thread.currentThread()
+        synchronized(this) {
+            if (closed) return
+            discoveryWorkers.add(worker)
+        }
+        try {
             val candidates = WorkspaceDiscovery.projects(directory).map(Path::toUri)
+            val unresolved = synchronized(this) { candidates.filterNot(snapshots::containsKey) }
+            for (root in unresolved) announceIdentity(root)
             for (root in candidates) {
-                if (WorkspaceDiscovery.presentation(Path.of(root))) openPresentation(root)
+                if (!closed && WorkspaceDiscovery.presentation(Path.of(root))) openPresentation(root)
             }
-            for (root in candidates) {
-                if (synchronized(this) { !closed && folders[path] == directory && root !in snapshots }) read(root)
+            for (root in unresolved) {
+                if (synchronized(this) { !closed && folders[path] == directory }) read(root)
+            }
+        } finally {
+            synchronized(this) { discoveryWorkers.remove(worker) }
+        }
+    }
+
+    private fun announceIdentity(root: URI) {
+        val identity = (projects.open(root, discoverTargets = false) as? Result.Success)?.value ?: return
+        synchronized(this) {
+            if (!closed && root !in snapshots) {
+                roots.add(root)
+                publish(root, Result.success(identity), gradleInputsChanged = false, hadStaleGradle = false)
             }
         }
     }
@@ -424,7 +451,10 @@ internal class SargaWorkspaceService(
             remove(root)
             null
         } else {
-            val gradle = relevant.any(WorkspaceDiscovery::changesGradle)
+            val gradle =
+                relevant.any { path ->
+                    WorkspaceDiscovery.changesGradle(path) || path.endsWith(WorkspaceWatchedInputs.TOOL_RUN_GRAPH)
+                }
             val sections = relevant.flatMap { WorkspaceWatchedInputs.sections(directory.relativize(it)) }.toSet()
             WatchedProject(root, readProject, gradle, sections)
         }
@@ -495,6 +525,7 @@ internal class SargaWorkspaceService(
     @Synchronized
     override fun close() {
         closed = true
+        discoveryWorkers.forEach(Thread::interrupt)
         notifications.cancel(true)
         folders.clear()
         pendingFileChanges.clear()

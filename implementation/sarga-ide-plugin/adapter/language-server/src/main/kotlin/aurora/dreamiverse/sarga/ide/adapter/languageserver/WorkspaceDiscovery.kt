@@ -71,7 +71,17 @@ internal object WorkspaceDiscovery {
     fun contained(
         folder: Path,
         path: Path,
-    ): Boolean = path.startsWith(folder) && folder.relativize(path).none { ignored(it.toString()) }
+    ): Boolean {
+        if (!path.startsWith(folder)) return false
+        val relative = folder.relativize(path)
+        val directories =
+            if (relative.endsWith(WorkspaceWatchedInputs.TOOL_RUN_GRAPH)) {
+                relative.parent?.parent?.parent ?: Path.of("")
+            } else {
+                relative
+            }
+        return directories.none { ignored(it.toString()) }
+    }
 
     private fun hasGradleSettings(directory: Path): Boolean =
         listOf(

@@ -278,8 +278,8 @@ export class VsCodeRunDebugViews {
 
     private async requireSavedGameBuild(target: TargetRef, choice: ContextualActionCandidate, ref: ArtefactRef): Promise<void> {
         const opened = await this.requests.read<ArtefactView>("sarga/artefacts/open", ref);
-        const availability = opened.metadata.availability;
-        if ((availability && availability !== "current") || !isDeepStrictEqual(opened.ref, ref) ||
+        const availability = opened?.metadata?.availability;
+        if (!opened?.metadata || (availability && availability !== "current") || !isDeepStrictEqual(opened.ref, ref) ||
             !matchesSavedLaunch(ref, target, choice)) {
             throw new Error("The selected saved receipt does not match the reviewed Sarga build, entry and role.");
         }

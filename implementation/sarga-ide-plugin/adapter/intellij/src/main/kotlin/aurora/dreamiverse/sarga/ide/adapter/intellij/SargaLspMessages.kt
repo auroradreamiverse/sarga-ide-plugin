@@ -14,6 +14,8 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.DestinationBuildQu
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Diagnostic
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.OperationPhase
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettings
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectToolVersionDraft
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectToolVersionEdit
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationWorkspaceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestination
@@ -183,6 +185,9 @@ interface SargaWorkflowServer : Lsp4jServer {
 
     @JsonRequest("sarga/project/settings")
     fun projectSettings(workspace: WorkspaceRef): CompletableFuture<SargaReply<ProjectSettings>>
+
+    @JsonRequest("sarga/project/previewToolVersion")
+    fun previewToolVersion(draft: ProjectToolVersionDraft): CompletableFuture<SargaReply<ProjectToolVersionEdit>>
 
     @JsonRequest("sarga/project/refresh")
     fun refreshProject(request: JsonElement): CompletableFuture<JsonObject>
