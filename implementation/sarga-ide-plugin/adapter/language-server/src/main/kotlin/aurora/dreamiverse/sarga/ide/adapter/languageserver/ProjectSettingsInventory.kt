@@ -41,6 +41,7 @@ internal fun projectSettings(
         listOf(
             ProjectSettingsPage("Project", listOf(overview)),
             ProjectSettingsPage("Gradle Build", modules, "The SDK does not expose editable Gradle build defaults."),
+            ProjectSettingsPage("Tools", emptyList()),
             ProjectSettingsPage("Targets", project.targets.map(::targetRecord)),
             ProjectSettingsPage(
                 "Executions",

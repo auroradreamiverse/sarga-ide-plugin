@@ -1,6 +1,7 @@
 package aurora.dreamiverse.sarga.ide.adapter.intellij
 
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettings
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettingsPage
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSettingsRecord
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceDialect
@@ -40,7 +41,15 @@ internal class IntellijSettings(
             fileEditor.openFile(existing, true)
             return
         }
-        val panel = SettingsView(project)
+        val tools =
+            IntellijToolSettings(
+                owner,
+                owner.service<IntellijRequests>(),
+                owner.service<IntellijEvidenceViews>(),
+                { view?.selectedToolsWorkspace() },
+                { view?.let { load(it, it.snapshot()) } },
+            )
+        val panel = SettingsView(project, tools)
         val editor = SargaEditorFile("Sarga Settings", panel.component, null)
         file = editor
         view = panel
@@ -51,7 +60,7 @@ internal class IntellijSettings(
     fun select(project: ProjectSnapshot?) {
         val current = view ?: return
         if (file?.let(fileEditor::isFileOpen) != true) return
-        if (current.update(project)) load(current, project)
+        if (current.update(project) || current.selectedToolsWorkspace() != null) load(current, project)
     }
 
     private fun load(
@@ -77,6 +86,7 @@ internal class IntellijSettings(
 
 private class SettingsView(
     private var project: ProjectSnapshot?,
+    private val tools: IntellijToolSettings,
 ) {
     private var model: ProjectSettings? = null
     private var page = 0
@@ -120,6 +130,11 @@ private class SettingsView(
         globalScope.addActionListener { render() }
         render()
     }
+
+    fun snapshot(): ProjectSnapshot? = project
+
+    fun selectedToolsWorkspace() =
+        project?.workspace?.takeIf { projectScope.isSelected && model?.pages?.getOrNull(page)?.title == "Tools" }
 
     fun update(project: ProjectSnapshot?): Boolean {
         val previous = this.project?.workspace
@@ -184,6 +199,15 @@ private class SettingsView(
             sections.add(tab)
         }
         settings.add(sections)
+        val versions = model?.toolVersions
+        if (current.title == "Tools" && versions != null) {
+            settings.add(tools.panel(project.workspace, versions))
+            return
+        }
+        renderRecords(current)
+    }
+
+    private fun renderRecords(current: ProjectSettingsPage) {
         val selected = current.records.firstOrNull { it.id == record } ?: current.records.firstOrNull()
         if (current.records.size > 1) {
             val choose = ComboBox(current.records.map(ProjectSettingsRecord::label).toTypedArray())
