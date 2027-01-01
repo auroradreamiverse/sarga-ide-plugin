@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { URI } from "vscode-uri";
+import { Uri } from "vscode";
 import { BuildHierarchyKind, type BuildItemReview } from "./BuildHierarchyProtocol";
 import type { TargetModel } from "./SargaProtocol";
 import type { ProjectTreeItem } from "./VsCodeProjectTree";
@@ -66,8 +66,8 @@ export function projectItemProblem(item: ProjectTreeItem, action: ProjectItemCom
     const bindings = reviewed ?? item.runMeasurements ?? (explicit ? [explicit] : []);
     if (action === "debug" && bindings.some(binding => {
         const { query } = binding;
-        const declared = posix.join(URI.parse(query.workspace.root).path, query.input);
-        return declared !== URI.parse(binding.variant).path;
+        const declared = posix.join(Uri.parse(query.workspace.root).path, query.input);
+        return declared !== Uri.parse(binding.variant).path;
     })) return "This Sarga action does not admit a measurement override.";
     if ((action === "build" || action === "run") && item.selection.buildItem) return undefined;
     const capability = requirements[action];

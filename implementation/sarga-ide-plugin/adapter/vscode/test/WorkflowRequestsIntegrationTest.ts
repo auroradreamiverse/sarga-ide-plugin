@@ -1222,20 +1222,24 @@ test("binds the production extension to the live language server and clears deta
     await plugin.deactivate();
 });
 
-const qualificationRoot = process.env.SARGA_VINYASA_WORKSPACE_ROOT;
-test("opens the shared code workspace and switches between the real Sarga projects", { skip: !qualificationRoot }, async () => {
+const lotusRingRoot = process.env.SARGA_TEST_LOTUS_RING_ROOT;
+const qualificationRoot = lotusRingRoot ?? process.env.SARGA_VINYASA_WORKSPACE_ROOT;
+test("opens the Sarga sidebar and switches between the real workspace projects", { skip: !qualificationRoot }, async () => {
     registerEditorHost();
     const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
     const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
     const { assertWebview } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
-    const plugin = require("../src/extension") as typeof import("../src/extension");
+    const extension = process.env.SARGA_TEST_INSTALLED_VSIX ?? process.cwd();
+    const plugin = (process.env.SARGA_TEST_INSTALLED_VSIX
+        ? require(join(extension, "out/src/extension")) : require("../src/extension")) as typeof import("../src/extension");
     const workspace = await realpath(qualificationRoot!);
     const code = URI.file(workspace);
-    const expected = ["sarga-lotus-ring/kotlin", "sarga-beacon-run-game/kotlin", "sarga-tenali-and-the-thieves"];
+    const expected = lotusRingRoot ? ["kotlin", "java"] :
+        ["sarga-lotus-ring/kotlin", "sarga-beacon-run-game/kotlin", "sarga-tenali-and-the-thieves"];
     const context = {
-        extensionUri: URI.file(process.cwd()),
+        extensionUri: URI.file(extension),
         workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
-        asAbsolutePath: (path: string) => join(process.cwd(), path),
+        asAbsolutePath: (path: string) => join(extension, path),
     } as unknown as Parameters<typeof plugin.activate>[0];
     editor.resetEditor(code);
     editor.setFolders([code]);

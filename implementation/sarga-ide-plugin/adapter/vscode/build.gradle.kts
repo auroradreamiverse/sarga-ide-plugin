@@ -146,8 +146,16 @@ val installExtensionDependencies = tasks.register<Exec>("installExtensionDepende
     commandLine(npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund")
 }
 
-tasks.register<Exec>("packageVsix") {
+val verifyPackagedActivation = tasks.register<Exec>("verifyPackagedActivation") {
+    group = "verification"
+    description = "Load the staged extension entry point with its production dependencies."
     dependsOn(installExtensionDependencies)
+    workingDir(adapterRoot)
+    commandLine("node", "out/test/verifyPackagedActivation.js", extensionDirectory.get().asFile)
+}
+
+tasks.register<Exec>("packageVsix") {
+    dependsOn(verifyPackagedActivation)
     val output = layout.buildDirectory.file("distributions/sarga-ide-plugin.vsix")
     inputs.dir(extensionDirectory)
     outputs.file(output)
