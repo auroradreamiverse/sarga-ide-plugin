@@ -40,8 +40,10 @@ data class ProjectSettingsPage(
  * Settings returned for an exact workspace revision.
  * @property workspace Project whose declarations provided the settings.
  * @property pages Ordered settings categories for the project.
+ * @property toolVersions Effective project tool declaration when available.
  */
 data class ProjectSettings(
     val workspace: WorkspaceRef,
     val pages: List<ProjectSettingsPage>,
+    val toolVersions: ProjectToolVersions? = null,
 )

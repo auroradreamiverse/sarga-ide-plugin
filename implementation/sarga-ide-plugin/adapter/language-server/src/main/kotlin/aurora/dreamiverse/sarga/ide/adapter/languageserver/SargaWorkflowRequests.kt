@@ -35,6 +35,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlayba
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRef
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationPlaybackRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.PresentationTimelineQuery
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectToolVersionDraft
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ResultComparison
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.RunDestinationQuery
@@ -54,6 +55,7 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestCaseResult
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TestRunRequest
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.VerificationClientApi
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.WorkspaceRef
+import aurora.dreamiverse.sarga.ide.service.project.model.ProjectToolVersionFiles
 import org.eclipse.lsp4j.jsonrpc.services.JsonRequest
 import org.eclipse.lsp4j.jsonrpc.services.JsonSegment
 import java.net.URI
@@ -70,6 +72,7 @@ internal class SargaWorkflowRequests(
     private val actionContext: WorkspaceActionContext,
     private val sourceLineage: SourceLineageReader,
 ) {
+    private val toolVersions = ProjectToolVersionFiles()
     private val projectViews = ProjectViewPages(workspaces, sourceLineage)
     private val presentationPages = PresentationProjectPages(workspaces, clients.presentation)
     private val pipelineDefinitions = PipelineDefinitionDispatch(clients, PipelineSourceScopes(workspaces))
@@ -119,7 +122,24 @@ internal class SargaWorkflowRequests(
 
                 is Result.Success -> {
                     val inventory = clients.project.buildHierarchy(workspace)
-                    Result.success(projectSettings(project.value, inventory))
+                    val settings = projectSettings(project.value, inventory)
+                    Result.success(settings.copy(toolVersions = toolVersions.read(workspace)))
+                }
+            }
+        }
+
+    @JsonRequest("project/previewToolVersion")
+    fun previewToolVersion(draft: ProjectToolVersionDraft) =
+        operations.read {
+            workspace(draft.workspace) {
+                try {
+                    Result.success(toolVersions.preview(draft))
+                } catch (failure: IllegalArgumentException) {
+                    workspaceFailure("project.tool-version", failure.message ?: "Invalid tool settings.")
+                } catch (failure: IllegalStateException) {
+                    workspaceFailure("project.tool-version", failure.message ?: "Cannot review tool settings.")
+                } catch (failure: java.io.IOException) {
+                    workspaceFailure("project.tool-version", failure.message ?: "Cannot read tool settings.")
                 }
             }
         }
