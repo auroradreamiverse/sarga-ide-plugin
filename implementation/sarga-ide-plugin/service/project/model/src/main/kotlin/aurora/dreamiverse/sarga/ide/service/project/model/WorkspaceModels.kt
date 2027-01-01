@@ -19,10 +19,22 @@ internal class WorkspaceModels {
     private val presentation = mutableMapOf<Uri, PresentationWorkspaceSnapshot>()
 
     @Synchronized
-    fun open(root: Uri, dialect: SourceDialect): ProjectSnapshot =
+    fun open(
+        root: Uri,
+        dialect: SourceDialect,
+        declaredModules: Map<String, Uri> = emptyMap(),
+    ): ProjectSnapshot =
         active.getOrPut(root) {
             val workspace = reference(root)
-            ProjectSnapshot(workspace, dialect, emptyList(), null, emptyList(), presentation = presentation[root])
+            ProjectSnapshot(
+                workspace,
+                dialect,
+                emptyList(),
+                null,
+                emptyList(),
+                declaredModules = declaredModules,
+                presentation = presentation[root],
+            )
         }
 
     @Synchronized
@@ -86,7 +98,7 @@ internal class WorkspaceModels {
                     targets = targets.bindTo(comparison),
                     active = null,
                     problems = problems.toList(),
-                    declaredModules = published?.modules.orEmpty().toMap(),
+                    declaredModules = published?.modules?.toMap() ?: current.declaredModules,
                     presentation = presentation[previous.root]?.copy(workspace = comparison),
                 )
             val evidence = DeclaredEvidence(published?.fingerprint, snapshot)

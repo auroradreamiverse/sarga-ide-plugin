@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import * as vscode from "vscode";
 import { gameEntrySelections, ProjectTreeInventory } from "./ProjectTreeInventory";
 import type { InventoryEntry, NativeGameEntry } from "./ProjectTreeInventory";
@@ -12,12 +12,14 @@ import { VsCodeMeasurementView } from "./VsCodeMeasurementView";
 import { VsCodeBuildHierarchyView } from "./VsCodeBuildHierarchyView";
 import { projectItemMenu, projectItemProblem, type ProjectItemCommand } from "./ProjectItemMenu";
 import { VsCodeProjectSidebar } from "./VsCodeProjectSidebar";
+import { storyboardModules } from "./StoryboardModules";
 
-type TreeKind = "gameTargets" | "gameEntry" | "project" | "module" | "target" | "section" | "entry" | "notice" | "projectStoryboards" | "projectModules" | "storyboardBranch" | "projectPipelines" | "buildItem" | "measurement";
+type TreeKind = "gameTargets" | "gameEntry" | "project" | "module" | "target" | "section" | "entry" | "notice" | "projectStoryboards" | "storyboardModule" | "projectModules" | "storyboardBranch" | "projectPipelines" | "buildItem" | "measurement";
 
 export interface ProjectTreeSelection {
     readonly root: string;
     readonly module?: string;
+    readonly storyboardRoot?: string;
     readonly target?: TargetRef;
     readonly section?: "tests";
     readonly entry?: InventoryEntry;
@@ -30,12 +32,14 @@ export interface ProjectTreeSelection {
 interface ProjectOutputs {
     storyboards(workspace: WorkspaceRef, token: vscode.CancellationToken,
         showPage?: (boards: readonly StoryboardView[]) => void): Promise<readonly StoryboardView[]>;
-    openBoard(ref: PresentationBoardRef): Promise<void>;
+    openModule(root: string, project: string): Promise<WorkspaceRef>;
+    openBoard(ref: PresentationBoardRef, project: string): Promise<void>;
 }
 
 export class ProjectTreeItem extends vscode.TreeItem {
     readonly children: ProjectTreeItem[] = [];
     runMeasurements?: readonly BuildMeasurementBinding[];
+    storyboardFolders?: readonly ProjectTreeItem[];
     hierarchy?: { readonly workspace: WorkspaceRef; readonly items: ReadonlyMap<string, BuildHierarchyItem>; readonly parents: readonly string[] };
 
     constructor(readonly kind: TreeKind, id: string, label: string, readonly selection: ProjectTreeSelection,
@@ -96,7 +100,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             vscode.commands.registerCommand("sarga.openMeasurement", (item: ProjectTreeItem) =>
                 this.openOutput(item.selection.root, () => this.openMeasurement(item))),
             vscode.commands.registerCommand("sarga.openProjectBoard", (root: string, ref: PresentationBoardRef) =>
-                this.openOutput(root, () => this.outputs.openBoard(ref))),
+                this.openOutput(root, () => this.outputs.openBoard(ref, root))),
         );
     }
 
@@ -253,9 +257,8 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         const module = this.createdModules.get(root);
         const snapshot = this.projects.get(root)?.change.project;
         if (!module || root !== this.selectedRoot || !snapshot?.declaredModules?.[module] || !this.sidebar) return;
-        const ids = this.moduleIds(snapshot);
         const path = [module];
-        for (let parent = moduleParent(module, ids); parent; parent = moduleParent(parent, ids)) path.unshift(parent);
+        for (let parent = moduleParent(module); parent; parent = moduleParent(parent)) path.unshift(parent);
         this.createdModules.delete(root);
         this.sidebar.revealPath([treeId(treeId(root), "projectModules"), ...path.map(id => treeId(root, id))]);
     }
@@ -310,17 +313,21 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             }
             case "projectStoryboards": {
                 const empty = "No storyboards in this project.";
-                if (!presentation) {
-                    const problem = change.diagnostics.find(diagnostic => diagnostic.code.startsWith("PRESENTATION_"));
-                    return [this.notice(item, problem?.message ?? empty, problem?.code)];
+                if (presentation?.catalogue) {
+                    return this.projectContents(item, token => this.storyboardRows(item, presentation.workspace, token, showPage), empty);
                 }
-                return this.projectContents(item, async token => this.storyboardTree(item,
-                    await this.outputs.storyboards(presentation.workspace, token, boards => {
-                        if (showPage && !token.isCancellationRequested) {
-                            showPage([...this.storyboardTree(item, boards), this.notice(item, "Loading storyboards…")]);
-                        }
-                    })), empty);
+                return this.projectContents(item, async token => {
+                    const problem = change.diagnostics.find(diagnostic => diagnostic.code.startsWith("PRESENTATION_"));
+                    if (problem) return [this.notice(item, problem.message, problem.code)];
+                    return this.storyboardFolders(item, await storyboardModules(vscode.Uri.parse(item.selection.root).fsPath, token));
+                }, empty);
             }
+            case "storyboardModule":
+                return this.projectContents(item, async token => {
+                    const { storyboardRoot, root } = item.selection;
+                    const workspace = await this.outputs.openModule(storyboardRoot!, root);
+                    return token.isCancellationRequested ? [] : this.storyboardRows(item, workspace, token, showPage);
+                }, "No storyboards in this module.");
             case "storyboardBranch":
             case "gameTargets":
                 return item.children;
@@ -330,7 +337,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
                 return project ? [
                     ...this.modules(project, item.selection.module),
                     ...project.targets.filter(target => target.ref.module === item.selection.module && !target.gameTarget &&
-                        target.capabilities.available.includes("tests.discover")).map(target => this.target(project, target)),
+                        target.kind === "TEST" && target.capabilities.available.includes("tests.discover")).map(target => this.target(project, target)),
                 ] : [];
             case "target": {
                 const categories = this.testSections(item, project);
@@ -375,7 +382,7 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
             return;
         }
         const item = previous?.item ?? new ProjectTreeItem("project", treeId(change.root),
-            basename(vscode.Uri.parse(change.root).fsPath) || change.root, { root: change.root }, vscode.TreeItemCollapsibleState.Expanded);
+            projectLabel(vscode.Uri.parse(change.root).fsPath), { root: change.root }, vscode.TreeItemCollapsibleState.Expanded);
         item.resourceUri = vscode.Uri.parse(change.root);
         item.iconPath = new vscode.ThemeIcon("root-folder");
         item.description = change.project ? dialectLabel(change.project.dialect) : change.presentation ? "Presentation" : "Project unavailable";
@@ -480,19 +487,23 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
     }
 
     private moduleIds(project: ProjectSnapshot): Set<string> {
-        return new Set([...Object.keys(project.declaredModules ?? {}), ...project.targets.map(target => target.ref.module)]);
+        const ids = new Set<string>();
+        for (const id of [...Object.keys(project.declaredModules ?? {}), ...project.targets.map(target => target.ref.module)]) {
+            const names = id.split(":").filter(Boolean);
+            for (let depth = 1; depth <= names.length; depth++) ids.add(`:${names.slice(0, depth).join(":")}`);
+        }
+        return ids;
     }
 
     private modules(project: ProjectSnapshot, parent?: string): ProjectTreeItem[] {
         const { root } = project.workspace;
-        const ids = this.moduleIds(project);
-        return [...ids].filter(module => moduleParent(module, ids) === parent).map(module => {
-            const item = new ProjectTreeItem("module", treeId(root, module), module === ":" ? "Root module" : module,
-                { root, module }, vscode.TreeItemCollapsibleState.Expanded);
+        return [...this.moduleIds(project)].sort().filter(module => moduleParent(module) === parent).map(module => {
+            const item = new ProjectTreeItem("module", treeId(root, module), module.split(":").at(-1)!,
+                { root, module }, vscode.TreeItemCollapsibleState.Collapsed);
             const resource = project.declaredModules?.[module] ?? project.targets.find(target => target.ref.module === module)?.ref.moduleRoot;
             if (resource) item.resourceUri = vscode.Uri.parse(resource);
-            item.iconPath = new vscode.ThemeIcon("package");
-            item.tooltip = `${root}\nModule ${module} · ${dialectLabel(project.dialect)}`;
+            item.iconPath = new vscode.ThemeIcon("folder");
+            item.tooltip = module;
             return item;
         });
     }
@@ -588,6 +599,45 @@ export class VsCodeProjectTree implements vscode.TreeDataProvider<ProjectTreeIte
         item.contextValue = "sarga.storyboard";
         item.command = { command, title, arguments: [parent.selection.root, ref] };
         return item;
+    }
+
+    private storyboardFolders(root: ProjectTreeItem, owners: readonly string[]): ProjectTreeItem[] {
+        const folders = new Map<string, ProjectTreeItem>();
+        const project = vscode.Uri.parse(root.selection.root).fsPath;
+        root.children.length = 0;
+        for (const owner of owners) {
+            let parent = root;
+            let path = project;
+            for (const name of relative(project, owner).split(sep)) {
+                path = resolve(path, name);
+                let node = folders.get(path);
+                if (!node) {
+                    const scoped = path === owner ? vscode.Uri.file(owner).toString() : undefined;
+                    node = new ProjectTreeItem(scoped ? "storyboardModule" : "storyboardBranch",
+                        treeId(root.id, path), storyboardLabel(name), { ...root.selection, storyboardRoot: scoped },
+                        vscode.TreeItemCollapsibleState.Collapsed);
+                    node.iconPath = new vscode.ThemeIcon("folder");
+                    folders.set(path, node);
+                    parent.children.push(node);
+                }
+                parent = node;
+            }
+        }
+        for (const node of folders.values()) {
+            if (node.kind === "storyboardModule") node.storyboardFolders = [...node.children];
+        }
+        return root.children;
+    }
+
+    private async storyboardRows(item: ProjectTreeItem, workspace: WorkspaceRef, token: vscode.CancellationToken,
+        showPage?: (items: ProjectTreeItem[]) => void): Promise<ProjectTreeItem[]> {
+        const folders = item.storyboardFolders ?? [];
+        const rows = (boards: readonly StoryboardView[]) => [...folders, ...this.storyboardTree(item, boards)];
+        return rows(await this.outputs.storyboards(workspace, token, boards => {
+            if (showPage && !token.isCancellationRequested) {
+                showPage([...rows(boards), this.notice(item, "Loading storyboards…")]);
+            }
+        }));
     }
 
     private storyboardTree(root: ProjectTreeItem, boards: readonly StoryboardView[]): ProjectTreeItem[] {
@@ -707,13 +757,19 @@ function buildChildren(item: BuildHierarchyItem, items: ReadonlyMap<string, Buil
     return [...placements, ...direct.filter(child => !represented.has(child.id)).map(child => ({ item: child }))];
 }
 
-function moduleParent(module: string, ids: ReadonlySet<string>): string | undefined {
-    if (module === ":") return undefined;
-    for (let index = module.lastIndexOf(":"); index > 0; index = module.lastIndexOf(":", index - 1)) {
-        const parent = module.slice(0, index);
-        if (ids.has(parent)) return parent;
-    }
-    return ids.has(":") ? ":" : undefined;
+function moduleParent(module: string): string | undefined {
+    const index = module.lastIndexOf(":");
+    return index > 0 ? module.slice(0, index) : undefined;
+}
+
+function projectLabel(path: string): string {
+    const folder = basename(path);
+    const dialect = folder.toLowerCase();
+    const variant = dialect === "kotlin" || dialect === "java";
+    const name = variant ? basename(dirname(path)) : folder;
+    const readable = name.replace(/^sarga[-_]/iu, "").split(/[-_]+/u)
+        .map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || name;
+    return variant ? `${readable} · ${dialect === "java" ? "Java" : "Kotlin"}` : readable;
 }
 
 function treeId(...parts: readonly (string | undefined)[]): string {

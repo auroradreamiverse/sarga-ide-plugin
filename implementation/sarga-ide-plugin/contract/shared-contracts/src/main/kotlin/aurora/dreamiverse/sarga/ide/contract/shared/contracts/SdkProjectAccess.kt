@@ -40,6 +40,9 @@ interface SdkProjectAccess {
 
     fun presentationInstallation(workspace: WorkspaceRef): Result<PresentationInstallationRef?> = Result.success(null)
 
+    /** Reads the published module structure before native target capabilities are available. */
+    fun publishedModules(root: Uri): Map<String, Uri> = emptyMap()
+
     /** Reads the current declarations for this workspace and dialect without preparing the Gradle model. */
     fun declaredTargets(
         workspace: WorkspaceRef,

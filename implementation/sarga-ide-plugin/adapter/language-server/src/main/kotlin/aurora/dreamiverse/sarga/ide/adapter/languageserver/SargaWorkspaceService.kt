@@ -62,18 +62,39 @@ internal class SargaWorkspaceService(
     }
 
     @Synchronized
-    fun openPresentation(root: URI): Result<PresentationWorkspaceSnapshot> {
-        if (closed) return workspaceFailure("workspace.closed", "The editor workspace is closed.")
+    fun openPresentation(
+        root: URI,
+        project: URI? = null,
+    ): Result<PresentationWorkspaceSnapshot> {
         val path = localPath(root)
-        val canonical =
-            path?.let(::canonical)
-                ?: return workspaceFailure("workspace.root", "Choose an existing local project folder.")
-        if (path != canonical) aliases[checkNotNull(path)] = canonical
-        val resolved = canonical.toUri()
-        val added = roots.add(resolved)
-        val result = readPresentation(resolved)
-        if (added && result is Result.Failure) roots.remove(resolved)
-        return result
+        val canonical = path?.let(::canonical)
+        return when {
+            closed -> {
+                workspaceFailure("workspace.closed", "The editor workspace is closed.")
+            }
+
+            canonical == null -> {
+                workspaceFailure("workspace.root", "Choose an existing local project folder.")
+            }
+
+            project != null -> {
+                val parent = localPath(project)?.let(::canonical)
+                if (parent == null || canonical == parent || owner(canonical) != parent.toUri()) {
+                    workspaceFailure("workspace.root", "Choose a storyboard module of the selected project.")
+                } else {
+                    readPresentation(canonical.toUri())
+                }
+            }
+
+            else -> {
+                if (path != canonical) aliases[checkNotNull(path)] = canonical
+                val resolved = canonical.toUri()
+                val added = roots.add(resolved)
+                val result = readPresentation(resolved)
+                if (added && result is Result.Failure) roots.remove(resolved)
+                result
+            }
+        }
     }
 
     @Synchronized
@@ -103,13 +124,14 @@ internal class SargaWorkspaceService(
     }
 
     @Synchronized
-    fun presentationFor(resource: URI): PresentationWorkspaceSnapshot? = owner(resource)?.let(presentations::get)
+    fun presentationFor(resource: URI): PresentationWorkspaceSnapshot? =
+        presentations[resource] ?: owner(resource)?.let(presentations::get)
 
     private fun readPresentation(root: URI): Result<PresentationWorkspaceSnapshot> {
         val result = projects.openPresentation(root)
         when (result) {
             is Result.Failure -> {
-                if (root in presentations && snapshots[root] == null) {
+                if (root in roots && root in presentations && snapshots[root] == null) {
                     remove(root)
                 } else {
                     presentations.remove(root)
@@ -118,7 +140,7 @@ internal class SargaWorkspaceService(
 
             is Result.Success -> {
                 val previous = presentations.put(root, result.value)
-                if (previous != result.value) {
+                if (root in roots && previous != result.value) {
                     changed(ProjectChange(root, snapshots[root], result.value.problems, presentation = result.value))
                 }
             }
@@ -430,9 +452,11 @@ internal class SargaWorkspaceService(
             .distinct()
             .filter { directory ->
                 val parent = owner(directory)?.let(::localPath)
-                directory.toUri() !in roots &&
-                    folders.values.any { WorkspaceDiscovery.contained(it, directory) } &&
-                    WorkspaceDiscovery.recognizes(directory, parent)
+                val insideFolder =
+                    folders.values.any { folder ->
+                        WorkspaceDiscovery.contained(folder, directory, discovery = true)
+                    }
+                directory.toUri() !in roots && insideFolder && WorkspaceDiscovery.recognizes(directory, parent)
             }.mapTo(linkedSetOf(), Path::toUri)
 
     private fun watchedProject(
@@ -493,7 +517,7 @@ internal class SargaWorkspaceService(
         val directory = folders.remove(path) ?: return
         aliases.remove(path)
         val uncovered =
-            roots.filter { root ->
+            (roots + presentations.keys).filter { root ->
                 val project = localPath(root) ?: return@filter false
                 project.startsWith(directory) && folders.values.none(project::startsWith)
             }
@@ -512,14 +536,14 @@ internal class SargaWorkspaceService(
         val path = localPath(root) ?: return
         val opened = aliases[path] ?: runCatching { path.toRealPath() }.getOrDefault(path)
         val directory = roots.firstOrNull { localPath(it) == opened } ?: root
-        roots.remove(directory)
+        val wasProject = roots.remove(directory)
         inventorySequences.remove(directory)
         aliases.values.removeAll { it == opened }
         changedGraphs.remove(directory)
         val project = snapshots.remove(directory)
         val presentation = presentations.remove(directory)
         (project?.workspace ?: presentation?.workspace)?.let(projects::close)
-        changed(ProjectChange(directory, null, emptyList()))
+        if (wasProject) changed(ProjectChange(directory, null, emptyList()))
     }
 
     @Synchronized

@@ -86,7 +86,8 @@ internal class SargaWorkflowRequests(
     fun openProject(request: OpenProject) = operations.read { workspaces.open(request.root) }
 
     @JsonRequest("project/openPresentation")
-    fun openPresentationProject(request: OpenProject) = operations.read { workspaces.openPresentation(request.root) }
+    fun openPresentationProject(request: OpenPresentation) =
+        operations.read { workspaces.openPresentation(request.root, request.project) }
 
     @JsonRequest("project/current")
     fun currentProject(request: WorkspaceRef) = operations.read { workspaces.current(request) }
@@ -693,6 +694,12 @@ internal class SargaWorkflowRequests(
 }
 
 internal data class OpenProject(val root: URI)
+
+internal data class OpenPresentation(
+    val root: URI,
+    val project: URI? = null,
+)
+
 internal data class Confirmed<T>(val selection: T, val grant: ActionGrant)
 internal data class Comparison<T>(val before: T, val after: T)
 internal data class DebugLaunchSelection(val request: BuildRunRequest, val role: String)

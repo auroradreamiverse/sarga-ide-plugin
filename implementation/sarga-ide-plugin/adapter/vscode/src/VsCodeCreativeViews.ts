@@ -67,8 +67,14 @@ export class VsCodeCreativeViews {
         });
     }
 
-    async openProjectBoard(ref: PresentationBoardRef): Promise<void> {
-        return this.presentation.openPlayer(ref);
+    async openStoryboardModule(root: string, project: string): Promise<WorkspaceRef> {
+        const presentation = await this.presentation.workspace(root, project);
+        if (!presentation) throw new Error("The storyboard module has no Presentation catalogue.");
+        return presentation.workspace;
+    }
+
+    async openProjectBoard(ref: PresentationBoardRef, project?: string): Promise<void> {
+        return this.presentation.openPlayer(ref, project);
     }
 
     async inspectProjectArtefact(ref: ArtefactRef): Promise<void> {

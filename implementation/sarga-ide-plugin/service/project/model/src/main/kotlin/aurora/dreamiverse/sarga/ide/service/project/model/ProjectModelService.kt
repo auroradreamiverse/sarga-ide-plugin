@@ -56,7 +56,7 @@ class ProjectModelService(
                         if (standalone) discoverPresentation(directory) else snapshots.clearPresentation(uri)
                         loadDeclared(uri, dialect.value, gradleInputsChanged)
                     } else {
-                        Result.success(snapshots.open(uri, dialect.value))
+                        Result.success(snapshots.open(uri, dialect.value, sdk.publishedModules(uri)))
                     }
                 }
             }
