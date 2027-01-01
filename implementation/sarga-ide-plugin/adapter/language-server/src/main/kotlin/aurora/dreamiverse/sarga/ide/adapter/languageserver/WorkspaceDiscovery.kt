@@ -23,7 +23,7 @@ internal object WorkspaceDiscovery {
                     dir: Path,
                     attrs: BasicFileAttributes,
                 ): FileVisitResult {
-                    if (dir != folder && ignored(dir.fileName.toString())) return FileVisitResult.SKIP_SUBTREE
+                    if (dir != folder && !contained(folder, dir, discovery = true)) return FileVisitResult.SKIP_SUBTREE
                     val parent = candidates.lastOrNull(dir::startsWith)
                     if (recognizes(dir, parent)) candidates.add(dir)
                     return if (Thread.currentThread().isInterrupted) {
@@ -71,6 +71,7 @@ internal object WorkspaceDiscovery {
     fun contained(
         folder: Path,
         path: Path,
+        discovery: Boolean = false,
     ): Boolean {
         if (!path.startsWith(folder)) return false
         val relative = folder.relativize(path)
@@ -80,8 +81,10 @@ internal object WorkspaceDiscovery {
             } else {
                 relative
             }
-        return directories.none { ignored(it.toString()) }
+        return directories.none { ignored(it.toString()) || (discovery && it.toString() in discoveryBoundaries) }
     }
+
+    private val discoveryBoundaries = setOf("src", "ide-fixtures")
 
     private fun hasGradleSettings(directory: Path): Boolean =
         listOf(

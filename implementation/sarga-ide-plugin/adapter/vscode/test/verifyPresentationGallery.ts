@@ -392,7 +392,8 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     const manifest = JSON.parse(await readFile("package.json", "utf8")) as { activationEvents: string[]; contributes: { commands: { command: string }[] } };
     assert.ok(manifest.activationEvents.includes("workspaceContains:**/gradle/presentation.lock.json"));
     assert.ok(manifest.activationEvents.includes("workspaceContains:**/src/main/storyboards/library.yaml"));
-    const presentation: PresentationWorkspaceSnapshot = { workspace: fixture.workspace, problems: [] };
+    const presentation: PresentationWorkspaceSnapshot = { workspace: fixture.workspace,
+        catalogue: Utils.joinPath(root, "src", "main", "storyboards", "library.yaml").toString(), problems: [] };
     owner = { root: fixture.workspace.root, presentation, needsImport: false, diagnostics: [] };
     const changes = new Emitter<ProjectChange>();
     const source = { projectFor: async () => owner, onProjectChanged: changes.event };
@@ -402,7 +403,8 @@ export async function verifyPresentationWorkbench(root: vscode.Uri, port: string
     const views = new VsCodeCreativeViews(requests, fixture.views);
     const tree = new VsCodeProjectTree(source, inventory, {
         storyboards: (workspace, token, showPage) => views.workspaceStoryboards(workspace, token, showPage),
-        openBoard: ref => views.openProjectBoard(ref),
+        openModule: (root, project) => views.openStoryboardModule(root, project),
+        openBoard: (ref, project) => views.openProjectBoard(ref, project),
     });
     const handlers = new Map(views.contextualHandlers(async () => assert.fail("unexpected native view")));
     tree.bind();

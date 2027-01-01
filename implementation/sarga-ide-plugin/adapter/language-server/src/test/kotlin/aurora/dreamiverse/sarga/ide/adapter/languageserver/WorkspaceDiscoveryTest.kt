@@ -91,8 +91,10 @@ class WorkspaceDiscoveryTest {
     fun ignoresGeneratedProjectsAndWatchesOnlyWorkspaceModelInputs() {
         val studio = Files.createDirectory(sandbox.resolve("storyboard-studio"))
         Files.writeString(studio.resolve("sarga.build.json"), "{\"kind\":\"gradle\"}\n")
+        val fixtureLocations = listOf("src/integrationTest/resources", "tests/ide-fixtures")
+        val generatedLocations = listOf(".gradle", "build", "node_modules")
         val hidden =
-            listOf(".gradle", "build", "node_modules").map { directory ->
+            (generatedLocations + fixtureLocations).map { directory ->
                 val decoy = Files.createDirectories(studio.resolve("$directory/imported"))
                 Files.writeString(decoy.resolve("sarga.project.json"), "{\"schemaVersion\":1}\n")
                 decoy
@@ -101,7 +103,7 @@ class WorkspaceDiscoveryTest {
         Files.createSymbolicLink(link.resolve("sarga.build.json"), studio.resolve("sarga.build.json"))
 
         assertEquals(listOf(studio), WorkspaceDiscovery.projects(sandbox))
-        assertTrue(hidden.none { WorkspaceDiscovery.contained(studio, it) })
+        assertTrue(hidden.none { WorkspaceDiscovery.contained(studio, it, discovery = true) })
         assertFalse(WorkspaceDiscovery.contained(studio, link))
 
         val providerInputs =

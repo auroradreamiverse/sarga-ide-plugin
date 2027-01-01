@@ -52,10 +52,10 @@ export class VsCodePresentationGallery {
         this.leases = new VsCodePresentationView(requests, views);
     }
 
-    async workspace(root: string): Promise<PresentationWorkspaceSnapshot | undefined> {
+    async workspace(root: string, project?: string): Promise<PresentationWorkspaceSnapshot | undefined> {
         await this.ensure?.(root);
         try {
-            return await this.requests.read<PresentationWorkspaceSnapshot>("sarga/project/openPresentation", { root });
+            return await this.requests.read<PresentationWorkspaceSnapshot>("sarga/project/openPresentation", { root, project });
         } catch (failure) {
             if (failure instanceof Error && failure.message.startsWith("PRESENTATION_PROJECT_UNAVAILABLE:")) return undefined;
             throw failure;
@@ -191,9 +191,8 @@ export class VsCodePresentationGallery {
         return boards;
     }
 
-    async openPlayer(ref: PresentationBoardRef): Promise<void> {
-        const workspace = ref.session.workspace;
-        const player = this.player(resolve(vscode.Uri.parse(workspace.root).fsPath));
+    async openPlayer(ref: PresentationBoardRef, project = ref.session.workspace.root): Promise<void> {
+        const player = this.player(resolve(vscode.Uri.parse(project).fsPath));
         const generation = player.begin();
         try {
             const board = await this.requests.read<StoryboardView>("sarga/storyboards/board", ref);

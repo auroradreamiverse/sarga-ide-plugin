@@ -122,6 +122,12 @@ class SargaSdkAdapter(
     override fun measurements(query: BuildMeasurementQuery): Result<BuildMeasurementSet> =
         SdkBuildMeasurements().read(query)
 
+    override fun publishedModules(root: Uri): Map<String, Uri> =
+        runCatching {
+            val project = SdkPublishedProject.open(Path.of(root))
+            project?.modules.orEmpty().mapValues { it.value.toUri() }
+        }.getOrDefault(emptyMap())
+
     override fun declaredTargets(
         workspace: WorkspaceRef,
         dialect: SourceDialect,

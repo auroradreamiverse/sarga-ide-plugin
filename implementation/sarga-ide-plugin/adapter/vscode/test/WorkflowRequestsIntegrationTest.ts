@@ -1228,14 +1228,14 @@ test("opens the Sarga sidebar and switches between the real workspace projects",
     registerEditorHost();
     const editor = require("./local/EditorApi") as typeof import("./local/EditorApi");
     const { useLanguageConnection } = require("./local/LanguageClientExports") as typeof import("./local/LanguageClientExports");
-    const { assertWebview } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
+    const { assertWebview, webviewTabs } = require("./local/EditorWebviews") as typeof import("./local/EditorWebviews");
     const extension = process.env.SARGA_TEST_INSTALLED_VSIX ?? process.cwd();
     const plugin = (process.env.SARGA_TEST_INSTALLED_VSIX
         ? require(join(extension, "out/src/extension")) : require("../src/extension")) as typeof import("../src/extension");
     const workspace = await realpath(qualificationRoot!);
     const code = URI.file(workspace);
     const expected = lotusRingRoot ? ["kotlin", "java"] :
-        ["sarga-lotus-ring/kotlin", "sarga-beacon-run-game/kotlin", "sarga-tenali-and-the-thieves"];
+        ["sarga-lotus-ring/kotlin", "sarga-lotus-ring/java", "sarga-beacon-run-game/kotlin", "sarga-beacon-run-game/java", "sarga-tenali-and-the-thieves"];
     const context = {
         extensionUri: URI.file(extension),
         workspaceState: { get: (_name: string, value: unknown) => value, update: async () => {} },
@@ -1270,6 +1270,61 @@ test("opens the Sarga sidebar and switches between the real workspace projects",
             await assertWebview("", "Sarga Settings",
                 'document.querySelector("h2")?.textContent !== "Project" && ' +
                 '[...document.querySelectorAll("nav button")].some(button => button.textContent === "Tools")');
+        }
+        const options = sidebar.evaluate(`[...document.querySelector("#projects").options].map(option =>
+            [option.value.replace(/\\/$/u, ""), option.textContent])`) as [string, string][];
+        assert.deepEqual(Array.from(options, ([root]) => root).sort(), expected.map(root => uri(join(workspace, root)).replace(/\/$/u, "")).sort());
+        if (!lotusRingRoot) {
+            assert.deepEqual(Array.from(options, ([, label]) => label), [
+                "Beacon Run Game · Java", "Beacon Run Game · Kotlin", "Lotus Ring · Java", "Lotus Ring · Kotlin", "Tenali And The Thieves",
+            ]);
+            const rows = (label: string, branch = 'document.querySelector("#items")') =>
+                `[...(${branch})?.querySelectorAll(":scope > li > .tree-row > .summary") ?? []]
+                    .find(row => row.textContent === ${JSON.stringify(label)})`;
+            const find = async (label: string, branch?: string) => {
+                const locator = rows(label, branch);
+                try {
+                    await until(() => sidebar?.evaluate(`!!(${locator})`) ? true : undefined, label, 20_000);
+                } catch (failure) {
+                    const visible = sidebar?.evaluate('[...document.querySelectorAll(".summary")].map(row => row.textContent).slice(-24).join(", ")');
+                    throw new Error(`${String(failure)}. Sidebar rows: ${visible}`, { cause: failure });
+                }
+                return locator;
+            };
+            const toggle = async (label: string, branch?: string) => {
+                const locator = await find(label, branch);
+                sidebar?.evaluate(`(${locator}).parentElement.querySelector(".disclosure").click()`);
+                return `(${locator})?.parentElement.nextElementSibling`;
+            };
+            const modules = await toggle("Modules");
+            await find("places", modules);
+            assert.equal(sidebar.evaluate(`!![...document.querySelectorAll(".summary")].find(row =>
+                row.textContent === "Root module" || row.textContent.startsWith(":") || row.textContent === "components")`), false);
+            await find("hampi", await toggle("places", modules));
+            let branch = await toggle("Storyboards");
+            for (const owner of ["Places", "Hampi", "City Life", "Story", "Film Development", "Beat Design"]) {
+                branch = await toggle(owner, branch);
+            }
+            const cityScale = `[...document.querySelectorAll(".summary")].find(row => row.textContent.includes("City Scale"))`;
+            await until(() => sidebar?.evaluate(`!!(${cityScale})`) ? true : undefined, "Tenali City Scale", 30_000);
+            sidebar.evaluate(`(${cityScale}).click()`);
+            const player = () => webviewTabs().find(panel => panel.label === "Storyboard Player");
+            try {
+                await until(() => player()?.evaluate('!!document.querySelector("iframe, img") && !document.querySelector("[role=alert]")')
+                    ? true : undefined, "rendered City Scale panel", 15_000);
+            } catch (failure) {
+                throw new Error(`${String(failure)}. Player: ${player()?.evaluate("document.querySelector('[role=alert]')?.textContent ?? document.querySelector('[role=status]')?.textContent")}`,
+                    { cause: failure });
+            }
+            assert.equal((sidebar.evaluate('document.querySelector("#projects").options.length') as number), 5);
+            sidebar.evaluate(`(() => {
+                const select = document.querySelector("#projects");
+                select.value = [...select.options].find(option => option.textContent === "Beacon Run Game · Kotlin").value;
+                select.dispatchEvent(new Event("change"));
+            })()`);
+            const pipelines = await toggle("Pipelines");
+            await find("beacon-package", pipelines);
+            assert.equal(sidebar.evaluate(`[...document.querySelectorAll(".summary")].some(row => row.textContent === "City Life")`), false);
         }
     } finally {
         sidebar?.dispose();

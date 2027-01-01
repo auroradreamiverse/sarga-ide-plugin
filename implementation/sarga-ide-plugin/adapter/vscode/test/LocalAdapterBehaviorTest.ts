@@ -1767,6 +1767,7 @@ test("selects Animation and Game projects in the sidebar and rejects actions fro
         },
     }), {
         storyboards: async () => [], openBoard: async () => {},
+        openModule: async () => assert.fail("This fixture has no Presentation modules."),
     });
     const subjects: InstanceType<typeof ProjectTreeItem>[] = [];
     tree.bind(context.extensionUri, undefined, async item => { subjects.push(item); });
@@ -1790,7 +1791,7 @@ test("selects Animation and Game projects in the sidebar and rejects actions fro
         const contextFor = (label: string) => sidebar.evaluate(`JSON.parse((${row(label)}).parentElement.dataset.vscodeContext)`);
 
         await selected("LotusRing");
-        await visible("Modules");
+        assert.equal(sidebar.evaluate(`!!(${row("Root module")})`), false);
         assert.equal(sidebar.evaluate(`!!(${row("Game Targets")})`), false);
         assert.equal(sidebar.evaluate(`!!(${row("band")})`), false);
         assert.equal(editor.registeredCommand("sarga.projectViewActions"), false);
@@ -1856,6 +1857,7 @@ test("reloads only the expanded branch and discards an older inventory reply", a
         },
     }), {
         storyboards: async () => [], openBoard: async () => {},
+        openModule: async () => assert.fail("This fixture has no Presentation modules."),
     });
     tree.bind(context.extensionUri);
     const sidebar = editor.openSidebar("sarga.projects");
