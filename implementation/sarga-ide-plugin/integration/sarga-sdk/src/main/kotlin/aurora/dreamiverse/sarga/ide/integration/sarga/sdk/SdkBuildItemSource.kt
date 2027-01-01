@@ -5,9 +5,9 @@ import aurora.dreamiverse.sarga.ide.contract.shared.contracts.BuildItemSourceQue
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.ProjectSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Range
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.Result
-import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceRunEntry
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSnapshot
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.SourceSpan
+import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetModel
 import aurora.dreamiverse.sarga.ide.contract.shared.contracts.TargetRef
 import java.io.IOException
 import java.nio.file.Files
@@ -18,7 +18,8 @@ import java.util.HexFormat
 
 /** Finds a canonical source within the selected project, then verifies operation declarations with Sarga. */
 internal class SdkBuildItemSource(
-    private val sourceRunEntries: (SourceSnapshot) -> Result<List<SourceRunEntry>>,
+    private val resolveType: (SourceSnapshot, String) -> Result<SourceSpan?>,
+    private val sourceTarget: (ProjectSnapshot, String) -> Result<TargetModel>,
 ) {
     fun read(
         project: ProjectSnapshot,
@@ -102,13 +103,18 @@ internal class SdkBuildItemSource(
         project: ProjectSnapshot,
         item: BuildHierarchyItem,
     ): SourceSpan {
+        val targetId = checkNotNull(item.targetId) { "The build item has no registered source target." }
         val owner =
-            checkNotNull(project.targets.singleOrNull { it.ref.sdkTargetId() == item.targetId }) {
-                "Sarga did not expose a source target for this build item."
-            }
+            project.targets.singleOrNull { it.ref.sdkTargetId() == targetId }
+                ?: sourceTarget(project, targetId).sourceValue()
         val name = checkNotNull(item.sourceType) { "Sarga did not expose a source type for this build item." }
         val parts = name.split('.')
-        require(parts.all { it.isNotBlank() && it.all { char -> Character.isJavaIdentifierPart(char) } }) {
+        require(
+            parts.all { part ->
+                part.isNotEmpty() && Character.isJavaIdentifierStart(part.first()) &&
+                    part.drop(1).all(Character::isJavaIdentifierPart)
+            },
+        ) {
             "The registered Sarga source type is invalid."
         }
         val candidates =
@@ -124,13 +130,10 @@ internal class SdkBuildItemSource(
         val entries =
             candidates
                 .filter { it.startsWith(root) && Files.isRegularFile(it, NOFOLLOW_LINKS) && it.toRealPath() == it }
-                .flatMap { file ->
+                .mapNotNull { file ->
                     val input = SourceSnapshot(owner.ref, file.toUri(), 1, text(root, file))
-                    sourceRunEntries(
-                        input,
-                    ).sourceValue()
-                        .filter { it.selector == item.selector && it.className == name }
-                        .map { span(file, input.text, it.declaration.range) }
+                    val declaration = resolveType(input, name).sourceValue()?.takeIf { it.uri == input.uri }
+                    declaration?.let { span(file, input.text, it.range) }
                 }
         return checkNotNull(entries.singleOrNull()) { "Sarga could not resolve the exact authored operation source." }
     }
